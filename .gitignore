@@ -1,0 +1,9 @@
+result
+result-*
+target/
+build/
+*.tmp
+*.bak
+*.bak-*
+*.qcow2
+.direnv/

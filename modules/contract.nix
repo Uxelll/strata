@@ -1,0 +1,207 @@
+# Canonical StrataOS Schema Contract (Schema Version 2, backward-compatible with v1).
+# Pure Nix data structure shared between:
+#   1. NixOS evaluation assertions & option types (`modules/options.nix`, `modules/core.nix`)
+#   2. The compiled Rust control plane (`strata`)
+#   3. The compiled Rust TUI/Preseed installer (`strata-install`)
+{
+  schemaVersion = 2;
+  supportedSchemaVersions = [ 1 2 ];
+
+  hostname = {
+    regex = "^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$";
+    default = "strata";
+  };
+
+  username = {
+    regex = "^[a-z_][a-z0-9_-]{0,30}$";
+    default = "user";
+    reserved = [
+      "root"
+      "greeter"
+      "nixos"
+      "strata"
+      "daemon"
+      "bin"
+      "sys"
+      "sync"
+      "games"
+      "man"
+      "lp"
+      "mail"
+      "news"
+      "uucp"
+      "proxy"
+      "www-data"
+      "backup"
+      "nobody"
+      "systemd-network"
+      "systemd-resolve"
+      "systemd-timesync"
+      "systemd-coredump"
+      "systemd-oom"
+      "systemd-journal-gateway"
+      "systemd-journal-remote"
+      "systemd-journal-upload"
+      "messagebus"
+      "polkitd"
+      "polkituser"
+      "nscd"
+      "pipewire"
+      "wireplumber"
+      "avahi"
+      "colord"
+      "rtkit"
+      "geoclue"
+      "sshd"
+      "plasmalogin"
+      "sddm"
+      "gdm"
+      "flatpak"
+      "fwupd-refresh"
+      "wpa_supplicant"
+      "nm-openvpn"
+    ];
+  };
+
+  profiles = [
+    "desktop"
+    "laptop"
+    "gaming"
+    "workstation"
+    "server"
+    "powersave"
+  ];
+
+  palettes = [
+    "obsidian-cyan"
+    "nordic-aurora"
+    "carbon-violet"
+    "evergreen-mist"
+    "titanium-amber"
+    "alabaster-ink"
+    "solar-parchment"
+  ];
+
+  kernels = [
+    "latest"
+    "lts"
+  ];
+
+  schedulers = [
+    "auto"
+    "scx_bpfland"
+    "scx_lavd"
+    "scx_cake"
+    "none"
+  ];
+
+  virtualizationTypes = [
+    "none"
+    "kvm"
+    "qemu"
+    "vmware"
+    "virtualbox"
+    "hyperv"
+  ];
+
+  pciBusIdRegex = "^PCI:[0-9]+:[0-9]+:[0-9]+$";
+
+  gpuVendors = [
+    "intel"
+    "amd"
+    "nvidia"
+  ];
+
+  hardeningLevels = [
+    "relaxed"
+    "standard"
+    "strict"
+  ];
+
+  persistencePresets = [
+    "minimal"
+    "workstation"
+    "developer"
+  ];
+
+  dnsModes = [
+    "system"
+    "cloudflare"
+    "quad9"
+    "mullvad"
+  ];
+
+  locales = [
+    "en_US.UTF-8"
+    "en_GB.UTF-8"
+    "en_AU.UTF-8"
+    "en_CA.UTF-8"
+    "de_DE.UTF-8"
+    "fr_FR.UTF-8"
+    "es_ES.UTF-8"
+    "es_MX.UTF-8"
+    "it_IT.UTF-8"
+    "pt_BR.UTF-8"
+    "pt_PT.UTF-8"
+    "nl_NL.UTF-8"
+    "sv_SE.UTF-8"
+    "nb_NO.UTF-8"
+    "da_DK.UTF-8"
+    "fi_FI.UTF-8"
+    "pl_PL.UTF-8"
+    "cs_CZ.UTF-8"
+    "ru_RU.UTF-8"
+    "uk_UA.UTF-8"
+    "tr_TR.UTF-8"
+    "ja_JP.UTF-8"
+    "ko_KR.UTF-8"
+    "zh_CN.UTF-8"
+    "zh_TW.UTF-8"
+  ];
+
+  keyboardLayouts = [
+    "us" "gb" "de" "fr" "es" "it" "pt" "br" "se" "no" "dk" "fi" "nl"
+    "be" "ch" "at" "pl" "cz" "sk" "hu" "ro" "bg" "ru" "ua" "tr" "gr"
+    "il" "ara" "ir" "in" "jp" "kr" "cn" "latam" "ca"
+  ];
+
+  preseedAllowedKeys = [
+    "schemaVersion"
+    "hostname"
+    "username"
+    "timezone"
+    "locale"
+    "formatsLocale"
+    "profile"
+    "keyboard"
+    "desktop"
+    "theme"
+    "hardware"
+    "storage"
+    "security"
+    "features"
+    "network"
+    "performance"
+    "persistence"
+    "extraUsers"
+    "extraPackages"
+    "confirmDisk"
+    # Shorthand / v1 compatibility keys accepted at top-level:
+    "disk"
+    "encryption"
+    "gpu"
+    "nvidiaOpen"
+    "prime"
+    "virtualization"
+    "kernel"
+    "gaming"
+    "ssh"
+    "printing"
+    "bluetooth"
+    "shell"
+    "containers"
+    "flatpak"
+    "persistenceProfile"
+    "monitors"
+  ];
+}

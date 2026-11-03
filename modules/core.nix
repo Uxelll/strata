@@ -1,0 +1,273 @@
+# StrataOS Base System, Eval-Time Contract Assertions, Users, and Core Subsystems.
+{ config, lib, pkgs, ... }:
+
+let
+  cfg = config.strata;
+  contract = import ./contract.nix;
+
+  pathOf = item: if builtins.isString item then item else item.directory or item.file;
+  sysPersistPaths = map pathOf (cfg.persistence.directories ++ cfg.persistence.files);
+  userPersistPaths = map pathOf (cfg.persistence.user.directories ++ cfg.persistence.user.files);
+
+  hasSafePath = p: p != "" && !(lib.hasInfix ".." p);
+  isAbsPath = p: hasSafePath p && lib.hasPrefix "/" p;
+  isRelPath = p: hasSafePath p && !(lib.hasPrefix "/" p);
+
+  validBusId = id: id == null || builtins.match contract.pciBusIdRegex id != null;
+
+  noQuotes = s:
+    !(lib.hasInfix "\"" s)
+    && !(lib.hasInfix "'" s)
+    && !(lib.hasInfix "\\" s)
+    && !(lib.hasInfix "\n" s);
+
+  invalidPackages = builtins.filter
+    (p: !(builtins.hasAttr p pkgs && lib.isDerivation pkgs.${p}))
+    cfg.extraPackages;
+
+  systemAccountNames = builtins.attrNames (
+    lib.filterAttrs (_: u: !(u.isNormalUser or false)) config.users.users
+  );
+
+  allDeclaredUsernames = [ cfg.username ] ++ map (u: u.username) cfg.extraUsers;
+  collidingUsers = builtins.filter
+    (u: builtins.elem u contract.username.reserved || builtins.elem u systemAccountNames)
+    allDeclaredUsernames;
+
+  fmtLocale = if cfg.formatsLocale != null then cfg.formatsLocale else cfg.locale;
+in
+{
+  config = {
+    assertions = [
+      {
+        assertion = builtins.elem cfg.schemaVersion [ 1 2 ];
+        message = "strata.schemaVersion must be 1 or 2 (got ${toString cfg.schemaVersion}).";
+      }
+      {
+        assertion = cfg.storage.disk != null && cfg.storage.disk != "" && lib.hasPrefix "/dev/" cfg.storage.disk;
+        message = "strata.storage.disk must be set to a valid block device path under /dev/ (e.g. /dev/nvme0n1 or /dev/vda).";
+      }
+      {
+        assertion = collidingUsers == [ ];
+        message = "strata.username / strata.extraUsers cannot use reserved or system account names: ${lib.concatStringsSep ", " collidingUsers}.";
+      }
+      {
+        assertion =
+          cfg.timezone != ""
+          && !(lib.hasPrefix "/" cfg.timezone)
+          && !(lib.hasInfix ".." cfg.timezone)
+          && builtins.match "^(UTC|GMT|Etc/[A-Za-z0-9_+-]+|(Africa|America|Antarctica|Arctic|Asia|Atlantic|Australia|Europe|Indian|Pacific)/[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)?)$" cfg.timezone != null;
+        message = "strata.timezone '${cfg.timezone}' is not a valid IANA timezone identifier.";
+      }
+      {
+        assertion =
+          validBusId cfg.hardware.prime.intelBusId
+          && validBusId cfg.hardware.prime.amdgpuBusId
+          && validBusId cfg.hardware.prime.nvidiaBusId;
+        message = "strata.hardware.prime.*BusId must match decimal format 'PCI:bus:device:function' (e.g. PCI:0:2:0).";
+      }
+      {
+        assertion = builtins.all isAbsPath sysPersistPaths;
+        message = "strata.persistence.{directories,files} entries must be non-empty absolute paths without '..'.";
+      }
+      {
+        assertion = builtins.all isRelPath userPersistPaths;
+        message = "strata.persistence.user.{directories,files} entries must be non-empty paths relative to $HOME without leading '/' or '..'.";
+      }
+      {
+        assertion =
+          noQuotes cfg.keyboard.layout
+          && noQuotes cfg.keyboard.variant
+          && noQuotes cfg.keyboard.options;
+        message = "strata.keyboard.{layout,variant,options} must not contain quotes, backslashes, or newlines.";
+      }
+      {
+        assertion = invalidPackages == [ ];
+        message = "strata.extraPackages contains unknown or non-package attributes: ${lib.concatStringsSep ", " invalidPackages}.";
+      }
+    ];
+
+    # ── OS Identity ─────────────────────────────────────────────────────────
+    system.nixos.distroName = "StrataOS";
+    system.nixos.distroId = "strata";
+    system.stateVersion = "26.05";
+
+    # ── Nix Store & Daemon Architecture ─────────────────────────────────────
+    nixpkgs.config.allowUnfree = true;
+
+    nix = {
+      settings = {
+        experimental-features = [ "nix-command" "flakes" ];
+        auto-optimise-store = true;
+        build-dir = "/nix/var/nix/builds";
+        max-jobs = "auto";
+        download-buffer-size = 67108864; # 64 MiB
+        trusted-users = [ "root" "@wheel" ];
+      };
+      gc = {
+        automatic = true;
+        dates = "weekly";
+        options = "--delete-older-than 14d";
+      };
+    };
+
+    systemd.tmpfiles.rules = [
+      "d /nix/var/nix/builds 0755 root root -"
+    ];
+
+    # ── Bootloader, Initrd & Kernel Selection ───────────────────────────────
+    boot = {
+      loader = {
+        systemd-boot = {
+          enable = true;
+          configurationLimit = 10;
+          editor = false;
+        };
+        efi.canTouchEfiVariables = true;
+        timeout = 2;
+      };
+
+      initrd = {
+        availableKernelModules = [
+          "xhci_pci"
+          "ahci"
+          "nvme"
+          "usbhid"
+          "usb_storage"
+          "sd_mod"
+          "virtio_pci"
+          "virtio_blk"
+          "virtio_scsi"
+        ];
+      };
+
+      kernelPackages =
+        if cfg.hardware.kernel == "lts"
+        then pkgs.linuxPackages
+        else pkgs.linuxPackages_latest;
+
+      kernelModules = lib.optional cfg.features.gaming "ntsync";
+
+      kernel.sysctl = lib.mkIf cfg.features.gaming {
+        "vm.max_map_count" = 2147483642;
+      };
+
+      tmp = {
+        useTmpfs = true;
+        tmpfsSize = cfg.storage.tmpfsTmpSize;
+        cleanOnBoot = true;
+      };
+    };
+
+    # ── Localization, Time & Keyboard ───────────────────────────────────────
+    networking.hostName = cfg.hostname;
+    time.timeZone = cfg.timezone;
+
+    i18n = {
+      defaultLocale = cfg.locale;
+      extraLocaleSettings = {
+        LC_ADDRESS = fmtLocale;
+        LC_IDENTIFICATION = fmtLocale;
+        LC_MEASUREMENT = fmtLocale;
+        LC_MONETARY = fmtLocale;
+        LC_NAME = fmtLocale;
+        LC_NUMERIC = fmtLocale;
+        LC_PAPER = fmtLocale;
+        LC_TELEPHONE = fmtLocale;
+        LC_TIME = fmtLocale;
+      };
+    };
+
+    services.xserver.xkb = {
+      layout = cfg.keyboard.layout;
+      variant = cfg.keyboard.variant;
+      options = cfg.keyboard.options;
+    };
+    console.useXkbConfig = true;
+
+    # ── Immutable Declarative User Management ───────────────────────────────
+    users.mutableUsers = false;
+
+    users.users = lib.mkMerge ([
+      {
+        root.hashedPassword = "!";
+      }
+      {
+        ${cfg.username} = {
+          isNormalUser = true;
+          description = cfg.username;
+          home = "/home/${cfg.username}";
+          createHome = true;
+          shell = pkgs.zsh;
+          hashedPasswordFile = "${cfg.stateless.persistRoot}/secrets/${cfg.username}.passwd";
+          extraGroups = [ "wheel" "networkmanager" "video" "audio" "input" ]
+            ++ lib.optional cfg.features.containers "podman"
+            ++ lib.optional cfg.features.printing "lp";
+          openssh.authorizedKeys.keys = cfg.security.ssh.authorizedKeys;
+        };
+      }
+    ] ++ map (u: {
+      ${u.username} = {
+        isNormalUser = true;
+        description = u.username;
+        home = "/home/${u.username}";
+        createHome = true;
+        shell = pkgs.zsh;
+        hashedPasswordFile = "${cfg.stateless.persistRoot}/secrets/${u.username}.passwd";
+        extraGroups = [ "networkmanager" "video" "audio" "input" ]
+          ++ lib.optional u.wheel "wheel"
+          ++ lib.optional cfg.features.containers "podman"
+          ++ lib.optional cfg.features.printing "lp";
+        openssh.authorizedKeys.keys = u.authorizedKeys;
+      };
+    }) cfg.extraUsers);
+
+    # ── Feature Subsystems ──────────────────────────────────────────────────
+    programs.zsh.enable = true;
+
+    environment.shellAliases = lib.mkIf cfg.features.shell {
+      ll = "ls -lah --color=auto";
+      la = "ls -A --color=auto";
+      rebuild = "strata rebuild";
+      update = "strata update";
+      doctor = "strata doctor";
+    };
+
+    programs.steam = lib.mkIf cfg.features.gaming {
+      enable = true;
+      remotePlay.openFirewall = true;
+      dedicatedServer.openFirewall = true;
+      gamescopeSession.enable = true;
+    };
+
+    virtualisation.podman = lib.mkIf cfg.features.containers {
+      enable = true;
+      dockerCompat = true;
+      defaultNetwork.settings.dns_enabled = true;
+    };
+
+    services.printing = lib.mkIf cfg.features.printing {
+      enable = true;
+      drivers = [ pkgs.gutenprint ];
+    };
+
+    # ── Base System Utilities ───────────────────────────────────────────────
+    environment.systemPackages = with pkgs; [
+      git
+      curl
+      wget
+      btop
+      fastfetch
+      ripgrep
+      fd
+      tree
+      unzip
+      zip
+      file
+      pciutils
+      usbutils
+      lm_sensors
+      neovim
+    ] ++ map (p: pkgs.${p}) (builtins.filter (p: builtins.hasAttr p pkgs) cfg.extraPackages);
+  };
+}

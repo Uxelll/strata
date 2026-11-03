@@ -1,0 +1,261 @@
+# Pure-Nix Design Asset Compiler for StrataOS (Zero Import-From-Derivation).
+# Deterministically compiles all 7 StrataOS palettes into:
+#   - KDE Plasma 6 .colors schemes ($out/colors/<slug>.colors)
+#   - GTK 3 & GTK 4 CSS palettes ($out/gtk/<name>.css)
+#   - Kitty terminal palettes ($out/kitty/<name>.conf)
+#   - btop++ system monitor themes ($out/btop/<name>.theme)
+#   - Neovim Lua colorschemes ($out/nvim/<name>.lua)
+#   - 4K Architectural Vector Wallpapers ($out/wallpapers/<name>.svg)
+#   - Metadata index ($out/themes.json) for `strata-theme`
+{ lib, pkgs ? null, pool ? import ./palette-pool.nix, themes ? import ./themes.nix { inherit pool; } }:
+
+let
+  hexDigit = c: {
+    "0" = 0; "1" = 1; "2" = 2; "3" = 3; "4" = 4; "5" = 5; "6" = 6; "7" = 7;
+    "8" = 8; "9" = 9; "a" = 10; "b" = 11; "c" = 12; "d" = 13; "e" = 14; "f" = 15;
+  }.${c};
+
+  hexVal = s:
+    16 * hexDigit (builtins.substring 0 1 s)
+    + hexDigit (builtins.substring 1 1 s);
+
+  rgb = hex:
+    let s = lib.removePrefix "#" hex;
+    in "${toString (hexVal (builtins.substring 0 2 s))},${toString (hexVal (builtins.substring 2 2 s))},${toString (hexVal (builtins.substring 4 2 s))}";
+
+  c = theme: slot: theme.${slot};
+
+  kdeColorScheme = theme:
+    let
+      normal = {
+        BackgroundNormal = rgb (c theme "base00");
+        BackgroundAlternate = rgb (c theme "base01");
+        DecorationFocus = rgb (c theme "base0D");
+        DecorationHover = rgb (c theme "base0C");
+        ForegroundNormal = rgb (c theme "base05");
+        ForegroundActive = rgb (c theme "base06");
+        ForegroundInactive = rgb (c theme "base03");
+        ForegroundLink = rgb (c theme "base0D");
+        ForegroundVisited = rgb (c theme "base0E");
+        ForegroundNegative = rgb (c theme "base08");
+        ForegroundNeutral = rgb (c theme "base0A");
+        ForegroundPositive = rgb (c theme "base0B");
+      };
+      selection = normal // {
+        BackgroundNormal = rgb (c theme "base0D");
+        BackgroundAlternate = rgb (c theme "base02");
+        ForegroundNormal = rgb (c theme "base00");
+        ForegroundActive = rgb (c theme "base00");
+        ForegroundInactive = rgb (c theme "base00");
+        ForegroundLink = rgb (c theme "base00");
+        ForegroundVisited = rgb (c theme "base00");
+      };
+      section = name: attrs:
+        "[${name}]\n" + lib.concatStringsSep "\n" (lib.mapAttrsToList (k: v: "${k}=${v}") attrs);
+    in
+    lib.concatStringsSep "\n" [
+      "[ColorEffects:Disabled]\nColorAmount=0\nColorEffect=0\nContrastAmount=0.5\nContrastEffect=1\nIntensityAmount=0\nIntensityEffect=0"
+      "[ColorEffects:Inactive]\nColorAmount=0\nColorEffect=0\nContrastAmount=0.5\nContrastEffect=1\nIntensityAmount=0\nIntensityEffect=0"
+      (section "Colors:Button" normal)
+      (section "Colors:Complementary" normal)
+      (section "Colors:Selection" selection)
+      (section "Colors:Tooltip" normal)
+      (section "Colors:View" normal)
+      (section "Colors:Window" normal)
+      "[General]\nColorScheme=${theme.slug}\nName=${theme.scheme}"
+      "[KDE]\nwidgetStyle=Breeze"
+      (section "WM" {
+        activeBlend = rgb (c theme "base0D");
+        activeBackground = rgb (c theme "base00");
+        activeForeground = rgb (c theme "base05");
+        inactiveBlend = rgb (c theme "base03");
+        inactiveBackground = rgb (c theme "base10");
+        inactiveForeground = rgb (c theme "base03");
+      })
+    ];
+
+  gtkCss = theme: ''
+    /* StrataOS Generated GTK-3 / GTK-4 Theme: ${theme.scheme} (${theme.polarity}) */
+    @define-color window_bg_color ${c theme "base00"};
+    @define-color window_fg_color ${c theme "base05"};
+    @define-color view_bg_color ${c theme "base10"};
+    @define-color view_fg_color ${c theme "base05"};
+    @define-color headerbar_bg_color ${c theme "base01"};
+    @define-color headerbar_fg_color ${c theme "base05"};
+    @define-color headerbar_border_color ${c theme "base02"};
+    @define-color card_bg_color ${c theme "base01"};
+    @define-color card_fg_color ${c theme "base05"};
+    @define-color popover_bg_color ${c theme "base01"};
+    @define-color popover_fg_color ${c theme "base05"};
+    @define-color dialog_bg_color ${c theme "base01"};
+    @define-color dialog_fg_color ${c theme "base05"};
+    @define-color sidebar_bg_color ${c theme "base10"};
+    @define-color sidebar_fg_color ${c theme "base05"};
+    @define-color accent_bg_color ${c theme "base0D"};
+    @define-color accent_fg_color ${c theme "base00"};
+    @define-color accent_color ${c theme "base0D"};
+    @define-color destructive_bg_color ${c theme "base08"};
+    @define-color destructive_fg_color ${c theme "base00"};
+    @define-color success_bg_color ${c theme "base0B"};
+    @define-color success_fg_color ${c theme "base00"};
+    @define-color warning_bg_color ${c theme "base0A"};
+    @define-color warning_fg_color ${c theme "base00"};
+    @define-color error_bg_color ${c theme "base08"};
+    @define-color error_fg_color ${c theme "base00"};
+  '';
+
+  kittyConf = theme: ''
+    # StrataOS Terminal Palette: ${theme.scheme}
+    background ${c theme "base00"}
+    foreground ${c theme "base05"}
+    cursor ${c theme "base0D"}
+    cursor_text_color ${c theme "base00"}
+    selection_background ${c theme "base02"}
+    selection_foreground ${c theme "base06"}
+    active_border_color ${c theme "base0D"}
+    inactive_border_color ${c theme "base01"}
+    active_tab_background ${c theme "base0D"}
+    active_tab_foreground ${c theme "base00"}
+    inactive_tab_background ${c theme "base01"}
+    inactive_tab_foreground ${c theme "base04"}
+    color0 ${c theme "base00"}
+    color8 ${c theme "base03"}
+    color1 ${c theme "base08"}
+    color9 ${c theme "base12"}
+    color2 ${c theme "base0B"}
+    color10 ${c theme "base14"}
+    color3 ${c theme "base0A"}
+    color11 ${c theme "base13"}
+    color4 ${c theme "base0D"}
+    color12 ${c theme "base16"}
+    color5 ${c theme "base0E"}
+    color13 ${c theme "base17"}
+    color6 ${c theme "base0C"}
+    color14 ${c theme "base15"}
+    color7 ${c theme "base05"}
+    color15 ${c theme "base07"}
+  '';
+
+  btopTheme = theme: ''
+    # StrataOS btop++ Theme: ${theme.scheme}
+    theme[main_bg]="${c theme "base00"}"
+    theme[main_fg]="${c theme "base05"}"
+    theme[title]="${c theme "base06"}"
+    theme[hi_fg]="${c theme "base0D"}"
+    theme[selected_bg]="${c theme "base02"}"
+    theme[selected_fg]="${c theme "base06"}"
+    theme[inactive_fg]="${c theme "base03"}"
+    theme[proc_misc]="${c theme "base0C"}"
+    theme[cpu_box]="${c theme "base0D"}"
+    theme[mem_box]="${c theme "base0B"}"
+    theme[net_box]="${c theme "base0E"}"
+    theme[proc_box]="${c theme "base09"}"
+    theme[div_line]="${c theme "base02"}"
+    theme[temp_start]="${c theme "base0B"}"
+    theme[temp_mid]="${c theme "base0A"}"
+    theme[temp_end]="${c theme "base08"}"
+    theme[cpu_start]="${c theme "base0C"}"
+    theme[cpu_mid]="${c theme "base0D"}"
+    theme[cpu_end]="${c theme "base0E"}"
+    theme[free_start]="${c theme "base0B"}"
+    theme[free_mid]="${c theme "base0C"}"
+    theme[free_end]="${c theme "base0D"}"
+    theme[cached_start]="${c theme "base0D"}"
+    theme[cached_mid]="${c theme "base0E"}"
+    theme[cached_end]="${c theme "base08"}"
+    theme[available_start]="${c theme "base0B"}"
+    theme[available_mid]="${c theme "base0A"}"
+    theme[available_end]="${c theme "base08"}"
+    theme[used_start]="${c theme "base0B"}"
+    theme[used_mid]="${c theme "base0A"}"
+    theme[used_end]="${c theme "base08"}"
+    theme[download_start]="${c theme "base0B"}"
+    theme[download_mid]="${c theme "base0C"}"
+    theme[download_end]="${c theme "base0D"}"
+    theme[upload_start]="${c theme "base0A"}"
+    theme[upload_mid]="${c theme "base09"}"
+    theme[upload_end]="${c theme "base08"}"
+    theme[process_start]="${c theme "base0B"}"
+    theme[process_mid]="${c theme "base0A"}"
+    theme[process_end]="${c theme "base08"}"
+  '';
+
+  nvimTheme = name: theme: ''
+    -- StrataOS Neovim Colorscheme: ${theme.scheme}
+    vim.o.background = "${theme.polarity}"
+    vim.cmd("highlight clear")
+    vim.g.colors_name = "strata-${name}"
+    local hi = function(group, opts) vim.api.nvim_set_hl(0, group, opts) end
+    hi("Normal",       { fg = "${c theme "base05"}", bg = "${c theme "base00"}" })
+    hi("NormalFloat",  { fg = "${c theme "base05"}", bg = "${c theme "base01"}" })
+    hi("Comment",      { fg = "${c theme "base03"}", italic = true })
+    hi("Constant",     { fg = "${c theme "base09"}" })
+    hi("String",       { fg = "${c theme "base0B"}" })
+    hi("Identifier",   { fg = "${c theme "base08"}" })
+    hi("Function",     { fg = "${c theme "base0D"}" })
+    hi("Statement",    { fg = "${c theme "base0E"}" })
+    hi("Type",         { fg = "${c theme "base0A"}" })
+    hi("Special",      { fg = "${c theme "base0C"}" })
+    hi("Visual",       { bg = "${c theme "base02"}" })
+    hi("CursorLine",   { bg = "${c theme "base01"}" })
+    hi("LineNr",       { fg = "${c theme "base03"}" })
+    hi("CursorLineNr", { fg = "${c theme "base0D"}", bold = true })
+    hi("StatusLine",   { fg = "${c theme "base05"}", bg = "${c theme "base01"}" })
+    hi("DiagnosticError", { fg = "${c theme "base08"}" })
+    hi("DiagnosticWarn",  { fg = "${c theme "base0A"}" })
+    hi("DiagnosticInfo",  { fg = "${c theme "base0C"}" })
+    hi("DiagnosticHint",  { fg = "${c theme "base0B"}" })
+  '';
+
+  svgWallpaper = name: theme: ''
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 3840 2160" width="3840" height="2160">
+      <defs>
+        <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stop-color="${c theme "base11"}"/>
+          <stop offset="55%" stop-color="${c theme "base00"}"/>
+          <stop offset="100%" stop-color="${c theme "base01"}"/>
+        </linearGradient>
+        <linearGradient id="stratum1" x1="0%" y1="0%" x2="100%" y2="0%">
+          <stop offset="0%" stop-color="${c theme "base0D"}" stop-opacity="0.18"/>
+          <stop offset="100%" stop-color="${c theme "base0C"}" stop-opacity="0.04"/>
+        </linearGradient>
+        <linearGradient id="stratum2" x1="0%" y1="100%" x2="100%" y2="0%">
+          <stop offset="0%" stop-color="${c theme "base0E"}" stop-opacity="0.15"/>
+          <stop offset="100%" stop-color="${c theme "base0B"}" stop-opacity="0.05"/>
+        </linearGradient>
+      </defs>
+      <rect width="3840" height="2160" fill="url(#bg)"/>
+      <path d="M0,1520 Q960,1340 1920,1480 T3840,1320 L3840,2160 L0,2160 Z" fill="url(#stratum1)"/>
+      <path d="M0,1740 Q1120,1580 2140,1690 T3840,1540 L3840,2160 L0,2160 Z" fill="url(#stratum2)"/>
+      <path d="M0,1920 Q1280,1810 2560,1890 T3840,1790 L3840,2160 L0,2160 Z" fill="${c theme "base02"}" fill-opacity="0.45"/>
+      <circle cx="3120" cy="540" r="240" fill="${c theme "base0D"}" fill-opacity="0.08"/>
+      <circle cx="3120" cy="540" r="140" fill="${c theme "base0C"}" fill-opacity="0.10"/>
+    </svg>
+  '';
+
+  enrichedThemes = lib.mapAttrs (name: theme: theme // {
+    id = name;
+    mode = theme.polarity;
+  }) themes;
+
+  byTheme = lib.mapAttrs (name: theme: {
+    kdeColors = kdeColorScheme theme;
+    gtkCss = gtkCss theme;
+    kittyConf = kittyConf theme;
+    btopTheme = btopTheme theme;
+    nvimLua = nvimTheme name theme;
+    wallpaperSvg = svgWallpaper name theme;
+  }) enrichedThemes;
+
+  themesMetadata = builtins.toJSON (lib.mapAttrs (name: theme: {
+    inherit name;
+    id = name;
+    mode = theme.polarity;
+    inherit (theme) scheme slug polarity description base00 base05 base0D base0C;
+  }) enrichedThemes);
+in
+{
+  inherit pool byTheme;
+  themes = enrichedThemes;
+  themesJson = themesMetadata;
+}
