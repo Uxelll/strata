@@ -1,0 +1,894 @@
+//! StrataOS Canonical Schema v2 Validator.
+//! Driven directly by `crate::contract` (generated from `modules/contract.nix`).
+
+use crate::contract::{
+    dns_modes, gpu_vendors, hardening_levels, kernels, palettes, persistence_presets,
+    preseed_allowed_keys, profiles, reserved_usernames, schedulers, virt_types,
+};
+use crate::json::JsonValue;
+
+pub const DSCP_MODES: &[&str] = &["ef", "cs5", "cs6"];
+pub const DESKTOP_MOTION_PROFILES: &[&str] = &["standard", "reduced-motion"];
+pub const VRR_MODES: &[&str] = &["automatic", "always", "never"];
+pub const ROTATIONS: &[&str] = &["normal", "left", "right", "inverted"];
+pub const FEATURES: &[&str] = &[
+    "gaming",
+    "containers",
+    "flatpak",
+    "printing",
+    "bluetooth",
+    "shell",
+];
+
+pub fn is_valid_hostname(s: &str) -> bool {
+    if s.is_empty() || s.len() > 63 {
+        return false;
+    }
+    let bytes = s.as_bytes();
+    if !bytes[0].is_ascii_lowercase() && !bytes[0].is_ascii_digit() {
+        return false;
+    }
+    if !bytes[bytes.len() - 1].is_ascii_lowercase() && !bytes[bytes.len() - 1].is_ascii_digit() {
+        return false;
+    }
+    bytes
+        .iter()
+        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
+}
+
+pub fn is_valid_username(s: &str) -> bool {
+    if s.is_empty() || s.len() > 31 {
+        return false;
+    }
+    if reserved_usernames().contains(&s) {
+        return false;
+    }
+    let bytes = s.as_bytes();
+    if !(bytes[0].is_ascii_lowercase() || bytes[0] == b'_') {
+        return false;
+    }
+    bytes
+        .iter()
+        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'_' || *b == b'-')
+}
+
+pub fn is_valid_timezone(s: &str) -> bool {
+    if s.is_empty() || s.starts_with('/') || s.contains("..") {
+        return false;
+    }
+    if s == "UTC" || s == "GMT" {
+        return true;
+    }
+    let valid_seg = |seg: &str| -> bool {
+        !seg.is_empty()
+            && seg
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'+' || b == b'-')
+    };
+    if let Some(rest) = s.strip_prefix("Etc/") {
+        return valid_seg(rest);
+    }
+    let parts: Vec<&str> = s.split('/').collect();
+    if parts.len() < 2 || parts.len() > 3 {
+        return false;
+    }
+    let valid_region = matches!(
+        parts[0],
+        "Africa"
+            | "America"
+            | "Antarctica"
+            | "Arctic"
+            | "Asia"
+            | "Atlantic"
+            | "Australia"
+            | "Europe"
+            | "Indian"
+            | "Pacific"
+    );
+    valid_region && parts[1..].iter().all(|p| valid_seg(p))
+}
+
+pub fn is_valid_pkg_attr(s: &str) -> bool {
+    if s.is_empty()
+        || s.starts_with('.')
+        || s.ends_with('.')
+        || s.starts_with('-')
+        || s.contains("..")
+    {
+        return false;
+    }
+    s.bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-' || b == b'+' || b == b'.')
+}
+
+pub fn is_valid_system_persist_path(p: &str) -> bool {
+    if !p.starts_with('/') || p.len() <= 1 || p.ends_with('/') {
+        return false;
+    }
+    if p.contains("//") || p.contains("..") || p.contains('\n') || p.contains('\0') {
+        return false;
+    }
+    if p == "/persist"
+        || p.starts_with("/persist/")
+        || p == "/nix"
+        || p.starts_with("/nix/")
+        || p == "/etc/strata"
+        || p.starts_with("/etc/strata/")
+    {
+        return false;
+    }
+    p.split('/')
+        .skip(1)
+        .all(|seg| !seg.is_empty() && seg != "." && seg != "..")
+}
+
+pub fn is_valid_user_persist_path(p: &str) -> bool {
+    if p.is_empty() || p.starts_with('/') || p.ends_with('/') {
+        return false;
+    }
+    if p.contains("//") || p.contains("..") || p.contains('\n') || p.contains('\0') {
+        return false;
+    }
+    p.split('/')
+        .all(|seg| !seg.is_empty() && seg != "." && seg != "..")
+}
+
+pub fn is_valid_pci_bus_id(s: &str) -> bool {
+    let Some(rest) = s.strip_prefix("PCI:") else {
+        return false;
+    };
+    let parts: Vec<&str> = rest.split(':').collect();
+    if parts.len() != 3 {
+        return false;
+    }
+    parts
+        .iter()
+        .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+}
+
+pub fn is_valid_ssh_key(s: &str) -> bool {
+    if s.is_empty() || s.contains('\n') || s.contains('\r') {
+        return false;
+    }
+    let mut parts = s.split_whitespace();
+    let Some(key_type) = parts.next() else {
+        return false;
+    };
+    let Some(blob) = parts.next() else {
+        return false;
+    };
+    let valid_type = matches!(
+        key_type,
+        "ssh-ed25519"
+            | "ssh-rsa"
+            | "ecdsa-sha2-nistp256"
+            | "ecdsa-sha2-nistp384"
+            | "ecdsa-sha2-nistp521"
+            | "sk-ssh-ed25519@openssh.com"
+            | "sk-ecdsa-sha2-nistp256@openssh.com"
+    );
+    valid_type
+        && !blob.is_empty()
+        && blob
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/' || b == b'=')
+}
+
+pub fn is_valid_port_spec(s: &str) -> bool {
+    if let Some((lo_s, hi_s)) = s.split_once('-') {
+        let Ok(lo) = lo_s.parse::<u32>() else {
+            return false;
+        };
+        let Ok(hi) = hi_s.parse::<u32>() else {
+            return false;
+        };
+        (1..=65535).contains(&lo) && (1..=65535).contains(&hi) && lo <= hi
+    } else {
+        let Ok(p) = s.parse::<u32>() else {
+            return false;
+        };
+        (1..=65535).contains(&p)
+    }
+}
+
+pub fn is_valid_rtt(s: &str) -> bool {
+    let num_part = if let Some(n) = s.strip_suffix("us") {
+        n
+    } else if let Some(n) = s.strip_suffix("ms") {
+        n
+    } else if let Some(n) = s.strip_suffix('s') {
+        n
+    } else {
+        return false;
+    };
+    !num_part.is_empty() && num_part.bytes().all(|b| b.is_ascii_digit())
+}
+
+pub fn validate_manifest(doc: &JsonValue) -> Result<(), Vec<String>> {
+    let mut errors = Vec::new();
+    if doc.as_object().is_none() {
+        return Err(vec!["manifest root must be a JSON object".into()]);
+    }
+
+    if let Some(sv) = doc.get("schemaVersion") {
+        if sv.as_i64() != Some(2) {
+            errors.push("schemaVersion must be integer 2".into());
+        }
+    }
+
+    if let Some(h) = doc.get("hostname") {
+        match h.as_str() {
+            Some(s) if is_valid_hostname(s) => {}
+            _ => errors.push("hostname must match RFC 1123 lowercase format (e.g. 'strata')".into()),
+        }
+    }
+
+    if let Some(u) = doc.get("username") {
+        match u.as_str() {
+            Some(s) if is_valid_username(s) => {}
+            Some(s) if reserved_usernames().contains(&s) => {
+                errors.push(format!("username '{}' is a reserved system account", s));
+            }
+            _ => errors.push(
+                "username must match ^[a-z_][a-z0-9_-]{0,30}$ and not be reserved".into(),
+            ),
+        }
+    }
+
+    if let Some(tz) = doc.get("timezone") {
+        match tz.as_str() {
+            Some(s) if is_valid_timezone(s) => {}
+            _ => errors.push(
+                "timezone must be a valid IANA identifier (e.g. 'UTC', 'Europe/Berlin', 'America/New_York')"
+                    .into(),
+            ),
+        }
+    }
+
+    if let Some(p) = doc.get("profile") {
+        match p.as_str() {
+            Some(s) if profiles().contains(&s) => {}
+            _ => errors.push(format!("profile must be one of: {}", profiles().join(", "))),
+        }
+    }
+
+    let disk_val = doc.get_path(&["storage", "disk"]);
+    match disk_val.and_then(|v| v.as_str()) {
+        Some(d)
+            if d.starts_with("/dev/")
+                && d.len() > 5
+                && !d.contains("..")
+                && !d.contains("//")
+                && d.bytes().all(|b| {
+                    b.is_ascii_alphanumeric() || matches!(b, b'/' | b'_' | b'-' | b'.')
+                }) => {}
+        _ => errors.push("storage.disk must be a valid block device path under /dev/".into()),
+    }
+
+    if let Some(zp) = doc.get_path(&["storage", "zramPercent"]) {
+        match zp.as_i64() {
+            Some(v) if (10..=200).contains(&v) => {}
+            _ => errors.push("storage.zramPercent must be an integer between 10 and 200".into()),
+        }
+    }
+    if let Some(zm) = doc.get_path(&["storage", "zramMaxGiB"]) {
+        match zm.as_i64() {
+            Some(v) if v >= 1 => {}
+            _ => errors.push("storage.zramMaxGiB must be a positive integer".into()),
+        }
+    }
+
+    if let Some(dp) = doc.get_path(&["desktop", "profile"]) {
+        match dp.as_str() {
+            Some(s) if DESKTOP_MOTION_PROFILES.contains(&s) => {}
+            _ => errors.push(format!(
+                "desktop.profile must be one of: {}",
+                DESKTOP_MOTION_PROFILES.join(", ")
+            )),
+        }
+    }
+
+    if let Some(pal) = doc.get_path(&["theme", "palette"]) {
+        match pal.as_str() {
+            Some(s) if palettes().contains(&s) => {}
+            _ => errors.push(format!(
+                "theme.palette must be one of: {}",
+                palettes().join(", ")
+            )),
+        }
+    }
+
+    let gpu_val = doc.get_path(&["hardware", "gpu"]);
+    let mut has_nvidia = false;
+    let mut has_intel = false;
+    let mut has_amd = false;
+    if let Some(arr) = gpu_val.and_then(|v| v.as_array()) {
+        for item in arr {
+            match item.as_str() {
+                Some(g) if gpu_vendors().contains(&g) => {
+                    if g == "nvidia" {
+                        has_nvidia = true;
+                    }
+                    if g == "intel" {
+                        has_intel = true;
+                    }
+                    if g == "amd" {
+                        has_amd = true;
+                    }
+                }
+                _ => errors.push("hardware.gpu entries must be 'intel', 'amd', or 'nvidia'".into()),
+            }
+        }
+    } else if gpu_val.is_some() {
+        errors.push("hardware.gpu must be an array of strings".into());
+    }
+
+    let prime_obj = doc.get_path(&["hardware", "prime"]);
+    let mut nvidia_bus_ok = false;
+    let mut intel_bus_ok = false;
+    let mut amd_bus_ok = false;
+    if let Some(p) = prime_obj {
+        if p.as_object().is_none() && !p.is_null() {
+            errors.push("hardware.prime must be an object".into());
+        } else {
+            for field in ["intelBusId", "amdgpuBusId", "nvidiaBusId"] {
+                if let Some(val) = p.get(field) {
+                    if !val.is_null() {
+                        if let Some(s) = val.as_str() {
+                            if is_valid_pci_bus_id(s) {
+                                match field {
+                                    "nvidiaBusId" => nvidia_bus_ok = true,
+                                    "intelBusId" => intel_bus_ok = true,
+                                    "amdgpuBusId" => amd_bus_ok = true,
+                                    _ => {}
+                                }
+                            } else {
+                                errors.push(format!(
+                                    "prime.{} '{}' must match PCI:bus:device:function (decimal)",
+                                    field, s
+                                ));
+                            }
+                        } else {
+                            errors.push(format!("prime.{} must be string or null", field));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let igpu_bus_ok = (has_intel && intel_bus_ok) || (has_amd && amd_bus_ok);
+    if has_nvidia && (has_intel || has_amd) && !(nvidia_bus_ok && igpu_bus_ok) {
+        errors.push(
+            "Hybrid GPU (nvidia + intel/amd) requires hardware.prime.nvidiaBusId and matching intelBusId/amdgpuBusId"
+                .into(),
+        );
+    }
+
+    if let Some(v) = doc.get_path(&["hardware", "virtualization"]) {
+        match v.as_str() {
+            Some(s) if virt_types().contains(&s) => {}
+            _ => errors.push(format!(
+                "hardware.virtualization must be one of: {}",
+                virt_types().join(", ")
+            )),
+        }
+    }
+
+    if let Some(k) = doc.get_path(&["hardware", "kernel"]) {
+        match k.as_str() {
+            Some(s) if kernels().contains(&s) => {}
+            _ => errors.push("hardware.kernel must be 'latest' or 'lts'".into()),
+        }
+    }
+
+    if let Some(h) = doc.get_path(&["security", "hardening"]) {
+        match h.as_str() {
+            Some(s) if hardening_levels().contains(&s) => {}
+            _ => errors.push(format!(
+                "security.hardening must be one of: {}",
+                hardening_levels().join(", ")
+            )),
+        }
+    }
+
+    let mut extra_user_ssh_keys = 0usize;
+    if let Some(users_val) = doc.get("extraUsers") {
+        if let Some(arr) = users_val.as_array() {
+            for u in arr {
+                if let Some(keys_val) = u.get("authorizedKeys") {
+                    if let Some(keys) = keys_val.as_array() {
+                        for k in keys {
+                            match k.as_str() {
+                                Some(s) if is_valid_ssh_key(s) => extra_user_ssh_keys += 1,
+                                _ => errors.push(
+                                    "extraUsers[].authorizedKeys contains an invalid OpenSSH public key"
+                                        .into(),
+                                ),
+                            }
+                        }
+                    } else {
+                        errors.push("extraUsers[].authorizedKeys must be an array of strings".into());
+                    }
+                }
+            }
+        }
+    }
+
+    if let Some(ssh) = doc.get_path(&["security", "ssh"]) {
+        if ssh.as_object().is_some() {
+            let enabled = ssh.get("enable").and_then(|v| v.as_bool()).unwrap_or(false);
+            let pw_auth = ssh
+                .get("passwordAuthentication")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true);
+            let mut key_count = extra_user_ssh_keys;
+            if let Some(keys_val) = ssh.get("authorizedKeys") {
+                if let Some(keys) = keys_val.as_array() {
+                    for k in keys {
+                        match k.as_str() {
+                            Some(s) if is_valid_ssh_key(s) => key_count += 1,
+                            _ => errors.push(
+                                "security.ssh.authorizedKeys contains an invalid OpenSSH public key"
+                                    .into(),
+                            ),
+                        }
+                    }
+                } else {
+                    errors.push("security.ssh.authorizedKeys must be an array of strings".into());
+                }
+            }
+            if enabled && !pw_auth && key_count == 0 {
+                errors.push(
+                    "SSH lockout prevention: passwordAuthentication cannot be false when authorizedKeys is empty"
+                        .into(),
+                );
+            }
+        } else {
+            errors.push("security.ssh must be an object".into());
+        }
+    }
+
+    if let Some(preset) = doc.get_path(&["persistence", "preset"]) {
+        match preset.as_str() {
+            Some(s) if persistence_presets().contains(&s) => {}
+            _ => errors.push(format!(
+                "persistence.preset must be one of: {}",
+                persistence_presets().join(", ")
+            )),
+        }
+    }
+    for sys_field in ["directories", "files"] {
+        if let Some(val) = doc.get_path(&["persistence", sys_field]) {
+            if let Some(arr) = val.as_array() {
+                for item in arr {
+                    match item.as_str() {
+                        Some(p) if is_valid_system_persist_path(p) => {}
+                        _ => errors.push(format!(
+                            "persistence.{} entries must be normalized absolute paths without '..', '//', '/persist', '/nix', or '/etc/strata'",
+                            sys_field
+                        )),
+                    }
+                }
+            } else {
+                errors.push(format!("persistence.{} must be an array of strings", sys_field));
+            }
+        }
+    }
+    for usr_field in ["directories", "files"] {
+        if let Some(val) = doc.get_path(&["persistence", "user", usr_field]) {
+            if let Some(arr) = val.as_array() {
+                for item in arr {
+                    match item.as_str() {
+                        Some(p) if is_valid_user_persist_path(p) => {}
+                        _ => errors.push(format!(
+                            "persistence.user.{} entries must be normalized relative paths without leading '/', '.', or '..'",
+                            usr_field
+                        )),
+                    }
+                }
+            } else {
+                errors.push(format!(
+                    "persistence.user.{} must be an array of strings",
+                    usr_field
+                ));
+            }
+        }
+    }
+    let extract_strs = |path: &[&str]| -> Vec<&str> {
+        doc.get_path(path)
+            .and_then(|v| v.as_array())
+            .map(|arr| arr.iter().filter_map(|x| x.as_str()).collect())
+            .unwrap_or_default()
+    };
+    let sys_dirs = extract_strs(&["persistence", "directories"]);
+    let sys_files = extract_strs(&["persistence", "files"]);
+    let mut sys_overlap: Vec<&str> = Vec::new();
+    for d in sys_dirs {
+        if sys_files.contains(&d) && !sys_overlap.contains(&d) {
+            sys_overlap.push(d);
+            errors.push(format!(
+                "persistence path '{}' cannot appear in both persistence.directories and persistence.files",
+                d
+            ));
+        }
+    }
+    let user_dirs = extract_strs(&["persistence", "user", "directories"]);
+    let user_files = extract_strs(&["persistence", "user", "files"]);
+    let mut user_overlap: Vec<&str> = Vec::new();
+    for d in user_dirs {
+        if user_files.contains(&d) && !user_overlap.contains(&d) {
+            user_overlap.push(d);
+            errors.push(format!(
+                "persistence user path '{}' cannot appear in both persistence.user.directories and persistence.user.files",
+                d
+            ));
+        }
+    }
+
+    if let Some(dns) = doc.get_path(&["network", "dns"]) {
+        match dns.as_str() {
+            Some(s) if dns_modes().contains(&s) => {}
+            _ => errors.push(format!(
+                "network.dns must be one of: {}",
+                dns_modes().join(", ")
+            )),
+        }
+    }
+    if let Some(up) = doc.get_path(&["network", "sqm", "uploadMbit"]) {
+        match up.as_i64() {
+            Some(v) if v >= 1 => {}
+            _ => errors.push("network.sqm.uploadMbit must be a positive integer".into()),
+        }
+    }
+    if let Some(dn) = doc.get_path(&["network", "sqm", "downloadMbit"]) {
+        match dn.as_i64() {
+            Some(v) if v >= 0 => {}
+            _ => errors.push("network.sqm.downloadMbit must be a non-negative integer".into()),
+        }
+    }
+    if let Some(rtt) = doc.get_path(&["network", "sqm", "rtt"]) {
+        match rtt.as_str() {
+            Some(s) if is_valid_rtt(s) => {}
+            _ => errors.push("network.sqm.rtt must match '<integer>(us|ms|s)'".into()),
+        }
+    }
+    let qos_enabled = doc
+        .get_path(&["network", "qos", "enable"])
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+    if let Some(dscp) = doc.get_path(&["network", "qos", "dscp"]) {
+        match dscp.as_str() {
+            Some(s) if DSCP_MODES.contains(&s) => {}
+            _ => errors.push(format!(
+                "network.qos.dscp must be one of: {}",
+                DSCP_MODES.join(", ")
+            )),
+        }
+    }
+    if let Some(prio) = doc.get_path(&["network", "qos", "priority"]) {
+        match prio.as_i64() {
+            Some(v) if (0..=7).contains(&v) => {}
+            _ => errors.push("network.qos.priority must be an integer between 0 and 7".into()),
+        }
+    }
+    if let Some(ports_val) = doc.get_path(&["network", "qos", "udpPorts"]) {
+        if let Some(ports) = ports_val.as_array() {
+            if qos_enabled && ports.is_empty() {
+                errors.push("network.qos.udpPorts must not be empty when QoS is enabled".into());
+            }
+            for p in ports {
+                match p.as_str() {
+                    Some(s) if is_valid_port_spec(s) => {}
+                    _ => errors.push("network.qos.udpPorts contains an invalid port or range".into()),
+                }
+            }
+        } else {
+            errors.push("network.qos.udpPorts must be an array of strings".into());
+        }
+    }
+
+    if let Some(sched) = doc.get_path(&["performance", "scheduler"]) {
+        match sched.as_str() {
+            Some(s) if schedulers().contains(&s) => {}
+            _ => errors.push(format!(
+                "performance.scheduler must be one of: {}",
+                schedulers().join(", ")
+            )),
+        }
+    }
+    if let Some(sc_max) = doc.get_path(&["performance", "shaderCacheMaxGiB"]) {
+        match sc_max.as_i64() {
+            Some(v) if (1..=64).contains(&v) => {}
+            _ => errors.push("performance.shaderCacheMaxGiB must be an integer between 1 and 64".into()),
+        }
+    }
+
+    for kf in ["layout", "variant", "options"] {
+        if let Some(s) = doc.get_path(&["keyboard", kf]).and_then(|v| v.as_str()) {
+            if s.contains('"') || s.contains('\'') || s.contains('\\') || s.contains('\n') {
+                errors.push(format!(
+                    "keyboard.{} must not contain quotes, backslashes, or newlines",
+                    kf
+                ));
+            }
+        }
+    }
+
+    if let Some(pkgs_val) = doc.get("extraPackages") {
+        if let Some(arr) = pkgs_val.as_array() {
+            for item in arr {
+                match item.as_str() {
+                    Some(pkg) if is_valid_pkg_attr(pkg) => {}
+                    _ => errors.push(
+                        "extraPackages entries must be valid Nix package attribute names (alphanumeric, '_', '-', '+')"
+                            .into(),
+                    ),
+                }
+            }
+        } else {
+            errors.push("extraPackages must be an array of strings".into());
+        }
+    }
+
+    if let Some(mons_val) = doc.get_path(&["desktop", "monitors"]) {
+        if let Some(arr) = mons_val.as_array() {
+            for mon in arr {
+                let out_ok = mon
+                    .get("output")
+                    .and_then(|v| v.as_str())
+                    .map(|s| !s.is_empty() && !s.contains(char::is_whitespace))
+                    .unwrap_or(false);
+                if !out_ok {
+                    errors.push("desktop.monitors[].output must be a non-empty connector name".into());
+                }
+                if let Some(vrr) = mon.get("vrr").and_then(|v| v.as_str()) {
+                    if !VRR_MODES.contains(&vrr) {
+                        errors.push(format!(
+                            "desktop.monitors[].vrr must be one of: {}",
+                            VRR_MODES.join(", ")
+                        ));
+                    }
+                }
+                if let Some(rot) = mon.get("rotation").and_then(|v| v.as_str()) {
+                    if !ROTATIONS.contains(&rot) {
+                        errors.push(format!(
+                            "desktop.monitors[].rotation must be one of: {}",
+                            ROTATIONS.join(", ")
+                        ));
+                    }
+                }
+            }
+        } else {
+            errors.push("desktop.monitors must be an array of monitor objects".into());
+        }
+    }
+
+    if let Some(users_val) = doc.get("extraUsers") {
+        if let Some(arr) = users_val.as_array() {
+            for u in arr {
+                match u.get("username").and_then(|v| v.as_str()) {
+                    Some(s) if is_valid_username(s) => {}
+                    Some(s) if reserved_usernames().contains(&s) => {
+                        errors.push(format!("extraUsers username '{}' is a reserved system account", s));
+                    }
+                    _ => errors.push(
+                        "extraUsers[].username must match ^[a-z_][a-z0-9_-]{0,30}$ and not be reserved"
+                            .into(),
+                    ),
+                }
+            }
+        } else {
+            errors.push("extraUsers must be an array of objects".into());
+        }
+    }
+
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors)
+    }
+}
+
+pub fn validate_preseed(doc: &JsonValue) -> Result<(), Vec<String>> {
+    let mut errors = Vec::new();
+    let Some(entries) = doc.as_object() else {
+        return Err(vec!["preseed root must be a JSON object".into()]);
+    };
+    let allowed = preseed_allowed_keys();
+    for (k, _) in entries {
+        if !allowed.contains(&k.as_str()) {
+            errors.push(format!("unknown preseed key '{}'", k));
+        }
+    }
+    if let Err(mut manifest_errs) = validate_manifest(doc) {
+        errors.append(&mut manifest_errs);
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors)
+    }
+}
+
+/// Ensures required Schema v2 defaults are populated on a manifest object.
+pub fn normalize_to_v2(doc: &JsonValue) -> JsonValue {
+    let mut out = doc.clone();
+    out.set("schemaVersion", JsonValue::Number(2.0));
+
+    for (key, def) in [
+        ("hostname", "strata"),
+        ("username", "user"),
+        ("timezone", "UTC"),
+        ("locale", "en_US.UTF-8"),
+        ("profile", "desktop"),
+    ] {
+        if out.get(key).and_then(|v| v.as_str()).is_none() {
+            out.set(key, JsonValue::String(def.into()));
+        }
+    }
+
+    if out.get_path(&["theme", "palette"]).is_none() {
+        out.set_path(
+            &["theme", "palette"],
+            JsonValue::String("obsidian-cyan".into()),
+        );
+    }
+
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_valid_v2_manifest() {
+        let raw = include_str!(env!("STRATA_MANIFEST_EXAMPLE_JSON"));
+        let val = JsonValue::parse(raw).expect("example manifest parses");
+        assert_eq!(validate_manifest(&val), Ok(()));
+    }
+
+    #[test]
+    fn test_reject_reserved_user_and_bad_disk() {
+        let bad = JsonValue::parse(
+            r#"{
+              "schemaVersion": 2,
+              "hostname": "Bad_Host",
+              "username": "root",
+              "storage": { "disk": "sda" }
+            }"#,
+        )
+        .unwrap();
+        let errs = validate_manifest(&bad).unwrap_err();
+        assert!(errs.iter().any(|e| e.contains("hostname")));
+        assert!(errs.iter().any(|e| e.contains("reserved")));
+        assert!(errs.iter().any(|e| e.contains("storage.disk")));
+    }
+
+    #[test]
+    fn test_reject_hybrid_gpu_without_prime() {
+        let bad = JsonValue::parse(
+            r#"{
+              "schemaVersion": 2,
+              "hostname": "strata",
+              "username": "alice",
+              "storage": { "disk": "/dev/nvme0n1" },
+              "hardware": { "gpu": ["intel", "nvidia"] }
+            }"#,
+        )
+        .unwrap();
+        let errs = validate_manifest(&bad).unwrap_err();
+        assert!(errs.iter().any(|e| e.contains("Hybrid GPU")));
+    }
+
+    #[test]
+    fn test_reject_ssh_lockout() {
+        let bad = JsonValue::parse(
+            r#"{
+              "schemaVersion": 2,
+              "hostname": "strata",
+              "username": "alice",
+              "storage": { "disk": "/dev/vda" },
+              "security": {
+                "ssh": {
+                  "enable": true,
+                  "passwordAuthentication": false,
+                  "authorizedKeys": []
+                }
+              }
+            }"#,
+        )
+        .unwrap();
+        let errs = validate_manifest(&bad).unwrap_err();
+        assert!(errs.iter().any(|e| e.contains("lockout")));
+    }
+
+    #[test]
+    fn test_contract_parity_timezone_packages_monitors_and_persist() {
+        assert!(is_valid_timezone("UTC"));
+        assert!(is_valid_timezone("Europe/Berlin"));
+        assert!(is_valid_timezone("America/Argentina/Buenos_Aires"));
+        assert!(!is_valid_timezone("Mars/Olympus_Mons"));
+        assert!(!is_valid_username("greeter"));
+        assert!(!is_valid_username("plasmalogin"));
+        assert!(!is_valid_username("avahi"));
+        assert!(is_valid_pkg_attr("ripgrep"));
+        assert!(is_valid_pkg_attr("kdePackages.kate"));
+        assert!(!is_valid_pkg_attr("../escape"));
+        assert!(!is_valid_pkg_attr("bad pkg"));
+        assert!(is_valid_system_persist_path("/srv/containers"));
+        assert!(!is_valid_system_persist_path("//"));
+        assert!(!is_valid_system_persist_path("/persist/foo"));
+        assert!(is_valid_user_persist_path("Work/Notes"));
+        assert!(!is_valid_user_persist_path("./Work"));
+        assert!(!is_valid_user_persist_path("Work/"));
+    }
+
+    #[test]
+    fn test_reject_overlapping_persistence_dir_and_file() {
+        let bad = JsonValue::parse(
+            r#"{
+              "schemaVersion": 2,
+              "hostname": "strata",
+              "username": "alice",
+              "storage": { "disk": "/dev/vda" },
+              "persistence": {
+                "directories": ["/etc/shared"],
+                "files": ["/etc/shared"],
+                "user": {
+                  "directories": [".gtkrc-2.0"],
+                  "files": [".gtkrc-2.0"]
+                }
+              }
+            }"#,
+        )
+        .unwrap();
+        let errs = validate_manifest(&bad).unwrap_err();
+        assert!(errs.iter().any(|e| e.contains("/etc/shared") && e.contains("persistence.directories")));
+        assert!(errs.iter().any(|e| e.contains(".gtkrc-2.0") && e.contains("persistence.user.directories")));
+    }
+
+    #[test]
+    fn test_validate_storage_desktop_network_and_performance_bounds() {
+        let bad = JsonValue::parse(
+            r#"{
+              "schemaVersion": 2,
+              "hostname": "strata",
+              "username": "alice",
+              "storage": { "disk": "/dev/vda", "zramPercent": 5, "zramMaxGiB": 0 },
+              "desktop": { "profile": "cinematic" },
+              "performance": { "shaderCacheMaxGiB": 128 },
+              "network": {
+                "sqm": { "uploadMbit": 0, "downloadMbit": -1 },
+                "qos": { "enable": true, "dscp": "af11", "priority": 9, "udpPorts": [] }
+              }
+            }"#,
+        )
+        .unwrap();
+        let errs = validate_manifest(&bad).unwrap_err();
+        assert!(errs.iter().any(|e| e.contains("zramPercent")));
+        assert!(errs.iter().any(|e| e.contains("zramMaxGiB")));
+        assert!(errs.iter().any(|e| e.contains("desktop.profile")));
+        assert!(errs.iter().any(|e| e.contains("shaderCacheMaxGiB")));
+        assert!(errs.iter().any(|e| e.contains("uploadMbit")));
+        assert!(errs.iter().any(|e| e.contains("downloadMbit")));
+        assert!(errs.iter().any(|e| e.contains("qos.dscp")));
+        assert!(errs.iter().any(|e| e.contains("qos.priority")));
+        assert!(errs.iter().any(|e| e.contains("udpPorts")));
+
+        // Empty udpPorts is valid when network.qos.enable == false
+        let qos_off = JsonValue::parse(
+            r#"{
+              "schemaVersion": 2,
+              "hostname": "strata",
+              "username": "alice",
+              "storage": { "disk": "/dev/vda" },
+              "network": {
+                "qos": { "enable": false, "udpPorts": [] }
+              }
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(validate_manifest(&qos_off), Ok(()));
+    }
+}

@@ -1,0 +1,10 @@
+[package]
+name = "strata-core"
+version = "2.0.0"
+edition = "2021"
+description = "StrataOS Zero-GUI Core Library: JSON, Nix-generated Schema v2 Contract, Transactional State, and Atomic I/O"
+license = "MIT"
+
+[lib]
+name = "strata_core"
+path = "src/lib.rs"

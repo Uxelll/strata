@@ -55,7 +55,12 @@ impl JsonValue {
 
     pub fn as_i64(&self) -> Option<i64> {
         match self {
-            JsonValue::Number(n) if n.fract() == 0.0 && *n >= (i64::MIN as f64) && *n <= (i64::MAX as f64) => {
+            JsonValue::Number(n)
+                if n.is_finite()
+                    && n.fract() == 0.0
+                    && *n >= (i64::MIN as f64)
+                    && *n < (i64::MAX as f64) =>
+            {
                 Some(*n as i64)
             }
             _ => None,
@@ -181,7 +186,7 @@ impl JsonValue {
             JsonValue::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
             JsonValue::Number(n) => {
                 if n.is_finite() {
-                    if n.fract() == 0.0 && *n >= (i64::MIN as f64) && *n <= (i64::MAX as f64) {
+                    if n.fract() == 0.0 && *n >= (i64::MIN as f64) && *n < (i64::MAX as f64) {
                         out.push_str(&(*n as i64).to_string());
                     } else {
                         out.push_str(&n.to_string());
@@ -281,10 +286,13 @@ fn write_escaped_str(out: &mut String, s: &str) {
     out.push('"');
 }
 
+const MAX_JSON_DEPTH: usize = 128;
+
 struct Parser<'a> {
     input: &'a str,
     bytes: &'a [u8],
     pos: usize,
+    depth: usize,
 }
 
 impl<'a> Parser<'a> {
@@ -293,6 +301,7 @@ impl<'a> Parser<'a> {
             input,
             bytes: input.as_bytes(),
             pos: 0,
+            depth: 0,
         }
     }
 
@@ -317,13 +326,26 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_value(&mut self) -> Result<JsonValue, JsonError> {
+        if self.depth >= MAX_JSON_DEPTH {
+            return Err(self.err("JSON nesting depth exceeds maximum limit (128)"));
+        }
         self.skip_whitespace();
         match self.peek() {
             Some(b'n') => self.parse_null(),
             Some(b't') | Some(b'f') => self.parse_bool(),
             Some(b'"') => self.parse_string().map(JsonValue::String),
-            Some(b'[') => self.parse_array(),
-            Some(b'{') => self.parse_object(),
+            Some(b'[') => {
+                self.depth += 1;
+                let res = self.parse_array();
+                self.depth -= 1;
+                res
+            }
+            Some(b'{') => {
+                self.depth += 1;
+                let res = self.parse_object();
+                self.depth -= 1;
+                res
+            }
             Some(b'-') | Some(b'0'..=b'9') => self.parse_number(),
             Some(_) => Err(self.err("unexpected token")),
             None => Err(self.err("unexpected end of input")),
@@ -388,6 +410,9 @@ impl<'a> Parser<'a> {
         }
         let slice = &self.input[start..self.pos];
         let val: f64 = slice.parse().map_err(|_| self.err("invalid number literal"))?;
+        if !val.is_finite() {
+            return Err(self.err("number literal overflows finite f64 range"));
+        }
         Ok(JsonValue::Number(val))
     }
 
@@ -460,6 +485,10 @@ impl<'a> Parser<'a> {
         if self.pos + 4 > self.bytes.len() {
             return Err(self.err("incomplete \\uXXXX escape"));
         }
+        let raw = &self.bytes[self.pos..self.pos + 4];
+        if !raw.iter().all(|b| b.is_ascii_hexdigit()) {
+            return Err(self.err("invalid hex in \\uXXXX"));
+        }
         let hex = &self.input[self.pos..self.pos + 4];
         let val = u16::from_str_radix(hex, 16).map_err(|_| self.err("invalid hex in \\uXXXX"))?;
         self.pos += 4;
@@ -467,7 +496,7 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_array(&mut self) -> Result<JsonValue, JsonError> {
-        self.pos += 1; // '['
+        self.pos += 1;
         self.skip_whitespace();
         let mut items = Vec::new();
         if self.peek() == Some(b']') {
@@ -493,7 +522,7 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_object(&mut self) -> Result<JsonValue, JsonError> {
-        self.pos += 1; // '{'
+        self.pos += 1;
         self.skip_whitespace();
         let mut entries: Vec<(String, JsonValue)> = Vec::new();
         if self.peek() == Some(b'}') {
@@ -550,9 +579,14 @@ mod tests {
 }"#;
         let parsed = JsonValue::parse(src).expect("should parse valid json");
         assert_eq!(parsed.get("schemaVersion").and_then(|v| v.as_i64()), Some(2));
-        assert_eq!(parsed.get("hostname").and_then(|v| v.as_str()), Some("strata-box"));
         assert_eq!(
-            parsed.get_path(&["features", "gaming"]).and_then(|v| v.as_bool()),
+            parsed.get("hostname").and_then(|v| v.as_str()),
+            Some("strata-box")
+        );
+        assert_eq!(
+            parsed
+                .get_path(&["features", "gaming"])
+                .and_then(|v| v.as_bool()),
             Some(true)
         );
         let pretty = parsed.to_string_pretty();
@@ -565,8 +599,14 @@ mod tests {
         assert!(obj.set_path(&["a", "c"], JsonValue::String("hello".into())));
         assert!(obj.set_path(&["x", "y"], JsonValue::Bool(true)));
         assert_eq!(obj.get_path(&["a", "b"]).and_then(|v| v.as_i64()), Some(1));
-        assert_eq!(obj.get_path(&["a", "c"]).and_then(|v| v.as_str()), Some("hello"));
-        assert_eq!(obj.get_path(&["x", "y"]).and_then(|v| v.as_bool()), Some(true));
+        assert_eq!(
+            obj.get_path(&["a", "c"]).and_then(|v| v.as_str()),
+            Some("hello")
+        );
+        assert_eq!(
+            obj.get_path(&["x", "y"]).and_then(|v| v.as_bool()),
+            Some(true)
+        );
     }
 
     #[test]
@@ -584,5 +624,14 @@ mod tests {
         assert!(JsonValue::parse("{bad}").is_err());
         assert!(JsonValue::parse("[1, 2,]").is_err());
         assert!(JsonValue::parse("\"unterminated").is_err());
+        // Multi-byte UTF-8 inside \uXXXX must return Err instead of panicking
+        assert!(JsonValue::parse("\"\\u000é\"").is_err());
+        // Leading '+' in \uXXXX is invalid JSON
+        assert!(JsonValue::parse("\"\\u+041\"").is_err());
+        // Overflowing float literals must not become Infinity/null
+        assert!(JsonValue::parse("1e400").is_err());
+        // Excessive nesting depth must be rejected cleanly
+        let deep = format!("{}{}", "[".repeat(200), "]".repeat(200));
+        assert!(JsonValue::parse(&deep).is_err());
     }
 }

@@ -1,0 +1,7 @@
+[workspace]
+members = [
+    "crates/strata-core",
+    "crates/strata-priv-helper",
+    "crates/strata-desktop",
+]
+resolver = "2"
