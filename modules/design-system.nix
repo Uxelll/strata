@@ -5,33 +5,13 @@
 let
   cfg = config.strata;
   assets = import ./design/assets.nix { inherit lib; };
-  seedsList = import ./design/seeds.nix;
-  seedsJson = builtins.toJSON seedsList;
 
   activeId = cfg.theme.palette;
   activeTheme = assets.themes.${activeId};
   activeAssets = assets.byTheme.${activeId};
   isLight = activeTheme.mode == "light";
 
-  themeDirs = lib.concatStringsSep "\n" (lib.mapAttrsToList (id: t: ''
-    mkdir -p "$out/share/strata/themes/${id}"
-    cp ${pkgs.writeText "${id}.colors" t.kdeColors} "$out/share/color-schemes/${id}.colors"
-    cp ${pkgs.writeText "${id}.colors" t.kdeColors} "$out/share/strata/themes/${id}/kde.colors"
-    cp ${pkgs.writeText "${id}-gtk.css" t.gtkCss} "$out/share/strata/themes/${id}/gtk.css"
-    cp ${pkgs.writeText "${id}-kitty.conf" t.kittyConf} "$out/share/strata/themes/${id}/kitty.conf"
-    cp ${pkgs.writeText "${id}-btop.theme" t.btopTheme} "$out/share/strata/themes/${id}/btop.theme"
-    cp ${pkgs.writeText "${id}-nvim.lua" t.nvimLua} "$out/share/strata/themes/${id}/nvim.lua"
-    cp ${pkgs.writeText "${id}-wallpaper.svg" t.wallpaperSvg} "$out/share/strata/themes/${id}/wallpaper.svg"
-    cp ${pkgs.writeText "${id}-wallpaper.svg" t.wallpaperSvg} "$out/share/wallpapers/StrataOS/contents/images/${id}.svg"
-  '') assets.byTheme);
-
-  strataThemesPack = pkgs.runCommandLocal "strata-themes-pack" { } ''
-    mkdir -p "$out/share/color-schemes"
-    mkdir -p "$out/share/strata/themes"
-    mkdir -p "$out/share/wallpapers/StrataOS/contents/images"
-    cp ${pkgs.writeText "themes.json" assets.themesJson} "$out/share/strata/themes/themes.json"
-    ${themeDirs}
-  '';
+  strataThemesPack = assets.mkThemesPack pkgs;
 
   gtkSettingsIni = ''
     [Settings]
@@ -102,6 +82,28 @@ let
     [Wayland]
     EnablePrimarySelection=true
   '';
+
+  # Single canonical Tier-2 user seed table: drives both strata-user-seeds and /etc/xdg/strata/seeds.json.
+  userSeeds = [
+    { target = ".config/kdeglobals"; source = "$THEME_DIR/kde.colors"; }
+    { target = ".config/kwinrc"; source = "${pkgs.writeText "kwinrc-seed" kwinrcSeed}"; }
+    { target = ".config/gtk-3.0/settings.ini"; source = "/etc/xdg/gtk-3.0/settings.ini"; }
+    { target = ".config/gtk-3.0/gtk.css"; source = "$THEME_DIR/gtk.css"; }
+    { target = ".config/gtk-4.0/settings.ini"; source = "/etc/xdg/gtk-4.0/settings.ini"; }
+    { target = ".config/gtk-4.0/gtk.css"; source = "$THEME_DIR/gtk.css"; }
+    { target = ".config/kitty/kitty.conf"; source = "/etc/xdg/kitty/kitty.conf"; }
+    { target = ".config/kitty/current-theme.conf"; source = "$THEME_DIR/kitty.conf"; }
+    { target = ".config/btop/themes/${activeId}.theme"; source = "$THEME_DIR/btop.theme"; }
+    { target = ".config/nvim/colors/strata-current.lua"; source = "$THEME_DIR/nvim.lua"; }
+    { target = ".config/nvim/init.lua"; source = "$THEME_DIR/nvim.lua"; }
+    { target = ".config/mpv/mpv.conf"; source = "${pkgs.writeText "mpv.conf" mpvConf}"; }
+    { target = ".config/fastfetch/config.jsonc"; source = "${pkgs.writeText "fastfetch.jsonc" fastfetchConf}"; }
+  ];
+
+  allThemeIdsPattern = lib.concatStringsSep "|" (builtins.attrNames assets.themes);
+  lightThemeIdsPattern = lib.concatStringsSep "|" (
+    builtins.attrNames (lib.filterAttrs (_: t: t.mode == "light") assets.themes)
+  );
 in
 {
   config = {
@@ -116,7 +118,7 @@ in
     environment.etc = {
       "xdg/strata/current-theme".text = "${activeId}\n";
       "xdg/strata/themes.json".text = assets.themesJson;
-      "xdg/strata/seeds.json".text = seedsJson;
+      "xdg/strata/seeds.json".text = builtins.toJSON (map (s: { inherit (s) target; }) userSeeds);
 
       "xdg/gtk-3.0/settings.ini".text = gtkSettingsIni;
       "xdg/gtk-3.0/gtk.css".text = activeAssets.gtkCss;
@@ -179,18 +181,47 @@ in
           printf '%s\n' "$THEME_ID" > "$HOME/.config/strata/current-theme"
         fi
 
-        seed_if_missing ".config/kdeglobals" "$THEME_DIR/kde.colors"
-        seed_if_missing ".config/kwinrc" "${pkgs.writeText "kwinrc-seed" kwinrcSeed}"
-        seed_if_missing ".config/gtk-3.0/settings.ini" "/etc/xdg/gtk-3.0/settings.ini"
-        seed_if_missing ".config/gtk-3.0/gtk.css" "$THEME_DIR/gtk.css"
-        seed_if_missing ".config/gtk-4.0/settings.ini" "/etc/xdg/gtk-4.0/settings.ini"
-        seed_if_missing ".config/gtk-4.0/gtk.css" "$THEME_DIR/gtk.css"
-        seed_if_missing ".config/kitty/kitty.conf" "/etc/xdg/kitty/kitty.conf"
-        seed_if_missing ".config/kitty/current-theme.conf" "$THEME_DIR/kitty.conf"
-        seed_if_missing ".config/btop/themes/$THEME_ID.theme" "$THEME_DIR/btop.theme"
-        seed_if_missing ".config/nvim/init.lua" "$THEME_DIR/nvim.lua"
-        seed_if_missing ".config/mpv/mpv.conf" "${pkgs.writeText "mpv.conf" mpvConf}"
-        seed_if_missing ".config/fastfetch/config.jsonc" "${pkgs.writeText "fastfetch.jsonc" fastfetchConf}"
+        ${lib.concatMapStringsSep "\n        " (s: ''seed_if_missing "${s.target}" "${s.source}"'') userSeeds}
+      '';
+    };
+
+    # ── Plasma Session Theme & Wallpaper Sync (Respects Runtime Theme Choice) ─
+    systemd.user.services.strata-plasma-theme-sync = lib.mkIf cfg.desktop.enable {
+      description = "StrataOS KDE Plasma Theme & Wallpaper Synchronizer";
+      wantedBy = [ "plasma-workspace.target" ];
+      after = [ "plasma-plasmashell.service" "strata-user-seeds.service" ];
+      path = [ pkgs.kdePackages.plasma-workspace ];
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = true;
+      };
+      script = ''
+        set -eu
+        THEME_ID="${activeId}"
+        if [ -f "$HOME/.config/strata/current-theme" ]; then
+          SAVED_ID="$(tr -d ' \t\r\n' < "$HOME/.config/strata/current-theme")"
+          case "$SAVED_ID" in
+            ${allThemeIdsPattern})
+              THEME_ID="$SAVED_ID"
+              ;;
+          esac
+        fi
+
+        case "$THEME_ID" in
+          ${lightThemeIdsPattern}) PLASMA_THEME="breeze-light" ;;
+          *) PLASMA_THEME="breeze-dark" ;;
+        esac
+
+        THEME_DIR="/run/current-system/sw/share/strata/themes/$THEME_ID"
+        [ -d "$THEME_DIR" ] || THEME_DIR="${strataThemesPack}/share/strata/themes/$THEME_ID"
+
+        WALLPAPER="$THEME_DIR/wallpaper.svg"
+        [ -f "$WALLPAPER" ] || WALLPAPER="/run/current-system/sw/share/wallpapers/StrataOS/contents/images/$THEME_ID.svg"
+        if [ -f "$WALLPAPER" ]; then
+          plasma-apply-wallpaperimage "$WALLPAPER" 2>/dev/null || true
+        fi
+        plasma-apply-colorscheme "$THEME_ID" 2>/dev/null || true
+        plasma-apply-desktoptheme "$PLASMA_THEME" 2>/dev/null || true
       '';
     };
   };

@@ -34,18 +34,6 @@ let
     mullvad = [ "194.242.2.2" "2a07:e340::2" ];
   }.${net.dns};
 
-  nftRuleset = pkgs.writeText "strata-qos.nft" ''
-    table inet strata_qos
-    delete table inet strata_qos
-    table inet strata_qos {
-      chain output {
-        type filter hook output priority mangle; policy accept;
-        ip protocol udp udp dport { ${lib.concatStringsSep ", " net.qos.udpPorts} } ip dscp set ${net.qos.dscp} meta priority set 0:${toString net.qos.priority}
-        ip6 nexthdr udp udp dport { ${lib.concatStringsSep ", " net.qos.udpPorts} } ip6 dscp set ${net.qos.dscp} meta priority set 0:${toString net.qos.priority}
-      }
-    }
-  '';
-
   sqmScript = pkgs.writeShellScript "90-strata-sqm" ''
     IFACE="$1"
     ACTION="$2"
@@ -141,16 +129,15 @@ in
     };
 
     # ── DSCP EF / 802.11 WMM Voice Queue Packet Marking ─────────────────────
-    systemd.services.strata-qos = lib.mkIf net.qos.enable {
-      description = "StrataOS Interactive UDP QoS (DSCP ${lib.toUpper net.qos.dscp} / WMM Priority ${toString net.qos.priority})";
-      after = [ "network-pre.target" "nftables.service" ];
-      wantedBy = [ "multi-user.target" ];
-      serviceConfig = {
-        Type = "oneshot";
-        RemainAfterExit = true;
-        ExecStart = "${pkgs.nftables}/bin/nft -f ${nftRuleset}";
-        ExecStop = "${pkgs.nftables}/bin/nft delete table inet strata_qos";
-      };
+    networking.nftables.tables.strata_qos = lib.mkIf net.qos.enable {
+      family = "inet";
+      content = ''
+        chain output {
+          type filter hook output priority mangle; policy accept;
+          ip protocol udp udp dport { ${lib.concatStringsSep ", " net.qos.udpPorts} } ip dscp set ${net.qos.dscp} meta priority set 0:${toString net.qos.priority}
+          ip6 nexthdr udp udp dport { ${lib.concatStringsSep ", " net.qos.udpPorts} } ip6 dscp set ${net.qos.dscp} meta priority set 0:${toString net.qos.priority}
+        }
+      '';
     };
   };
 }

@@ -6,12 +6,42 @@ let
   contract = import ./contract.nix;
 
   pathOf = item: if builtins.isString item then item else item.directory or item.file;
-  sysPersistPaths = map pathOf (cfg.persistence.directories ++ cfg.persistence.files);
-  userPersistPaths = map pathOf (cfg.persistence.user.directories ++ cfg.persistence.user.files);
+  sysDirPaths = map pathOf cfg.persistence.directories;
+  sysFilePaths = map pathOf cfg.persistence.files;
+  userDirPaths = map pathOf cfg.persistence.user.directories;
+  userFilePaths = map pathOf cfg.persistence.user.files;
+  sysPersistPaths = sysDirPaths ++ sysFilePaths;
+  userPersistPaths = userDirPaths ++ userFilePaths;
+  overlappingSysPersist = builtins.filter
+    (p: builtins.elem p cfg.stateless.resolvedSystemFiles)
+    cfg.stateless.resolvedSystemDirectories;
+  overlappingUserPersist = builtins.filter
+    (p: builtins.elem p cfg.stateless.resolvedUserFiles)
+    cfg.stateless.resolvedUserDirectories;
 
-  hasSafePath = p: p != "" && !(lib.hasInfix ".." p);
-  isAbsPath = p: hasSafePath p && lib.hasPrefix "/" p;
-  isRelPath = p: hasSafePath p && !(lib.hasPrefix "/" p);
+  hasSafePath = p:
+    p != ""
+    && !(lib.hasInfix ".." p)
+    && !(lib.hasInfix "//" p)
+    && !(lib.hasInfix "\n" p)
+    && !(lib.hasSuffix "/" p);
+
+  isAbsPath = p:
+    hasSafePath p
+    && lib.hasPrefix "/" p
+    && p != "/"
+    && p != "/persist"
+    && !(lib.hasPrefix "/persist/" p)
+    && p != "/nix"
+    && !(lib.hasPrefix "/nix/" p)
+    && p != "/etc/strata"
+    && !(lib.hasPrefix "/etc/strata/" p)
+    && builtins.all (seg: seg != "" && seg != "." && seg != "..") (lib.tail (lib.splitString "/" p));
+
+  isRelPath = p:
+    hasSafePath p
+    && !(lib.hasPrefix "/" p)
+    && builtins.all (seg: seg != "" && seg != "." && seg != "..") (lib.splitString "/" p);
 
   validBusId = id: id == null || builtins.match contract.pciBusIdRegex id != null;
 
@@ -21,9 +51,14 @@ let
     && !(lib.hasInfix "\\" s)
     && !(lib.hasInfix "\n" s);
 
-  invalidPackages = builtins.filter
-    (p: !(builtins.hasAttr p pkgs && lib.isDerivation pkgs.${p}))
-    cfg.extraPackages;
+  pkgAttrPath = p: lib.splitString "." p;
+  hasValidPkg = p:
+    let path = pkgAttrPath p; in
+    builtins.all (s: s != "") path
+    && lib.hasAttrByPath path pkgs
+    && lib.isDerivation (lib.getAttrFromPath path pkgs);
+
+  invalidPackages = builtins.filter (p: !(hasValidPkg p)) cfg.extraPackages;
 
   systemAccountNames = builtins.attrNames (
     lib.filterAttrs (_: u: !(u.isNormalUser or false)) config.users.users
@@ -40,11 +75,15 @@ in
   config = {
     assertions = [
       {
-        assertion = builtins.elem cfg.schemaVersion [ 1 2 ];
-        message = "strata.schemaVersion must be 1 or 2 (got ${toString cfg.schemaVersion}).";
+        assertion = cfg.schemaVersion == contract.schemaVersion;
+        message = "strata.schemaVersion must be ${toString contract.schemaVersion} (got ${toString cfg.schemaVersion}).";
       }
       {
-        assertion = cfg.storage.disk != null && cfg.storage.disk != "" && lib.hasPrefix "/dev/" cfg.storage.disk;
+        assertion =
+          cfg.storage.disk != null
+          && builtins.match "^/dev/[A-Za-z0-9_./-]+$" cfg.storage.disk != null
+          && !(lib.hasInfix ".." cfg.storage.disk)
+          && !(lib.hasInfix "//" cfg.storage.disk);
         message = "strata.storage.disk must be set to a valid block device path under /dev/ (e.g. /dev/nvme0n1 or /dev/vda).";
       }
       {
@@ -75,6 +114,14 @@ in
         message = "strata.persistence.user.{directories,files} entries must be non-empty paths relative to $HOME without leading '/' or '..'.";
       }
       {
+        assertion = overlappingSysPersist == [ ];
+        message = "strata.persistence.{directories,files} cannot declare a built-in or custom system path as both a directory and a file: ${lib.concatStringsSep ", " overlappingSysPersist}.";
+      }
+      {
+        assertion = overlappingUserPersist == [ ];
+        message = "strata.persistence.user.{directories,files} cannot declare a built-in or custom user path as both a directory and a file: ${lib.concatStringsSep ", " overlappingUserPersist}.";
+      }
+      {
         assertion =
           noQuotes cfg.keyboard.layout
           && noQuotes cfg.keyboard.variant
@@ -93,8 +140,6 @@ in
     system.stateVersion = "26.05";
 
     # ── Nix Store & Daemon Architecture ─────────────────────────────────────
-    nixpkgs.config.allowUnfree = true;
-
     nix = {
       settings = {
         experimental-features = [ "nix-command" "flakes" ];
@@ -102,7 +147,6 @@ in
         build-dir = "/nix/var/nix/builds";
         max-jobs = "auto";
         download-buffer-size = 67108864; # 64 MiB
-        trusted-users = [ "root" "@wheel" ];
       };
       gc = {
         automatic = true;
@@ -110,10 +154,6 @@ in
         options = "--delete-older-than 14d";
       };
     };
-
-    systemd.tmpfiles.rules = [
-      "d /nix/var/nix/builds 0755 root root -"
-    ];
 
     # ── Bootloader, Initrd & Kernel Selection ───────────────────────────────
     boot = {
@@ -225,13 +265,12 @@ in
     # ── Feature Subsystems ──────────────────────────────────────────────────
     programs.zsh.enable = true;
 
-    environment.shellAliases = lib.mkIf cfg.features.shell {
+    environment.shellAliases = lib.mkIf cfg.features.shell ({
       ll = "ls -lah --color=auto";
       la = "ls -A --color=auto";
-      rebuild = "strata rebuild";
-      update = "strata update";
-      doctor = "strata doctor";
-    };
+    } // lib.optionalAttrs cfg.desktop.enable {
+      strata-app = "strata-desktop";
+    });
 
     programs.steam = lib.mkIf cfg.features.gaming {
       enable = true;
@@ -268,6 +307,6 @@ in
       usbutils
       lm_sensors
       neovim
-    ] ++ map (p: pkgs.${p}) (builtins.filter (p: builtins.hasAttr p pkgs) cfg.extraPackages);
+    ] ++ map (p: lib.getAttrFromPath (pkgAttrPath p) pkgs) (builtins.filter hasValidPkg cfg.extraPackages);
   };
 }

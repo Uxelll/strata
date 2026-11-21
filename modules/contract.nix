@@ -1,14 +1,13 @@
-# Canonical StrataOS Schema Contract (Schema Version 2, backward-compatible with v1).
+# Canonical StrataOS Schema Contract (Schema Version 2).
 # Pure Nix data structure shared between:
 #   1. NixOS evaluation assertions & option types (`modules/options.nix`, `modules/core.nix`)
-#   2. The compiled Rust control plane (`strata`)
-#   3. The compiled Rust TUI/Preseed installer (`strata-install`)
+#   2. The compiled Rust core, privileged helper, and desktop control center (`crates/`)
 {
   schemaVersion = 2;
-  supportedSchemaVersions = [ 1 2 ];
+  supportedSchemaVersions = [ 2 ];
 
   hostname = {
-    regex = "^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$";
+    regex = "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$";
     default = "strata";
   };
 
@@ -33,6 +32,9 @@
       "proxy"
       "www-data"
       "backup"
+      "list"
+      "irc"
+      "gnats"
       "nobody"
       "systemd-network"
       "systemd-resolve"
@@ -53,13 +55,17 @@
       "rtkit"
       "geoclue"
       "sshd"
+      "pulse"
       "plasmalogin"
       "sddm"
       "gdm"
+      "lightdm"
       "flatpak"
       "fwupd-refresh"
       "wpa_supplicant"
       "nm-openvpn"
+      "qemu-libvirtd"
+      "tss"
     ];
   };
 
@@ -169,6 +175,9 @@
     "schemaVersion"
     "hostname"
     "username"
+    "password"
+    "passwordHash"
+    "luksPassword"
     "timezone"
     "locale"
     "formatsLocale"
@@ -186,22 +195,5 @@
     "extraUsers"
     "extraPackages"
     "confirmDisk"
-    # Shorthand / v1 compatibility keys accepted at top-level:
-    "disk"
-    "encryption"
-    "gpu"
-    "nvidiaOpen"
-    "prime"
-    "virtualization"
-    "kernel"
-    "gaming"
-    "ssh"
-    "printing"
-    "bluetooth"
-    "shell"
-    "containers"
-    "flatpak"
-    "persistenceProfile"
-    "monitors"
   ];
 }

@@ -11,6 +11,7 @@ in
   config = {
     systemd.services.strata-persist-snapshot = {
       description = "StrataOS Automated Read-Only Btrfs Snapshot of ${persistRoot}";
+      unitConfig.RequiresMountsFor = persistRoot;
       serviceConfig = {
         Type = "oneshot";
         IOSchedulingClass = "idle";
@@ -28,8 +29,8 @@ in
         if [ ! -e "$target" ]; then
           btrfs subvolume snapshot -r "${persistRoot}" "$target" >/dev/null
         fi
-        # Prune oldest automated snapshots beyond the newest 14
-        ls -1dt "${snapDir}"/auto-* 2>/dev/null | tail -n +15 | while read -r old_snap; do
+        # Prune oldest automated snapshots beyond the newest 14 (ISO-8601 UTC names sort chronologically)
+        find "${snapDir}" -mindepth 1 -maxdepth 1 -type d -name 'auto-*' 2>/dev/null | sort -r | tail -n +15 | while IFS= read -r old_snap; do
           [ -n "$old_snap" ] && btrfs subvolume delete "$old_snap" >/dev/null 2>&1 || true
         done
       '';

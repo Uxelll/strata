@@ -14,6 +14,17 @@ let
     else "scx_bpfland";
 
   scxEnabled = cfg.performance.tuning && effectiveScheduler != "none";
+  isLowLatency = cfg.performance.tuning && builtins.elem cfg.profile [ "desktop" "laptop" "gaming" ];
+
+  scxMode =
+    if cfg.profile == "powersave" || cfg.profile == "laptop" then "PowerSave"
+    else if cfg.profile == "gaming" || cfg.features.gaming then "Gaming"
+    else if cfg.profile == "server" then "Server"
+    else "Auto";
+
+  effectiveScxMode =
+    if effectiveScheduler == "scx_cake" then "Auto"
+    else scxMode;
 
   targetPowerProfile =
     if cfg.profile == "powersave" then "power-saver"
@@ -22,30 +33,35 @@ let
 in
 {
   config = {
-    # ── sched_ext (BPF Userspace CPU Scheduler) ─────────────────────────────
-    services.scx = lib.mkIf scxEnabled {
+    # ── sched_ext (BPF Userspace CPU Scheduler Loader) ──────────────────────
+    services.scx-loader = lib.mkIf scxEnabled {
       enable = true;
-      package = pkgs.scx.rustscheds;
-      scheduler = effectiveScheduler;
-      extraArgs =
-        if effectiveScheduler == "scx_lavd" then
-          (if cfg.profile == "laptop" || cfg.profile == "powersave"
-           then [ "--autopower" ]
-           else [ "--performance" ])
-        else [ ];
+      config = {
+        default_sched = effectiveScheduler;
+        default_mode = effectiveScxMode;
+      };
     };
+
+    systemd.services.scx_loader = lib.mkIf scxEnabled {
+      after = [ "dbus.service" ];
+      unitConfig.ConditionPathIsDirectory = "/sys/kernel/sched_ext";
+      restartTriggers = [ config.environment.etc."scx_loader.toml".source ];
+    };
+
+    # PolicyKit authorization (`share/polkit-1/actions/org.scx.Loader.policy`) is shipped
+    # natively by `pkgs.scx-loader` (installed when `services.scx-loader.enable = true`).
 
     # ── Adaptive Power Profile Policy ───────────────────────────────────────
     services.power-profiles-daemon.enable = true;
 
     systemd.services.strata-power-policy = {
       description = "StrataOS Hardware-Aware Power Profile Policy (${cfg.profile})";
-      after = [ "power-profiles-daemon.service" ];
+      after = [ "power-profiles-daemon.service" "multi-user.target" ];
       wants = [ "power-profiles-daemon.service" ];
-      wantedBy = [ "multi-user.target" ];
+      wantedBy = [ "graphical.target" "power-profiles-daemon.service" ];
       serviceConfig = {
         Type = "oneshot";
-        RemainAfterExit = true;
+        RemainAfterExit = false;
       };
       script = ''
         ctl="${pkgs.power-profiles-daemon}/bin/powerprofilesctl"
@@ -93,19 +109,26 @@ in
         apply_ionice = true;
         apply_oom_score_adj = true;
         apply_cgroup = false;
+        cgroup_load = false;
         apply_latnice = false;
         loglevel = "warn";
       };
     };
 
-    # ── Kernel Preemption, VM Sysctls & THP Tuning ──────────────────────────
-    boot.kernelParams = lib.mkIf cfg.performance.tuning [
-      "preempt=full"
-      "threadirqs"
-      "transparent_hugepage=madvise"
-    ];
+    systemd.services.ananicy-cpp = lib.mkIf cfg.performance.tuning {
+      restartTriggers = [ config.environment.etc."ananicy.d".source ];
+    };
 
-    boot.kernel.sysctl = lib.mkIf cfg.performance.tuning {
+    # ── Kernel Preemption, VM Sysctls & THP Tuning ──────────────────────────
+    boot.kernelParams = lib.mkIf cfg.performance.tuning (
+      [ "transparent_hugepage=madvise" ]
+      ++ lib.optionals isLowLatency [
+        "preempt=full"
+        "threadirqs"
+      ]
+    );
+
+    boot.kernel.sysctl = lib.mkIf cfg.performance.tuning ({
       "vm.swappiness" = 150;
       "vm.vfs_cache_pressure" = 50;
       "vm.dirty_bytes" = 268435456;
@@ -114,8 +137,9 @@ in
       "vm.watermark_scale_factor" = 125;
       "vm.page-cluster" = 0;
       "kernel.nmi_watchdog" = 0;
+    } // lib.optionalAttrs isLowLatency {
       "kernel.split_lock_mitigate" = 0;
-    };
+    });
 
     systemd.tmpfiles.rules = lib.mkIf cfg.performance.tuning [
       "w /sys/kernel/mm/transparent_hugepage/enabled - - - - madvise"
@@ -123,11 +147,17 @@ in
       "w /sys/kernel/mm/transparent_hugepage/khugepaged/max_ptes_none - - - - 0"
     ];
 
-    # ── Block Device I/O Scheduler Udev Rules ───────────────────────────────
+    # ── Block Device I/O Scheduler & Power Supply Udev Rules ────────────────
     services.udev.extraRules = lib.mkIf cfg.performance.tuning ''
-      ACTION=="add|change", SUBSYSTEM=="block", ATTR{queue/rotational}=="1", ATTR{queue/scheduler}="bfq"
-      ACTION=="add|change", SUBSYSTEM=="block", KERNEL=="sd[a-z]*|mmcblk[0-9]*", ATTR{queue/rotational}=="0", ATTR{queue/scheduler}="mq-deadline"
-      ACTION=="add|change", SUBSYSTEM=="block", KERNEL=="nvme[0-9]*n[0-9]*", ATTR{queue/scheduler}="none"
+      # Dynamic power profile switching on AC/battery state events
+      SUBSYSTEM=="power_supply", ATTR{online}=="*", TAG+="systemd", ENV{SYSTEMD_WANTS}="strata-power-policy.service"
+
+      # Rotational HDD: BFQ
+      ACTION=="add|change", SUBSYSTEM=="block", ENV{DEVTYPE}=="disk", ATTR{queue/rotational}=="1", ATTR{queue/scheduler}="bfq"
+      # SATA SSD and MMC: MQ Deadline
+      ACTION=="add|change", SUBSYSTEM=="block", ENV{DEVTYPE}=="disk", KERNEL=="sd[a-z]*|mmcblk[0-9]*", ATTR{queue/rotational}=="0", ATTR{queue/scheduler}="mq-deadline"
+      # NVMe: None
+      ACTION=="add|change", SUBSYSTEM=="block", ENV{DEVTYPE}=="disk", KERNEL=="nvme[0-9]*n[0-9]*", ATTR{queue/scheduler}="none"
     '';
 
     # ── Real-Time Audio PAM Limits ──────────────────────────────────────────

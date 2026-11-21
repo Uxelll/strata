@@ -15,6 +15,6 @@
     ./design-system.nix
     ./desktop.nix
     ./recovery.nix
-    ./cli.nix
+    ./app.nix
   ];
 }

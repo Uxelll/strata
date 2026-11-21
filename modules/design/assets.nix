@@ -6,8 +6,8 @@
 #   - btop++ system monitor themes ($out/btop/<name>.theme)
 #   - Neovim Lua colorschemes ($out/nvim/<name>.lua)
 #   - 4K Architectural Vector Wallpapers ($out/wallpapers/<name>.svg)
-#   - Metadata index ($out/themes.json) for `strata-theme`
-{ lib, pkgs ? null, pool ? import ./palette-pool.nix, themes ? import ./themes.nix { inherit pool; } }:
+#   - Metadata index ($out/themes.json) for `strata-desktop`
+{ lib, themes ? import ./themes.nix }:
 
 let
   hexDigit = c: {
@@ -27,22 +27,23 @@ let
 
   kdeColorScheme = theme:
     let
+      primary = theme.primary or (c theme "base0D");
       normal = {
         BackgroundNormal = rgb (c theme "base00");
         BackgroundAlternate = rgb (c theme "base01");
-        DecorationFocus = rgb (c theme "base0D");
+        DecorationFocus = rgb primary;
         DecorationHover = rgb (c theme "base0C");
         ForegroundNormal = rgb (c theme "base05");
         ForegroundActive = rgb (c theme "base06");
         ForegroundInactive = rgb (c theme "base03");
-        ForegroundLink = rgb (c theme "base0D");
+        ForegroundLink = rgb primary;
         ForegroundVisited = rgb (c theme "base0E");
         ForegroundNegative = rgb (c theme "base08");
         ForegroundNeutral = rgb (c theme "base0A");
         ForegroundPositive = rgb (c theme "base0B");
       };
       selection = normal // {
-        BackgroundNormal = rgb (c theme "base0D");
+        BackgroundNormal = rgb primary;
         BackgroundAlternate = rgb (c theme "base02");
         ForegroundNormal = rgb (c theme "base00");
         ForegroundActive = rgb (c theme "base00");
@@ -62,10 +63,10 @@ let
       (section "Colors:Tooltip" normal)
       (section "Colors:View" normal)
       (section "Colors:Window" normal)
-      "[General]\nColorScheme=${theme.slug}\nName=${theme.scheme}"
+      "[General]\nColorScheme=${theme.id}\nName=${theme.scheme}\nAccentColor=${rgb primary}\nLastUsedCustomAccentColor=${rgb primary}"
       "[KDE]\nwidgetStyle=Breeze"
       (section "WM" {
-        activeBlend = rgb (c theme "base0D");
+        activeBlend = rgb primary;
         activeBackground = rgb (c theme "base00");
         activeForeground = rgb (c theme "base05");
         inactiveBlend = rgb (c theme "base03");
@@ -74,7 +75,10 @@ let
       })
     ];
 
-  gtkCss = theme: ''
+  gtkCss = theme:
+    let
+      primary = theme.primary or (c theme "base0D");
+    in ''
     /* StrataOS Generated GTK-3 / GTK-4 Theme: ${theme.scheme} (${theme.polarity}) */
     @define-color window_bg_color ${c theme "base00"};
     @define-color window_fg_color ${c theme "base05"};
@@ -91,9 +95,9 @@ let
     @define-color dialog_fg_color ${c theme "base05"};
     @define-color sidebar_bg_color ${c theme "base10"};
     @define-color sidebar_fg_color ${c theme "base05"};
-    @define-color accent_bg_color ${c theme "base0D"};
+    @define-color accent_bg_color ${primary};
     @define-color accent_fg_color ${c theme "base00"};
-    @define-color accent_color ${c theme "base0D"};
+    @define-color accent_color ${primary};
     @define-color destructive_bg_color ${c theme "base08"};
     @define-color destructive_fg_color ${c theme "base00"};
     @define-color success_bg_color ${c theme "base0B"};
@@ -104,17 +108,20 @@ let
     @define-color error_fg_color ${c theme "base00"};
   '';
 
-  kittyConf = theme: ''
+  kittyConf = theme:
+    let
+      primary = theme.primary or (c theme "base0D");
+    in ''
     # StrataOS Terminal Palette: ${theme.scheme}
     background ${c theme "base00"}
     foreground ${c theme "base05"}
-    cursor ${c theme "base0D"}
+    cursor ${primary}
     cursor_text_color ${c theme "base00"}
     selection_background ${c theme "base02"}
     selection_foreground ${c theme "base06"}
-    active_border_color ${c theme "base0D"}
+    active_border_color ${primary}
     inactive_border_color ${c theme "base01"}
-    active_tab_background ${c theme "base0D"}
+    active_tab_background ${primary}
     active_tab_foreground ${c theme "base00"}
     inactive_tab_background ${c theme "base01"}
     inactive_tab_foreground ${c theme "base04"}
@@ -247,15 +254,47 @@ let
     wallpaperSvg = svgWallpaper name theme;
   }) enrichedThemes;
 
-  themesMetadata = builtins.toJSON (lib.mapAttrs (name: theme: {
-    inherit name;
-    id = name;
-    mode = theme.polarity;
-    inherit (theme) scheme slug polarity description base00 base05 base0D base0C;
-  }) enrichedThemes);
+  contract = import ../contract.nix;
+
+  themesList = map (id:
+    let theme = enrichedThemes.${id}; in {
+      inherit id;
+      inherit (theme) name scheme slug mode polarity family contrast description primary;
+      bg0 = theme.base00;
+      fg0 = theme.base05;
+      surface = theme.base01;
+      surface_alt = theme.base02;
+      muted = theme.base03;
+      inherit (theme) base00 base05 base0D base0C;
+    }
+  ) contract.palettes;
+
+  themesMetadata = builtins.toJSON themesList;
+
+  mkThemesPack = pkgs:
+    let
+      themeCommands = lib.concatStringsSep "\n" (lib.mapAttrsToList (id: t: ''
+        mkdir -p "$out/share/strata/themes/${id}"
+        cp ${pkgs.writeText "${id}.colors" t.kdeColors} "$out/share/color-schemes/${id}.colors"
+        cp ${pkgs.writeText "${id}.colors" t.kdeColors} "$out/share/strata/themes/${id}/kde.colors"
+        cp ${pkgs.writeText "${id}-gtk.css" t.gtkCss} "$out/share/strata/themes/${id}/gtk.css"
+        cp ${pkgs.writeText "${id}-kitty.conf" t.kittyConf} "$out/share/strata/themes/${id}/kitty.conf"
+        cp ${pkgs.writeText "${id}-btop.theme" t.btopTheme} "$out/share/strata/themes/${id}/btop.theme"
+        cp ${pkgs.writeText "${id}-nvim.lua" t.nvimLua} "$out/share/strata/themes/${id}/nvim.lua"
+        cp ${pkgs.writeText "${id}-wallpaper.svg" t.wallpaperSvg} "$out/share/strata/themes/${id}/wallpaper.svg"
+        cp ${pkgs.writeText "${id}-wallpaper.svg" t.wallpaperSvg} "$out/share/wallpapers/StrataOS/contents/images/${id}.svg"
+      '') byTheme);
+    in
+    pkgs.runCommandLocal "strata-themes-pack-2.0.0" { } ''
+      mkdir -p "$out/share/color-schemes"
+      mkdir -p "$out/share/strata/themes"
+      mkdir -p "$out/share/wallpapers/StrataOS/contents/images"
+      cp ${pkgs.writeText "themes.json" themesMetadata} "$out/share/strata/themes/themes.json"
+      ${themeCommands}
+    '';
 in
 {
-  inherit pool byTheme;
+  inherit byTheme mkThemesPack;
   themes = enrichedThemes;
   themesJson = themesMetadata;
 }

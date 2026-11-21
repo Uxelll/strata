@@ -1,15 +1,13 @@
 #!/usr/bin/env python3
 """
 StrataOS Design System & WCAG 2.1 Perceptual Contrast Auditor.
-Verifies:
-  1. 20 hue families x 7 steps = 140 unique valid hex colors in the pool.
-  2. 24 architectural neutral colors.
-  3. All 7 StrataOS themes (5 dark + 2 daylight) satisfy:
-     - WCAG 2.1 AAA (>= 7.0:1) primary body text (base05 vs base00).
-     - WCAG 2.1 AA (>= 4.5:1) across all 14 semantic & bright accent text slots
-       (base08..base0F, base12..base17) and secondary labels (base03, base04).
-     - Zero duplicate accent hex values within any theme.
-     - Perceptual hue band compliance and minimum separation against color collisions.
+Verifies all 7 StrataOS themes (5 dark + 2 daylight) satisfy:
+  - Valid 6-digit hex colors across all Base24 slots.
+  - WCAG 2.1 AAA (>= 7.0:1) primary body text (base05 vs base00).
+  - WCAG 2.1 AA (>= 4.5:1) across all 14 semantic & bright accent text slots
+    (base08..base0F, base12..base17) and secondary labels (base03, base04).
+  - Zero duplicate accent hex values within any theme.
+  - Perceptual hue band compliance and minimum separation against color collisions.
 """
 from __future__ import annotations
 
@@ -33,6 +31,7 @@ ROLES = {
 }
 
 ACCENT_SLOTS = [f"base0{i:X}" for i in range(8, 16)] + [f"base1{i}" for i in range(2, 8)]
+ALL_SLOTS = [f"base0{i:X}" for i in range(0, 16)] + ["base10", "base11"] + [f"base1{i}" for i in range(2, 8)]
 
 
 def rgb(hex_str: str) -> tuple[float, float, float]:
@@ -73,36 +72,9 @@ def main(json_path: str) -> int:
         data = json.load(fp)
 
     failures: list[str] = []
-    families = data["families"]
-    neutrals = data["neutrals"]
     themes = data["themes"]
 
-    grid = [v for fam in families.values() for v in fam.values()]
-    if len(families) != 20:
-        failures.append(f"families: expected 20, got {len(families)}")
-    if any(len(f) != 7 for f in families.values()):
-        failures.append("families: every hue family must have 7 steps")
-    if len(grid) != 140:
-        failures.append(f"grid: expected 140 colors, got {len(grid)}")
-    if len(neutrals) != 24:
-        failures.append(f"neutrals: expected 24 colors, got {len(neutrals)}")
-
-    for fam_name, fam in families.items():
-        for step, val in fam.items():
-            if not isinstance(val, str) or not HEX_RE.match(val):
-                failures.append(f"families.{fam_name}.{step}: invalid hex {val!r}")
-
-    for idx, val in enumerate(neutrals):
-        if not isinstance(val, str) or not HEX_RE.match(val):
-            failures.append(f"neutrals[{idx}]: invalid hex {val!r}")
-
-    dup_grid = {v for v in grid if grid.count(v) > 1}
-    if dup_grid:
-        failures.append(f"grid contains duplicate hex values: {sorted(dup_grid)}")
-
     print("=== StrataOS Design System Audit ===")
-    print(f"Hue families : {len(families)} x 7 = {len(grid)} colors")
-    print(f"Neutrals     : {len(neutrals)} steps")
     print(f"Themes       : {len(themes)} (Dark + Daylight)")
     print()
 
@@ -115,6 +87,11 @@ def main(json_path: str) -> int:
         failures.append(f"themes: expected 5 dark and 2 light themes, got {dark_count} dark / {light_count} light")
 
     for name, theme in themes.items():
+        for slot in ALL_SLOTS:
+            val = theme.get(slot)
+            if not isinstance(val, str) or not HEX_RE.match(val):
+                failures.append(f"{name}.{slot}: invalid hex {val!r}")
+
         bg = theme["base00"]
         fg = theme["base05"]
         polarity = theme["polarity"]

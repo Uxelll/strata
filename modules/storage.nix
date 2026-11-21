@@ -95,19 +95,13 @@ in
     };
 
     # Scrub only `/persist` (since `/nix` and `/persist` share the same Btrfs pool).
+    # NixOS 26.11 instantiates `btrfs-scrub@.service` (which already configures
+    # Nice = 19, IOSchedulingClass = "idle", and CPUSchedulingPolicy = "idle").
     services.btrfs.autoScrub = {
       enable = true;
       interval = "monthly";
       fileSystems = [ "/persist" ];
     };
-    systemd.services."btrfs-scrub--persist".serviceConfig = {
-      IOSchedulingClass = "idle";
-      Nice = 19;
-    };
-
-    systemd.tmpfiles.rules = [
-      "d /persist/.snapshots 0750 root wheel -"
-    ];
 
     environment.systemPackages = [ pkgs.btrfs-progs ];
   };

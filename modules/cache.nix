@@ -20,6 +20,7 @@ in
 
     systemd.services.strata-shader-cache-prune = {
       description = "StrataOS Persistent GPU Shader Cache Quota Enforcer (${toString maxGiB} GiB)";
+      unitConfig.RequiresMountsFor = cfg.stateless.persistRoot;
       serviceConfig = {
         Type = "oneshot";
         IOSchedulingClass = "idle";
@@ -30,7 +31,7 @@ in
         MAX_KIB=${toString maxKiB}
         for home in "${cfg.stateless.persistRoot}"/homes/*; do
           [ -d "$home/.cache" ] || continue
-          for sub in mesa_shader_cache mesa_shader_cache_db nvidia/GLCache dxvk vkd3d-proton; do
+          for sub in mesa_shader_cache mesa_shader_cache_db nvidia/GLCache dxvk vkd3d vkd3d-proton; do
             dir="$home/.cache/$sub"
             [ -d "$dir" ] || continue
             used_kib="$(du -sk "$dir" 2>/dev/null | awk '{print $1}')"

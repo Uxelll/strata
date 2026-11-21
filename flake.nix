@@ -19,7 +19,8 @@
       };
       strataLib = import ./nix/lib.nix { inherit nixpkgs disko; };
       strataModule = strataLib.strataModule;
-      strataPackages = import ./nix/packages.nix { inherit pkgs; };
+      diskoPkg = disko.packages.${system}.disko;
+      strataPackages = import ./nix/packages.nix { inherit pkgs diskoPkg; };
 
       defaultManifestPath =
         if builtins.pathExists ./manifest.json
@@ -122,11 +123,38 @@
             };
           };
         };
+
+        strata-iso = nixpkgs.lib.nixosSystem {
+          inherit system;
+          modules = [
+            (import ./modules/iso.nix { inherit nixpkgs disko self; })
+          ];
+        };
       };
 
       packages.${system} = strataPackages // {
+        disko = disko.packages.${system}.disko;
+        iso = self.nixosConfigurations.strata-iso.config.system.build.isoImage;
         vm-test-stateless = import ./tests/vm-stateless.nix {
           inherit pkgs strataModule;
+        };
+      };
+
+      apps.${system} = {
+        default = {
+          type = "app";
+          program = "${strataPackages.strata-desktop}/bin/strata-desktop";
+        };
+        install = {
+          type = "app";
+          program = "${pkgs.writeShellScript "strata-install-app" ''
+            export STRATA_INSTALLER_MODE=1
+            exec "${strataPackages.strata-desktop}/bin/strata-desktop" "$@"
+          ''}";
+        };
+        strata-desktop = {
+          type = "app";
+          program = "${strataPackages.strata-desktop}/bin/strata-desktop";
         };
       };
 
@@ -143,10 +171,15 @@
           gcc
           shellcheck
           jq
+          mkpasswd
           hyperfine
           python3
           just
+          disko.packages.${system}.disko
         ];
+        STRATA_CONTRACT_JSON = "${pkgs.writeText "strata-contract.json" (builtins.toJSON strataLib.contract)}";
+        STRATA_THEMES_JSON = "${pkgs.writeText "strata-themes.json" strataLib.assets.themesJson}";
+        STRATA_MANIFEST_EXAMPLE_JSON = "${./manifest.example.json}";
       };
     };
 }

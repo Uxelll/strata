@@ -2,27 +2,27 @@
 
 default: check
 
-# Build the native Rust control plane, man pages, and shell completions
+# Build the native GTK 4 desktop application, launchers, icons, and Polkit policy
 build:
-    nix build .#strata-cli --no-link
+    nix --extra-experimental-features 'nix-command flakes' build .#strata-desktop --no-link
 
 # Build the multi-toolkit WCAG-verified themes pack
 build-themes:
-    nix build .#strata-themes-pack --no-link
+    nix --extra-experimental-features 'nix-command flakes' build .#strata-themes-pack --no-link
 
-# Run ShellCheck across all shell scripts and test suites
+# Run ShellCheck across all shell scripts
 lint:
-    shellcheck scripts/*.sh tests/*.sh
+    shellcheck install.sh scripts/*.sh
 
 # Run WCAG 2.1 AA/AAA and perceptual hue audit across all 7 palettes
 audit-design:
     nix build .#checks.x86_64-linux.design-system --no-link
 
-# Run Rust unit tests, CLI spec parity, and behavioral test suites
+# Run Rust unit tests, self-test, and desktop bundle checks
 test:
-    nix build .#checks.x86_64-linux.cli --no-link
+    nix build .#checks.x86_64-linux.app --no-link
 
-# Run all 9 NixOS architectural, stateless, storage, performance, security, and CLI checks
+# Run all 9 NixOS architectural, stateless, storage, performance, security, and desktop app checks
 check:
     nix build \
       .#checks.x86_64-linux.stateless \
@@ -33,9 +33,9 @@ check:
       .#checks.x86_64-linux.desktop \
       .#checks.x86_64-linux.design-system \
       .#checks.x86_64-linux.matrix \
-      .#checks.x86_64-linux.cli \
+      .#checks.x86_64-linux.app \
       --no-link
 
-# Run hyperfine CLI & evaluation benchmarks
+# Run hyperfine startup & controller self-test latency benchmarks
 bench:
-    bash scripts/bench.sh
+    bash scripts/bench.sh "$(nix build .#strata-desktop --no-link --print-out-paths | head -n 1)/bin/strata-desktop"

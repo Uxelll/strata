@@ -1,23 +1,10 @@
-# StrataOS Declarative Option Hierarchy (`strata.*`).
-# Supports both structured Schema v2 domains (`storage.*`, `hardware.*`, `security.*`,
-# `features.*`, `network.*`, `performance.*`, `persistence.*`, `desktop.*`, `theme.*`)
-# and top-level shorthand keys (`disk`, `encryption`, `gpu`, `kernel`, `gaming`, `ssh`, etc.)
-# for concise Nix overrides and preseed compatibility.
+# StrataOS Declarative Option Hierarchy (`strata.*`, canonical Schema v2).
 { config, lib, ... }:
 
 let
   inherit (lib) mkOption mkEnableOption types;
   contract = import ./contract.nix;
   cfg = config.strata;
-
-  mkToggle = desc: defaultVal: mkOption {
-    type = types.either types.bool (types.submodule {
-      options.enable = mkEnableOption desc;
-    });
-    default = { enable = defaultVal; };
-    apply = x: if builtins.isBool x then { enable = x; } else x;
-    description = "Toggle ${desc} (accepts boolean or { enable = bool; }).";
-  };
 
   sshSubmodule = types.submodule {
     options = {
@@ -93,7 +80,7 @@ in
     schemaVersion = mkOption {
       type = types.int;
       default = contract.schemaVersion;
-      description = "Manifest schema version (current: 2, supports 1 and 2).";
+      description = "Manifest schema version (Schema v2).";
     };
 
     hostname = mkOption {
@@ -146,15 +133,13 @@ in
         description = "Enable the KDE Plasma 6 Wayland desktop environment.";
       };
       profile = mkOption {
-        type = types.enum [ "standard" "reduced-motion" "stock" "low-motion" ];
+        type = types.enum [ "standard" "reduced-motion" ];
         default = "standard";
-        apply = x: if x == "stock" then "standard" else if x == "low-motion" then "reduced-motion" else x;
         description = "Desktop motion and compositor effects preset.";
       };
       monitors = mkOption {
         type = types.listOf monitorSubmodule;
-        default = cfg.monitors;
-        defaultText = lib.literalExpression "config.strata.monitors";
+        default = [ ];
         description = "Declarative monitor layout applied via kscreen-doctor on session startup.";
       };
     };
@@ -170,32 +155,27 @@ in
     hardware = {
       gpu = mkOption {
         type = types.listOf (types.enum contract.gpuVendors);
-        default = cfg.gpu;
-        defaultText = lib.literalExpression "config.strata.gpu";
+        default = [ ];
         description = "Detected GPU vendors (intel, amd, nvidia).";
       };
       nvidiaOpen = mkOption {
         type = types.bool;
-        default = cfg.nvidiaOpen;
-        defaultText = lib.literalExpression "config.strata.nvidiaOpen";
+        default = true;
         description = "Use NVIDIA open-source kernel modules (Turing/RTX 20xx and newer).";
       };
       prime = {
-        intelBusId = mkOption { type = types.nullOr types.str; default = cfg.prime.intelBusId; };
-        amdgpuBusId = mkOption { type = types.nullOr types.str; default = cfg.prime.amdgpuBusId; };
-        nvidiaBusId = mkOption { type = types.nullOr types.str; default = cfg.prime.nvidiaBusId; };
+        intelBusId = mkOption { type = types.nullOr types.str; default = null; };
+        amdgpuBusId = mkOption { type = types.nullOr types.str; default = null; };
+        nvidiaBusId = mkOption { type = types.nullOr types.str; default = null; };
       };
       virtualization = mkOption {
         type = types.enum contract.virtualizationTypes;
-        default = cfg.virtualization;
-        defaultText = lib.literalExpression "config.strata.virtualization";
+        default = "none";
         description = "Hypervisor guest integration profile.";
       };
       kernel = mkOption {
-        type = types.nullOr (types.enum contract.kernels);
-        default = cfg.kernel;
-        defaultText = lib.literalExpression "config.strata.kernel";
-        apply = x: if x == null then "latest" else x;
+        type = types.enum contract.kernels;
+        default = "latest";
         description = "Kernel track (`latest` mainline or `lts` long-term support).";
       };
       fwupd = mkOption {
@@ -208,19 +188,17 @@ in
     storage = {
       disk = mkOption {
         type = types.nullOr types.str;
-        default = cfg.disk;
-        defaultText = lib.literalExpression "config.strata.disk";
+        default = null;
         description = "Target whole-disk block device path (e.g. /dev/nvme0n1 or /dev/vda).";
       };
       encryption = mkOption {
         type = types.bool;
-        default = cfg.encryption;
-        defaultText = lib.literalExpression "config.strata.encryption";
+        default = false;
         description = "Enable LUKS2 full-disk encryption with Argon2id.";
       };
       luksKeyFile = mkOption {
         type = types.nullOr types.str;
-        default = cfg.luksKeyFile;
+        default = null;
         internal = true;
         description = "Transient format-time LUKS keyfile path.";
       };
@@ -258,12 +236,8 @@ in
         description = "Enable stateful nftables host firewall.";
       };
       ssh = mkOption {
-        type = types.either types.bool sshSubmodule;
-        default = cfg.ssh;
-        defaultText = lib.literalExpression "config.strata.ssh";
-        apply = x: if builtins.isBool x
-          then { enable = x; authorizedKeys = [ ]; passwordAuthentication = true; }
-          else x;
+        type = sshSubmodule;
+        default = { enable = false; authorizedKeys = [ ]; passwordAuthentication = true; };
         description = "OpenSSH daemon configuration with lockout prevention and fail2ban.";
       };
     };
@@ -271,32 +245,33 @@ in
     features = {
       gaming = mkOption {
         type = types.bool;
-        default = cfg.gaming.enable or (cfg.profile == "gaming");
+        default = cfg.profile == "gaming";
+        defaultText = lib.literalExpression ''config.strata.profile == "gaming"'';
         description = "Enable Steam, Proton/Wine ntsync, 32-bit graphics/audio, and gaming sysctl tuning.";
       };
       containers = mkOption {
         type = types.bool;
-        default = cfg.containers.enable;
+        default = false;
         description = "Enable Podman rootless/rootful container runtime with Docker CLI compatibility.";
       };
       flatpak = mkOption {
         type = types.bool;
-        default = cfg.flatpak.enable;
+        default = true;
         description = "Enable sandboxed Flatpak desktop application support with XDG portals.";
       };
       printing = mkOption {
         type = types.bool;
-        default = cfg.printing.enable;
+        default = false;
         description = "Enable CUPS printing subsystem with Gutenprint drivers.";
       };
       bluetooth = mkOption {
         type = types.bool;
-        default = cfg.bluetooth.enable;
+        default = true;
         description = "Enable BlueZ Bluetooth stack.";
       };
       shell = mkOption {
         type = types.bool;
-        default = cfg.shell.enable;
+        default = true;
         description = "Enable curated Zsh/Bash aliases and history ergonomics.";
       };
     };
@@ -400,10 +375,7 @@ in
     persistence = {
       preset = mkOption {
         type = types.enum contract.persistencePresets;
-        default =
-          if cfg.persistenceProfile == "standard" then "developer"
-          else if cfg.persistenceProfile == "minimal" then "minimal"
-          else "workstation";
+        default = "workstation";
         description = "Selective persistence tier (`minimal`, `workstation`, or `developer` which persists container/VM volumes).";
       };
       directories = mkOption {
@@ -440,45 +412,6 @@ in
       type = types.listOf types.str;
       default = [ ];
       description = "Additional top-level nixpkgs package names to install system-wide.";
-    };
-
-    # ── Top-level Shorthand / Schema v1 Compatibility Aliases ───────────────
-    disk = mkOption { type = types.nullOr types.str; default = null; description = "Shorthand alias for `strata.storage.disk`."; };
-    encryption = mkOption { type = types.bool; default = false; description = "Shorthand alias for `strata.storage.encryption`."; };
-    luksKeyFile = mkOption { type = types.nullOr types.str; default = null; internal = true; };
-    gpu = mkOption { type = types.listOf (types.enum contract.gpuVendors); default = [ ]; description = "Shorthand alias for `strata.hardware.gpu`."; };
-    nvidiaOpen = mkOption { type = types.bool; default = true; description = "Shorthand alias for `strata.hardware.nvidiaOpen`."; };
-    prime = {
-      intelBusId = mkOption { type = types.nullOr types.str; default = null; };
-      amdgpuBusId = mkOption { type = types.nullOr types.str; default = null; };
-      nvidiaBusId = mkOption { type = types.nullOr types.str; default = null; };
-    };
-    monitors = mkOption { type = types.listOf monitorSubmodule; default = [ ]; description = "Shorthand alias for `strata.desktop.monitors`."; };
-    virtualization = mkOption { type = types.enum contract.virtualizationTypes; default = "none"; description = "Shorthand alias for `strata.hardware.virtualization`."; };
-    kernel = mkOption {
-      type = types.nullOr (types.enum contract.kernels);
-      default = "latest";
-      apply = x: if x == null then "latest" else x;
-      description = "Shorthand alias for `strata.hardware.kernel`.";
-    };
-    ssh = mkOption {
-      type = types.either types.bool sshSubmodule;
-      default = { enable = false; authorizedKeys = [ ]; passwordAuthentication = true; };
-      apply = x: if builtins.isBool x
-        then { enable = x; authorizedKeys = [ ]; passwordAuthentication = true; }
-        else x;
-      description = "Shorthand alias for `strata.security.ssh`.";
-    };
-    gaming = mkToggle "Steam and gaming stack" false;
-    containers = mkToggle "Podman container stack" false;
-    flatpak = mkToggle "Flatpak sandboxed desktop applications" true;
-    printing = mkToggle "CUPS printing subsystem" false;
-    bluetooth = mkToggle "Bluetooth subsystem" true;
-    shell = mkToggle "curated shell defaults" true;
-    persistenceProfile = mkOption {
-      type = types.nullOr (types.enum [ "minimal" "workstation" "standard" "developer" ]);
-      default = null;
-      description = "Shorthand alias for `strata.persistence.preset`.";
     };
 
     # ── Read-Only Evaluated Introspection Outputs ───────────────────────────

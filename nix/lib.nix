@@ -4,15 +4,13 @@
 let
   inherit (nixpkgs) lib;
   contract = import ../modules/contract.nix;
-  palettePool = import ../modules/design/palette-pool.nix;
-  themes = import ../modules/design/themes.nix { pool = palettePool; };
-  assets = import ../modules/design/assets.nix { inherit lib; pool = palettePool; inherit themes; };
-  seeds = import ../modules/design/seeds.nix;
+  themes = import ../modules/design/themes.nix;
+  assets = import ../modules/design/assets.nix { inherit lib themes; };
   strataModule = import ./module.nix { inherit disko; };
 
-  # Strip installer-only transient keys (`password`, `passwordHash`) before feeding into `options.strata`.
+  # Strip installer-only transient keys (`password`, `passwordHash`, `luksPassword`, `confirmDisk`) before feeding into `options.strata`.
   sanitizeManifestAttrs = raw:
-    builtins.removeAttrs raw [ "password" "passwordHash" ];
+    builtins.removeAttrs raw [ "password" "passwordHash" "luksPassword" "confirmDisk" ];
 
   fromManifestFile = path:
     sanitizeManifestAttrs (builtins.fromJSON (builtins.readFile path));
@@ -35,6 +33,7 @@ let
       strataModule
       {
         nixpkgs.hostPlatform = lib.mkDefault system;
+        nixpkgs.config.allowUnfree = lib.mkDefault true;
         strata = lib.recursiveUpdate manifestAttrs (sanitizeManifestAttrs strata);
       }
     ] ++ modules;
@@ -43,10 +42,8 @@ in
 {
   inherit
     contract
-    palettePool
     themes
     assets
-    seeds
     strataModule
     sanitizeManifestAttrs
     fromManifestFile

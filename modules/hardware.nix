@@ -22,7 +22,11 @@ in
       }
     ];
 
-    # ── Graphics & Vulkan / VA-API Acceleration ─────────────────────────────
+    # ── Early KMS & Graphics / Vulkan / VA-API Acceleration ─────────────────
+    boot.initrd.kernelModules =
+      lib.optional (has "amd") "amdgpu"
+      ++ lib.optional (has "intel") "i915";
+
     hardware.graphics = {
       enable = true;
       enable32Bit = cfg.features.gaming || has "nvidia";
@@ -30,9 +34,9 @@ in
     };
 
     services.xserver.videoDrivers =
-      if isHybrid then [ "modesetting" "nvidia" ]
-      else if has "nvidia" then [ "nvidia" ]
-      else [ ];
+      (lib.optional (has "amd") "amdgpu")
+      ++ (lib.optional (has "intel") "modesetting")
+      ++ (lib.optional (has "nvidia") "nvidia");
 
     hardware.nvidia = lib.mkIf (has "nvidia") {
       modesetting.enable = true;
@@ -40,7 +44,7 @@ in
         enable = true;
         finegrained = isHybrid;
       };
-      dynamicBoost.enable = has "nvidia";
+      dynamicBoost.enable = isHybrid || cfg.profile == "laptop";
       open = cfg.hardware.nvidiaOpen;
       nvidiaSettings = true;
       package = config.boot.kernelPackages.nvidiaPackages.stable;
@@ -75,10 +79,10 @@ in
     services.fwupd.enable = cfg.hardware.fwupd;
 
     # ── Hypervisor Guest Integrations ───────────────────────────────────────
-    services.qemuGuest.enable = virt == "kvm" || virt == "qemu";
-    services.spice-vdagentd.enable = (virt == "kvm" || virt == "qemu") && cfg.desktop.enable;
-    virtualisation.vmware.guest.enable = virt == "vmware";
-    virtualisation.virtualbox.guest.enable = virt == "virtualbox";
-    virtualisation.hypervGuest.enable = virt == "hyperv";
+    services.qemuGuest.enable = lib.mkDefault (virt == "kvm" || virt == "qemu");
+    services.spice-vdagentd.enable = lib.mkDefault ((virt == "kvm" || virt == "qemu") && cfg.desktop.enable);
+    virtualisation.vmware.guest.enable = lib.mkDefault (virt == "vmware");
+    virtualisation.virtualbox.guest.enable = lib.mkDefault (virt == "virtualbox");
+    virtualisation.hypervGuest.enable = lib.mkDefault (virt == "hyperv");
   };
 }

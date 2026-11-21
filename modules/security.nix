@@ -1,6 +1,6 @@
 # StrataOS Security Architecture: Tiered Kernel/Sysctl Hardening, SSH Lockout Prevention,
 # Fail2ban Intrusion Mitigation, Polkit/Sudo Least-Privilege, and Transaction Locks.
-{ config, lib, ... }:
+{ config, lib, pkgs, ... }:
 
 let
   cfg = config.strata;
@@ -85,6 +85,13 @@ in
     security = {
       polkit.enable = true;
       rtkit.enable = true;
+      wrappers.pkexec = {
+        enable = lib.mkForce true;
+        setuid = true;
+        owner = "root";
+        group = "root";
+        source = "${lib.getBin pkgs.polkit}/bin/pkexec";
+      };
       sudo = {
         enable = true;
         execWheelOnly = true;
