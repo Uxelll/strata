@@ -13,45 +13,76 @@ let
   desktopCfg = mkProf "desktop" { };
   laptopCfg = mkProf "laptop" { };
   gamingCfg = mkProf "gaming" { };
+  gamingBpflandCfg = mkProf "gaming" { performance.scheduler = "scx_bpfland"; };
+  serverCfg = mkProf "server" { };
   powersaveCfg = mkProf "powersave" { };
   noScxCfg = mkProf "desktop" { performance.scheduler = "none"; };
 
   assertions = [
-    # 1. sched_ext profile selection
-    (desktopCfg.services.scx.enable == true)
-    (desktopCfg.services.scx.scheduler == "scx_bpfland")
+    # 1. sched_ext profile selection via scx-loader
+    (desktopCfg.services.scx-loader.enable == true)
+    (desktopCfg.services.scx-loader.config.default_sched == "scx_bpfland")
+    (desktopCfg.services.scx-loader.config.default_mode == "Auto")
 
-    (laptopCfg.services.scx.enable == true)
-    (laptopCfg.services.scx.scheduler == "scx_lavd")
-    (laptopCfg.services.scx.extraArgs == [ "--autopower" ])
+    (laptopCfg.services.scx-loader.enable == true)
+    (laptopCfg.services.scx-loader.config.default_sched == "scx_lavd")
+    (laptopCfg.services.scx-loader.config.default_mode == "PowerSave")
 
-    (gamingCfg.services.scx.enable == true)
-    (gamingCfg.services.scx.scheduler == "scx_cake")
+    (gamingCfg.services.scx-loader.enable == true)
+    (gamingCfg.services.scx-loader.config.default_sched == "scx_cake")
+    (gamingCfg.services.scx-loader.config.default_mode == "Auto")
+    (gamingCfg.strata.features.gaming == true)
+    (gamingCfg.programs.steam.enable == true)
 
-    (powersaveCfg.services.scx.enable == false)
-    (noScxCfg.services.scx.enable == false)
+    (gamingBpflandCfg.services.scx-loader.config.default_sched == "scx_bpfland")
+    (gamingBpflandCfg.services.scx-loader.config.default_mode == "Gaming")
 
-    # 2. ananicy-cpp yields CPU nice/sched to scx when scx is enabled
+    # scx_loader systemd unit integration
+    (desktopCfg.systemd.services.scx_loader.restartTriggers != [ ])
+    (desktopCfg.systemd.services.scx_loader.unitConfig.ConditionPathIsDirectory == "/sys/kernel/sched_ext")
+    (builtins.elem "dbus.service" desktopCfg.systemd.services.scx_loader.after)
+
+    # Low-latency kernel params & split_lock_mitigate=0 stay scoped to interactive profiles, not server
+    (builtins.elem "preempt=full" desktopCfg.boot.kernelParams)
+    (!(builtins.elem "preempt=full" serverCfg.boot.kernelParams))
+    (!(builtins.elem "threadirqs" serverCfg.boot.kernelParams))
+    (!(serverCfg.boot.kernel.sysctl ? "kernel.split_lock_mitigate"))
+
+    (powersaveCfg.services.scx-loader.enable == false)
+    (noScxCfg.services.scx-loader.enable == false)
+
+    # 2. PolicyKit authorization comes from pkgs.scx-loader without duplicate writeTextDir collisions
+    (builtins.elem pkgs.scx-loader desktopCfg.environment.systemPackages)
+    (!(builtins.elem pkgs.scx-loader powersaveCfg.environment.systemPackages))
+    (!(builtins.any (p: (p.name or "") == "org.scx.Loader.policy") desktopCfg.environment.systemPackages))
+
+    # 3. ananicy-cpp yields CPU nice/sched to scx when scx is enabled
     (desktopCfg.services.ananicy.enable == true)
     (desktopCfg.services.ananicy.settings.apply_nice == false)
     (desktopCfg.services.ananicy.settings.apply_sched == false)
     (desktopCfg.services.ananicy.settings.apply_ionice == true)
+    (desktopCfg.services.ananicy.settings.cgroup_load == false)
+    (desktopCfg.systemd.services.ananicy-cpp.restartTriggers != [ ])
     (noScxCfg.services.ananicy.settings.apply_nice == true)
     (noScxCfg.services.ananicy.settings.apply_sched == true)
 
-    # 3. systemd-oomd PSI memory pressure without ManagedOOMSwap
+    # 4. systemd-oomd PSI memory pressure without ManagedOOMSwap
     (desktopCfg.systemd.oomd.enable == true)
     (desktopCfg.systemd.slices."user".sliceConfig.ManagedOOMMemoryPressure == "kill")
     (desktopCfg.systemd.slices."user".sliceConfig.ManagedOOMMemoryPressureLimit == "80%")
     (!(desktopCfg.systemd.slices."user".sliceConfig ? ManagedOOMSwap))
 
-    # 4. Adaptive power policy script reflects profile
+    # 5. Adaptive power policy script reflects profile and avoids multi-user.target ordering cycle
     (lib.hasInfix "target=\"performance\"" desktopCfg.systemd.services.strata-power-policy.script)
     (lib.hasInfix "target=\"balanced\"" laptopCfg.systemd.services.strata-power-policy.script)
     (lib.hasInfix "target=\"power-saver\"" powersaveCfg.systemd.services.strata-power-policy.script)
+    (!(builtins.elem "multi-user.target" desktopCfg.systemd.services.strata-power-policy.wantedBy))
+    (lib.hasInfix "ENV{DEVTYPE}==\"disk\"" desktopCfg.services.udev.extraRules)
+    (lib.hasInfix "SUBSYSTEM==\"power_supply\"" desktopCfg.services.udev.extraRules)
   ];
 in
 assert lib.all (x: x) assertions;
 pkgs.runCommandLocal "check-strata-performance" { } ''
+  test -f "${pkgs.scx-loader}/share/polkit-1/actions/org.scx.Loader.policy"
   echo "PASS: Hardware-aware performance profiles, sched_ext, oomd, and ananicy verified." > "$out"
 ''

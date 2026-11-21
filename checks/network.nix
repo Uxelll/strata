@@ -48,9 +48,11 @@ let
     (netCfg.boot.kernel.sysctl."net.core.default_qdisc" == "fq")
     (netCfg.boot.kernel.sysctl."net.ipv4.tcp_mtu_probing" == 1)
 
-    # 5. CAKE SQM dispatcher & QoS nftables service generated
+    # 5. CAKE SQM dispatcher & declarative QoS nftables table generated
     (netCfg.environment.etc ? "NetworkManager/dispatcher.d/90-strata-sqm")
-    (netCfg.systemd.services ? strata-qos)
+    (netCfg.networking.nftables.tables ? strata_qos)
+    (netCfg.networking.nftables.tables.strata_qos.family == "inet")
+    (lib.hasInfix "ip dscp set ef" netCfg.networking.nftables.tables.strata_qos.content)
   ];
 in
 assert lib.all (x: x) assertions;

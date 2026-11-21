@@ -1,123 +1,40 @@
-# Phase 6: Control Plane (`strata`), Installer (`strata-install`) & Theme Engine (`strata-theme`) Guide
+# Phase 6: Native Desktop Control Center (`strata-desktop`) & Graphical Installer Guide
 
-## 1. Unified Control Plane Architecture (`crates/strata-cli/`)
+## 1. Split 3-Crate Rust Architecture (`crates/strata-{core,priv-helper,desktop}/`)
 
-The StrataOS control plane is compiled into three self-contained Rust binaries installed system-wide via [`modules/cli.nix`](../modules/cli.nix):
-- **`strata`**: System lifecycle, transactional manifest state editor, Btrfs snapshot manager, and health/drift auditor.
-- **`strata-install`**: Interactive TUI wizard and unattended JSON preseed installer.
-- **`strata-theme`**: Instantaneous multi-toolkit runtime color-scheme switcher.
+StrataOS separates its native zero-external-crate Rust control plane into three focused crates: shared domain core (`strata-core`), minimal zero-GUI root Polkit helper (`strata-priv-helper`), and unprivileged GTK 4 desktop application (`strata-desktop`), installed via [`modules/app.nix`](../modules/app.nix):
 
-### 1.1 Four-Layer Configuration Precedence
-Every `strata` invocation resolves its operational settings across four layers (highest to lowest priority):
-1. **Layer 4 — Explicit CLI Flags**: `--flake`, `--manifest`, `--persist-root`, `--lock-file`, `--color`, `--no-color`, `--verbose`, `--quiet`, `--json`, `--dry-run`, `--yes`.
-2. **Layer 3 — Environment Variables**: `STRATA_FLAKE_DIR`, `STRATA_MANIFEST`, `STRATA_PERSIST_ROOT`, `STRATA_LOCK_FILE`, `STRATA_COLOR`, `NO_COLOR`, `STRATA_VERBOSE`, `STRATA_QUIET`, `STRATA_JSON`, `STRATA_DRY_RUN`, `STRATA_YES`.
-3. **Layer 2 — User Config File**: `$XDG_CONFIG_HOME/strata/config.yaml` (or `~/.config/strata/config.yaml` / `STRATA_CONFIG_FILE`).
-4. **Layer 1 — Built-in Defaults**: `/persist/etc/nixos` (fallback `/etc/nixos`), `/persist`, `/run/lock/strata.lock`.
+- **Minimalist Technical Workbench UI (`crates/strata-desktop/src/ui/`)**: Persistent logically grouped sidebar, clean top header bar with live manifest sync state & `Ctrl+K` Command Palette, progressive-disclosure forms, and a collapsible bottom Operation Console Drawer.
+- **One-Command LiveCD Quick Start (`./install.sh` / `nix run .#install`)**: Bundles `disko`, `mkpasswd`, and partitioning utilities in `strata-priv-helper`, plus wrapped GTK 4/Adwaita/icons in `strata-desktop`. Launching `STRATA_INSTALLER_MODE=1 strata-desktop` opens directly to the **System Installer** workspace with live RAM/Swap telemetry while streaming install plans over stdin directly to elevated zero-GUI `strata-priv-helper exec-install` / `exec-repair` via passwordless `sudo -n` or `pkexec` (never writing secret plans to `/tmp`).
+- **Freeze Prevention (GTK Main Thread & LiveCD OOM Guards)**:
+  - All potentially blocking operations (diagnostics, hardware preflight, theme toolkit sync, Btrfs snapshots, password updates, privileged manifest writes, rebuilds, rollbacks, GC, and installation) run on background worker threads with batched 600-line bounded console output.
+  - On LiveCD installations: binary-cached `kde-gtk-config` wrapper (no C++/Qt6 source rebuild), automatic temporary compressed `zram` swap when absent, disk-backed `TMPDIR` / `XDG_CACHE_HOME` / `build-dir` under `/mnt/nix/var/nix/builds`, adaptive RAM-aware Nix parallelism throttling, and build-time compiler cache reclamation in `install.sh`.
 
-Inspect active configuration and provenance at any time:
-```bash
-strata config show --origin
-strata config show --origin --json
-```
+### 1.1 Three-Layer Runtime Configuration Precedence
+`strata-desktop` resolves its operational paths and simulation mode across three layers (highest to lowest priority), inspectable inside **Setup & Config → Runtime Env**:
+1. **Layer 3 — Session Overrides (`ConfigOverrides`)**: In-app Simulation (Dry-Run) toggle or temporary session settings.
+2. **Layer 2 — Environment Variables**: `STRATA_FLAKE_DIR`, `STRATA_MANIFEST`, `STRATA_PERSIST_ROOT`, `STRATA_LOCK_FILE`, `STRATA_VERBOSE`, `STRATA_DRY_RUN`.
+3. **Layer 1 — Built-in Canonical Defaults**: `/persist/etc/nixos` (fallback `/etc/strata/flake` or `/etc/nixos`), `/persist`, `/run/lock/strata.lock`.
 
 ---
 
-## 2. Complete `strata` Command Reference
+## 2. Twelve Graphical Workspaces
 
-### 2.1 System Lifecycle Commands
-```bash
-# View system dashboard (OS version, profile, palette, generation, snapshot count, manifest validity)
-strata status [--json]
+All state mutations acquire an exclusive `flock` on `/run/lock/strata.lock`, validate the resulting JSON against the Schema v2 contract before writing, create an atomic `.bak` backup, and write via `sync_all()` + atomic `rename()`:
 
-# Validate manifest.json and switch to a new system generation
-strata rebuild [--ask] [--boot] [-- <extra nixos-rebuild args>]
-
-# Stage a new system generation for the next reboot without switching immediately
-strata boot [--ask]
-
-# Update flake.lock inputs (rotates newest 5 flake.lock.bak-* backups and prints input revision diffs)
-strata update [--commit] [--rebuild]
-
-# Atomically roll back to the previous or a specific system generation
-strata rollback [--generation <N>]
-
-# Prune old generations (always preserving the active generation) and run garbage collection
-strata clean [--keep <N> | --keep-since <DURATION>] [--optimise]
-```
-
-### 2.2 Transactional Declarative State Commands
-All state commands acquire an exclusive `flock` on `/run/lock/strata.lock`, validate the resulting JSON against the Schema v2 contract before writing, create an atomic `.bak` backup, and write via atomic rename:
-```bash
-# Package management (strata.extraPackages)
-strata pkg list [--json]
-strata pkg add htop jq ripgrep
-strata pkg remove htop
-
-# Selective persistence management (strata.persistence.*)
-strata persist status [--json]
-strata persist add --user Workspace
-strata persist add --system /srv/containers
-strata persist remove --user Workspace
-
-# Feature subsystem toggles (gaming, containers, flatpak, printing, bluetooth, shell)
-strata feature list [--json]
-strata feature enable gaming
-strata feature enable containers
-strata feature disable printing
-
-# Hardware-aware profile switching (desktop, laptop, gaming, workstation, server, powersave)
-strata profile show [--json]
-strata profile set laptop
-
-# OpenSSH server & authorized public key management
-strata ssh list [--json]
-strata ssh add-key "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI... user@host"
-strata ssh enable
-
-# Declarative Wayland monitor topology & VRR (applied via kscreen-doctor)
-strata display list [--json]
-strata display set-monitor DP-1 --mode 2560x1440@165 --pos 0,0 --scale 1.25 --vrr automatic
-strata display clear-monitors
-
-# Read-only Btrfs snapshot management (/persist/.snapshots)
-strata snapshot list [--json]
-strata snapshot create pre-experiment
-strata snapshot prune --keep 10
-strata snapshot restore pre-experiment-1793748000 --path homes/user/.config
-
-# Interactive transactional editor & password management
-strata settings
-strata passwd [USER]
-```
-
-### 2.3 Diagnostics & Stateless Drift Auditing (`doctor` / `audit`)
-```bash
-# Comprehensive health check with actionable hardware/persistence suggestions
-strata doctor --suggest
-
-# Strict machine-readable JSON audit for CI or monitoring
-strata audit --strict --json
-```
-
----
-
-## 3. Installing StrataOS (`strata-install`)
-
-### 3.1 Interactive TUI Installation
-Run `strata-install` from the live environment to launch the guided hardware-detecting wizard:
-```bash
-sudo strata-install
-```
-
-### 3.2 Unattended Preseed Installation
-Provide a Schema v2 (or legacy Schema v1) preseed file via `--preseed` or `STRATA_PRESEED`:
-```bash
-# Validate a preseed file and preview the normalized Schema v2 target manifest
-strata-install --preseed ./my-preseed.json --validate-only --json
-
-# Dry-run stage into a temporary root (verifies 0600 secrets and 0644 manifest)
-strata-install --preseed ./my-preseed.json --root /tmp/stage-mnt --dry-run
-
-# Perform unattended installation
-sudo strata-install --preseed ./my-preseed.json --yes
-```
+1. **Overview**: Live OS version, profile, palette, kernel track, persistence tier, current generation, snapshot count, Schema v2 validity badge, one-click template initialization when missing, and a live `manifest.json` vs `manifest.json.bak` diff viewer with backup restoration.
+2. **System Lifecycle**:
+   - **Single-Build Closure Preview & Activation**: Builds once into a temporary link, computes `nix store diff-closures`, presents a scrollable confirmation dialog, and activates (`switch` or `boot`) without redundant rebuilds.
+   - **Flake Lockfile Management**: Inspects locked input revisions and ages in days, updates `flake.lock` with 5-backup rotation, and optionally commits to Git and rebuilds.
+   - **System Generations & Rollback**: Lists `/nix/var/nix/profiles/system-*-link` generations and rolls back atomically after confirmation.
+   - **Store Cleanup & GC**: Prunes old generations (by count or duration, always preserving the active generation), runs `nix-collect-garbage`, and optionally runs `nix store optimise`.
+3. **Packages**: Filterable list of `strata.extraPackages`, attribute validation (`is_valid_pkg_attr`), quick-add chips, and per-package removal.
+4. **Persistence**: Selects `minimal`, `workstation`, or `developer` preset and adds/removes system or user `$HOME` persistent directories and files with path-traversal rejection.
+5. **Profiles & Features**: Switches between the 6 hardware profiles (`desktop`, `laptop`, `gaming`, `workstation`, `server`, `powersave`), toggles all 6 subsystem features (`gaming`, `containers`, `flatpak`, `printing`, `bluetooth`, `shell`), and configures `sched_ext` and shader cache quotas.
+6. **Design Themes**: Showcases all 7 WCAG 2.1 AAA palettes (5 dark + 2 daylight) with instant live re-styling of the running GTK 4 application window alongside KDE Plasma 6, GTK 3/4, Kitty, btop, Neovim, and wallpaper synchronization.
+7. **Display & Monitors**: Configures desktop motion profile (`standard` / `reduced-motion`) and per-output Wayland monitor topology (`mode`, `position`, `scale`, `vrr`, `rotation`).
+8. **Security & SSH**: Configures kernel hardening tier (`relaxed`, `standard`, `strict`), nftables firewall, OpenSSH with lockout prevention, authorized public keys, and isolated `0600` yescrypt password updates in `/persist/secrets/<user>.passwd`.
+9. **Btrfs Snapshots**: Creates read-only Btrfs snapshots in `/persist/.snapshots`, prunes oldest snapshots beyond retention count, and restores relative paths via CoW reflink copies.
+10. **Diagnostics & Audit**: Runs comprehensive mount, `0600` secret mode, `sched_ext`, THP, PSI OOM, and GPU/battery alignment checks, detects unpersisted `$HOME` folders with one-click **Persist Folder** buttons, and runs safe auto-remediation.
+11. **Setup & Config**: Tabbed studio providing a complete Schema v2 system setup form (with PCI GPU & PRIME auto-detection and JSON import), a raw `manifest.json` editor with live validation/formatting, and a Runtime Env configuration provenance viewer.
+12. **System Installer**: Graphical preflight dashboard, live-media-protected disk selector, LUKS2 & user password setup, Schema v2 preseed import/export (`0600`), dry-run staging, bootloader repair mode, and a 5-phase background installation pipeline with real-time progress bar and streaming log console.

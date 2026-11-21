@@ -8,12 +8,12 @@ All state is partitioned into six strictly separated domains:
 
 | Domain | Mountpoint / Backing Path | Lifecycle | Management Mechanism |
 | :--- | :--- | :--- | :--- |
-| **1. Immutable OS Store** | `/nix` (Btrfs subvolume `/nix`) | Persistent, content-addressed, garbage-collected | Nix daemon + `strata clean` (`auto-optimise-store = true`) |
+| **1. Immutable OS Store** | `/nix` (Btrfs subvolume `/nix`) | Persistent, content-addressed, garbage-collected | Nix daemon + `strata-desktop` System Lifecycle cleanup (`auto-optimise-store = true`) |
 | **2. Ephemeral Root & Runtime** | `/` (`tmpfs`), `/tmp` (`tmpfs`), `/run` (`tmpfs`) | Wiped on every reboot | `fileSystems."/"` + `boot.tmp.useTmpfs = true` ([`modules/storage.nix`](../modules/storage.nix)) |
-| **3. Machine-Level Persistent State** | `/persist/etc/...`, `/persist/var/...` | Persistent across reboots; snapshotted daily | Synthesized `systemd.mounts` + `boot.initrd.systemd.mounts` ([`modules/stateless.nix`](../modules/stateless.nix)) |
-| **4. Cryptographic & User Secrets** | `/persist/secrets` (`0750 root:wheel`), `<user>.passwd` (`0600`) | Persistent, isolated from `manifest.json` | `systemd.tmpfiles` + `strata passwd` + `strata-install` |
-| **5. User Personal Data & Configs** | `/persist/homes/<user>/...` $\rightarrow$ `/home/<user>/...` | Persistent per-user bind mounts | Multi-user `strata.persistence.user.{directories,files}` + `strata persist` |
-| **6. Bounded GPU Shader Caches** | `/persist/homes/<user>/.cache/{mesa_shader_cache,nvidia,dxvk,vkd3d}` | Persistent with automated LRU quota eviction | `strata-shader-cache-prune.timer` ([`modules/cache.nix`](../modules/cache.nix)) |
+| **3. Machine-Level Persistent State** | `/persist/etc/...`, `/persist/var/...` | Persistent across reboots; snapshotted daily | Synthesized `systemd.mounts` + `boot.initrd.systemd.mounts` ([`modules/stateless.nix`](../modules/stateless.nix)) + `/etc/strata/persistence.json` |
+| **4. Cryptographic & User Secrets** | `/persist/secrets` (`0700 root:root`), `<user>.passwd` (`0600`) | Persistent, isolated from `manifest.json` | `systemd.tmpfiles` + `strata-priv-helper` (Security & Installer) |
+| **5. User Personal Data & Configs** | `/persist/homes/<user>/...` $\rightarrow$ `/home/<user>/...` | Persistent per-user bind mounts | Multi-user `strata.persistence.user.{directories,files}` + `strata-desktop` Persistence workspace |
+| **6. Bounded GPU Shader Caches** | `/persist/homes/<user>/.cache/{mesa_shader_cache,nvidia,dxvk,vkd3d,vkd3d-proton}` | Persistent with automated LRU quota eviction | `strata-shader-cache-prune.timer` ([`modules/cache.nix`](../modules/cache.nix)) |
 
 ---
 
@@ -52,22 +52,12 @@ flowchart LR
 
 [`modules/stateless.nix`](../modules/stateless.nix) provides three curated persistence presets:
 
-- **`minimal`**: Core system identity (`/etc/machine-id`, `/etc/nixos`, `/etc/strata`, `/var/log`, `/var/lib/nixos`, `/var/lib/NetworkManager`, `/var/lib/bluetooth`, `/var/lib/plasmalogin`) + core user directories (`Desktop`, `Documents`, `Downloads`, `Music`, `Pictures`, `Videos`, `Projects`, `.config`, `.local/share`, `.ssh`, `.gnupg`, shell RC/history files, and GPU shader caches).
+- **`minimal`**: Core system identity (`/etc/machine-id`, `/etc/nixos`, `/var/log`, `/var/lib/nixos`, `/var/lib/NetworkManager`, `/var/lib/bluetooth`, `/var/lib/plasmalogin`) + core user directories (`Desktop`, `Documents`, `Downloads`, `Music`, `Pictures`, `Videos`, `Projects`, `.config`, `.local/share`, `.ssh`, `.gnupg`, shell RC/history files, and GPU shader caches). NixOS exports the resolved persistence ledger to `/etc/strata/persistence.json`.
 - **`workstation`** *(Default)*: Everything in `minimal` plus `/var/lib/flatpak` and `/var/lib/fwupd`.
 - **`developer`**: Everything in `workstation` plus `/var/lib/containers`, `/var/lib/docker`, and `/var/lib/libvirt`.
 
 ### 3.1 Managing Persistent Paths Post-Install
 Users never need to edit Nix files to persist a new directory or file:
-```bash
-# Audit $HOME for any top-level directories that are not currently persisted
-strata audit
-
-# Persist ~/Workspace across reboots
-strata persist add --user Workspace
-
-# Persist a system-wide directory /srv/postgres across reboots
-strata persist add --system /srv/postgres
-
-# Apply changes
-strata rebuild
-```
+1. Open **`strata-desktop`** and navigate to **Diagnostics** to audit `$HOME` for unpersisted top-level directories (or click **Auto-Remediate Safe Drift**).
+2. Navigate to **Persistence** to switch presets (`minimal`, `workstation`, `developer`) or add/remove system paths (e.g. `/srv/postgres`) and user paths (e.g. `Workspace`).
+3. Navigate to **System Lifecycle** and click **Rebuild & Switch** to activate the updated bind mounts atomically.

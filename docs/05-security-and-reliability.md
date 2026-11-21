@@ -21,7 +21,8 @@ StrataOS enforces least-privilege defaults and defense-in-depth across kernel sy
 
 ### 1.2 Secret Isolation & Immutable User Accounts
 - **Immutable Users (`users.mutableUsers = false`)**: Local user accounts cannot drift from `manifest.json`. The `root` account password hash is locked (`"!"`), and `security.sudo.execWheelOnly = true` restricts `sudo` execution strictly to `@wheel`.
-- **Zero Secrets in `manifest.json`**: User password hashes (`yescrypt`) are stored exclusively at `/persist/secrets/<user>.passwd` with mode `0600` (`root:root`). `strata-install` strips any transient preseed `password`/`passwordHash` keys before writing `/persist/etc/nixos/manifest.json` (`0644`), and `strata doctor` audits `/persist/secrets/*.passwd` permissions on every run.
+- **Zero Secrets in `manifest.json`**: User password hashes (`yescrypt`) are stored exclusively at `/persist/secrets/<user>.passwd` with mode `0600` (`root:root`), created atomically with `0600` permissions. The `strata-desktop` installer strips any transient preseed `password`/`passwordHash`/`luksPassword` keys before writing `/persist/etc/nixos/manifest.json` (`0644`), and the Diagnostics workspace audits `/persist/secrets/*.passwd` permissions on every run.
+- **Scoped PolicyKit Privilege Escalation**: `modules/security.nix` enables setuid `security.wrappers.pkexec`, and the standalone zero-GUI `strata-priv-helper` binary strictly scopes root-escalated operations (`write-manifest`, `write-secret`, `mkdir`, `chmod`, `backup-flake-lock`, `activate-closure`, `rebuild`, `rollback`, `clean-generations`, `update-flake`, `snapshot-create`, `snapshot-prune`, `snapshot-restore`, `exec-install`, `exec-repair` via stdin pipe without `/tmp` secret plan files) to canonical StrataOS paths with schema/format validation, symlink rejection (`O_NOFOLLOW`), and forbidden setuid/setgid/sticky bits.
 - **Bootloader Hardening**: `systemd-boot` is configured with `editor = false` to prevent kernel command-line tampering (`init=/bin/sh`) at the boot menu.
 
 ### 1.3 OpenSSH Hardening & Lockout Prevention
@@ -29,7 +30,7 @@ When `strata.security.ssh.enable = true`:
 - `PermitRootLogin = "no"`, `PermitEmptyPasswords = "no"`, `KbdInteractiveAuthentication = false`, `X11Forwarding = false`.
 - Host keys are persisted at `/persist/etc/ssh/ssh_host_ed25519_key`.
 - `services.fail2ban` is automatically enabled (`maxretry = 5`, `bantime = "1h"`).
-- **Eval-Time & CLI Lockout Guard**: Both [`modules/security.nix`](../modules/security.nix) and [`crates/strata-cli/src/schema.rs`](../crates/strata-cli/src/schema.rs) reject any configuration where `passwordAuthentication = false` and `authorizedKeys = []`.
+- **Eval-Time & Desktop Lockout Guard**: Both [`modules/security.nix`](../modules/security.nix) and [`crates/strata-core/src/schema.rs`](../crates/strata-core/src/schema.rs) (as well as [`pages_env.rs`](../crates/strata-desktop/src/ui/pages_env.rs) counting primary and `extraUsers` SSH keys) reject or warn on any configuration where `passwordAuthentication = false` and `authorizedKeys = []`.
 
 ---
 
@@ -38,31 +39,26 @@ When `strata.security.ssh.enable = true`:
 ```mermaid
 sequenceDiagram
     participant User
-    participant Strata as strata CLI (Rust)
+    participant Strata as strata-desktop (GTK 4 / Rust)
     participant Lock as /run/lock/strata.lock
     participant Manifest as manifest.json
     participant Nix as Nix / switch-to-configuration
     participant Btrfs as /persist/.snapshots
 
-    User->>Strata: strata rebuild --ask
+    User->>Strata: Click "Build & Preview Closure"
     Strata->>Lock: flock(LOCK_EX | LOCK_NB)
     Strata->>Manifest: Validate Schema v2 Contract
-    Strata->>Nix: nix build .#nixosConfigurations.strata... --out-link /tmp/strata-build
-    Strata->>Nix: nix store diff-closures /run/current-system /tmp/strata-build
-    Strata->>User: Prompt confirmation [y/N]
-    User->>Strata: y
+    Strata->>Nix: nix build .#nixosConfigurations.strata... --out-link <private-runtime-link>
+    Strata->>Nix: nix store diff-closures /run/current-system <candidate>
+    Strata->>User: Display scrollable closure diff confirmation modal
+    User->>Strata: Click "Activate Generation"
     Strata->>Nix: nix-env --set + switch-to-configuration switch (Single Build!)
     Note over Btrfs: Daily strata-persist-snapshot.timer maintains 14 read-only Btrfs snapshots
 ```
 
 ### 2.1 Dual-Axis Recovery Model
 1. **Axis 1 — Operating System Closure Rollback**:
-   - At runtime: `strata rollback` (or `strata rollback --generation <N>`).
+   - At runtime: Open **System Lifecycle** in `strata-desktop` and select **Roll Back to Previous Generation** (or choose a specific generation from the Generations list).
    - At boot time: Select any of the 10 pinned generations in the `systemd-boot` menu.
 2. **Axis 2 — Persistent Data (`/persist`) Snapshot Recovery**:
-   - Create an immediate read-only checkpoint: `strata snapshot create pre-upgrade`
-   - List available Btrfs snapshots: `strata snapshot list`
-   - Restore a corrupted config or directory from a snapshot using CoW reflinks:
-     ```bash
-     strata snapshot restore auto-20261104T000000Z --path homes/alice/.config
-     ```
+   - Open the **Btrfs Snapshots** workspace in `strata-desktop` to create labeled read-only checkpoints (e.g. `pre-upgrade`), browse existing snapshots in `/persist/.snapshots`, prune old snapshots, or restore a relative path (e.g. `homes/alice/.config`) using copy-on-write reflinks.

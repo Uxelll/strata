@@ -14,5 +14,5 @@ in
   desktop = import ./desktop.nix { inherit lib strataLib pkgs; };
   design-system = import ./design-system.nix { inherit lib strataLib pkgs; };
   matrix = import ./matrix.nix { inherit lib strataLib pkgs; };
-  cli = import ./cli.nix { inherit pkgs; };
+  app = import ./app.nix { inherit pkgs; diskoPkg = disko.packages.${pkgs.stdenv.hostPlatform.system}.disko; };
 }

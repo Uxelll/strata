@@ -49,7 +49,10 @@ let
     (luksCfg.services.fstrim.enable == true)
     (luksCfg.systemd.services.fstrim.serviceConfig.IOSchedulingClass == "idle")
     (luksCfg.services.btrfs.autoScrub.fileSystems == [ "/persist" ])
-    (luksCfg.systemd.services."btrfs-scrub--persist".serviceConfig.IOSchedulingClass == "idle")
+    (!(luksCfg.systemd.services ? "btrfs-scrub--persist"))
+    (luksCfg.systemd.services."btrfs-scrub@".serviceConfig.IOSchedulingClass == "idle")
+    (luksCfg.systemd.services."btrfs-scrub@".serviceConfig.Nice == 19)
+    (builtins.elem "btrfs-scrub@persist.timer" luksCfg.systemd.targets.timers.wants)
   ];
 in
 assert lib.all (x: x) assertions;

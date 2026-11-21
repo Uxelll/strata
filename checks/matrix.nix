@@ -4,20 +4,6 @@
 let
   evalSystem = strata: (strataLib.mkStrataSystem { inherit strata; }).config;
 
-  hasNoFailedAssertions = strata:
-    let
-      cfg = evalSystem strata;
-      failed = builtins.filter (a: !a.assertion) cfg.assertions;
-    in
-    failed == [ ];
-
-  hasFailedAssertion = strata:
-    let
-      cfg = evalSystem strata;
-      failed = builtins.filter (a: !a.assertion) cfg.assertions;
-    in
-    failed != [ ];
-
   # 10 valid configurations spanning all profiles, GPU vendors, virtualization, and palettes
   validMatrix = [
     { hostname = "strata-desktop"; profile = "desktop"; storage.disk = "/dev/nvme0n1"; theme.palette = "obsidian-cyan"; }
@@ -29,7 +15,7 @@ let
     { hostname = "strata-editorial"; profile = "laptop"; storage.disk = "/dev/vda"; theme.palette = "solar-parchment"; features.printing = true; }
     { hostname = "strata-server"; profile = "server"; storage.disk = "/dev/vda"; security.hardening = "strict"; security.ssh = { enable = true; passwordAuthentication = false; authorizedKeys = [ "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGb4f1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6q7r8s9t0 admin@strata" ]; }; }
     { hostname = "strata-powersave"; profile = "powersave"; storage.disk = "/dev/mmcblk0"; persistence.preset = "minimal"; }
-    { hostname = "strata-kvm"; profile = "desktop"; storage.disk = "/dev/vda"; hardware.virtualization = "kvm"; extraPackages = [ "htop" "jq" ]; }
+    { hostname = "strata-kvm"; profile = "desktop"; storage.disk = "/dev/vda"; hardware.virtualization = "kvm"; extraPackages = [ "htop" "jq" "kdePackages.kate" ]; }
   ];
 
   # Negative contract configurations that MUST trigger eval-time assertion failures
@@ -54,6 +40,10 @@ let
     { storage.disk = "/dev/vda"; network.qos = { enable = true; udpPorts = [ "70000" ]; }; }
     # 10. Non-existent package in extraPackages
     { storage.disk = "/dev/vda"; extraPackages = [ "definitely-not-a-valid-nixpkgs-package-xyz" ]; }
+    # 11. User file overlapping built-in user directory (.config)
+    { storage.disk = "/dev/vda"; persistence.user.files = [ ".config" ]; }
+    # 12. System directory overlapping built-in system file (/etc/machine-id)
+    { storage.disk = "/dev/vda"; persistence.directories = [ "/etc/machine-id" ]; }
   ];
 
   checkPositive = idx: strata:
@@ -78,5 +68,5 @@ let
 in
 assert lib.all (x: x) assertions;
 pkgs.runCommandLocal "check-strata-matrix" { } ''
-  echo "PASS: 10-profile positive matrix and 10 negative contract assertions verified." > "$out"
+  echo "PASS: 10-profile positive matrix and 12 negative contract assertions verified." > "$out"
 ''

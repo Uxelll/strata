@@ -33,6 +33,9 @@ let
   }).config;
 
   displayScript = deskCfg.systemd.user.services.strata-display-apply.script;
+  activatedText = deskCfg.environment.etc."strata/activated-manifest.json".text;
+  activatedDoc = builtins.fromJSON activatedText;
+  pkgNames = cfg: map (p: p.pname or (p.name or "")) cfg.environment.systemPackages;
 
   assertions = [
     # 1. Plasma 6 Wayland + plasma-login-manager enabled on desktop, disabled on server
@@ -51,11 +54,31 @@ let
     (lib.hasInfix "gtk-application-prefer-dark-theme=0" deskCfg.environment.etc."xdg/gtk-3.0/settings.ini".text)
     (lib.hasInfix "gtk-enable-animations=0" deskCfg.environment.etc."xdg/gtk-3.0/settings.ini".text)
 
-    # 4. PipeWire pro-audio & shader cache pruner
+    # 4. PipeWire pro-audio & shader cache pruner (pw-jack without deprecated global LD_LIBRARY_PATH)
     (deskCfg.services.pipewire.enable == true)
     (deskCfg.services.pulseaudio.enable == false)
+    (deskCfg.services.pipewire.jack.enable == false)
+    (builtins.elem pkgs.firefox deskCfg.environment.systemPackages)
+    (builtins.elem pkgs.pipewire.jack deskCfg.environment.systemPackages)
     (deskCfg.environment.sessionVariables.MESA_SHADER_CACHE_MAX_SIZE == "6G")
     (deskCfg.systemd.services ? strata-shader-cache-prune)
+
+    # 5. Activated generation manifest snapshot exported without internal/derived fields
+    (activatedText != null)
+    (activatedDoc.theme.palette == "alabaster-ink")
+    (activatedDoc.desktop.profile == "reduced-motion")
+    (activatedDoc.performance.shaderCacheMaxGiB == 6)
+    (!(activatedDoc ? stateless))
+    (!(activatedDoc.desktop ? enable))
+    (!(activatedDoc.storage ? luksKeyFile))
+
+    # 6. Headless servers receive zero-GUI strata-priv-helper without strata-desktop or GUI shell aliases
+    (builtins.elem "strata-priv-helper" (pkgNames deskCfg))
+    (builtins.elem "strata-desktop" (pkgNames deskCfg))
+    (deskCfg.environment.shellAliases ? strata-app)
+    (builtins.elem "strata-priv-helper" (pkgNames serverCfg))
+    (!(builtins.elem "strata-desktop" (pkgNames serverCfg)))
+    (!(serverCfg.environment.shellAliases ? strata-app))
   ];
 in
 assert lib.all (x: x) assertions;

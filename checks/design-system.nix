@@ -9,8 +9,6 @@ let
     name = "design-audit.py";
   };
   auditInputJson = pkgs.writeText "strata-design-audit-input.json" (builtins.toJSON {
-    families = strataLib.palettePool.families;
-    neutrals = strataLib.palettePool.neutrals;
     themes = strataLib.themes;
   });
   palettes = strataLib.contract.palettes;

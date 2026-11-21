@@ -6,12 +6,12 @@
 1. **Stratum 0 — Immutable Store & Boot Layer (`/nix`, `/boot`)**: Content-addressed Nix store subvolume on Btrfs (`compress=zstd:1,noatime`) paired with `systemd-boot` (1 GiB ESP) and `systemd` Stage-1 initrd.
 2. **Stratum 1 — Ephemeral Runtime Root (`/`, `/tmp`)**: Volatile `tmpfs` root (`mode=0755`) and isolated `/tmp` (`tmpfs`) wiped completely on every reboot, guaranteeing zero configuration drift across boots.
 3. **Stratum 2 — Selective Persistent State (`/persist`, `/persist/.snapshots`)**: Explicit bind-mount and `systemd-tmpfiles` projection engine ([`modules/stateless.nix`](../modules/stateless.nix)) backed by automated read-only Btrfs snapshots ([`modules/recovery.nix`](../modules/recovery.nix)).
-4. **Stratum 3 — Native Compiled Control Plane & Desktop (`strata`, KDE Plasma 6 Wayland)**: Zero-dependency compiled Rust CLI suite ([`crates/strata-cli/`](../crates/strata-cli/)) transacting against a unified Schema v2 JSON manifest (`manifest.json`), paired with a pure-Nix multi-toolkit desktop and design system ([`modules/desktop.nix`](../modules/desktop.nix), [`modules/design-system.nix`](../modules/design-system.nix)).
+4. **Stratum 3 — Native GTK 4 Control Center & Desktop (`strata-desktop`, KDE Plasma 6 Wayland)**: Zero-crate compiled Rust + GTK 4 desktop application ([`crates/strata-desktop/`](../crates/strata-desktop/)) transacting against a unified Schema v2 JSON manifest (`manifest.json`), paired with a pure-Nix multi-toolkit desktop and design system ([`modules/desktop.nix`](../modules/desktop.nix), [`modules/design-system.nix`](../modules/design-system.nix)).
 
 ```mermaid
 flowchart TD
-    subgraph UserSpace["Stratum 3: Control Plane & Desktop Experience"]
-        CLI["Native Rust Control Plane\n(strata / strata-install / strata-theme)"]
+    subgraph UserSpace["Stratum 3: Control Center & Desktop Experience"]
+        App["Native GTK 4 Control Center & Installer\n(strata-desktop)"]
         Manifest["Declarative System Manifest\n(/persist/etc/nixos/manifest.json — Schema v2)"]
         Desktop["KDE Plasma 6 Wayland + PipeWire\n+ 7 WCAG 2.1 Dual-Polarity Themes"]
     end
@@ -19,7 +19,7 @@ flowchart TD
     subgraph EvalLayer["Pure-Nix Zero-IFD Evaluation Layer"]
         Contract["Unified Schema Contract\n(modules/contract.nix)"]
         Options["Typed Option Hierarchy\n(modules/options.nix)"]
-        Modules["12 Modular Subsystems\n(core, stateless, storage, performance, hardware,\nnetwork, security, cache, design-system, desktop, recovery, cli)"]
+        Modules["12 Modular Subsystems\n(core, stateless, storage, performance, hardware,\nnetwork, security, cache, design-system, desktop, recovery, app)"]
     end
 
     subgraph RuntimeOS["Stratum 1 & 2: Stateless Runtime & Persistence"]
@@ -33,10 +33,10 @@ flowchart TD
         Disko["Disko GPT + Optional LUKS2 (Argon2id)\n+ Btrfs (zstd:1) + Zram Swap"]
     end
 
-    CLI <-->|"flock + Atomic Rename"| Manifest
+    App <-->|"flock + Atomic Rename"| Manifest
     Manifest --> Options
     Contract --> Options
-    Contract --> CLI
+    Contract --> App
     Options --> Modules
     Modules --> TmpfsRoot
     Modules --> Persist
@@ -57,7 +57,7 @@ Every major subsystem was selected based on measurable performance, reliability,
 | Criterion | Pure NixOS Flake (Selected) | OSTree / rpm-ostree | OCI Image-Based (`bootc`) |
 | :--- | :--- | :--- | :--- |
 | **Fine-Grained Modularity** | **High** — arbitrary kernel, sysctl, service, and package composition without building monolithic container layers. | Medium — package layering (`rpm-ostree install`) is slow and brittle. | Medium — requires rebuilding and pulling multi-gigabyte OCI layers. |
-| **Offline Local Mutability** | **High** — `strata pkg/feature/profile` evaluates locally against `/nix/store`. | Low — depends on remote ostree commits/RPM repos. | Low — requires container registry or local container build daemon. |
+| **Offline Local Mutability** | **High** — `strata-desktop` (**Packages** / **Profiles & Features**) evaluates locally against `/nix/store`. | Low — depends on remote ostree commits/RPM repos. | Low — requires container registry or local container build daemon. |
 | **Atomic Rollback** | **High** — `systemd-boot` + `/nix/var/nix/profiles/system` generations. | High — two-deployment boot model. | High — image digest rollback. |
 
 ### 2.2 Stateless Persistence Engine: Native `modules/stateless.nix` vs. `impermanence` / `preservation`
@@ -68,19 +68,19 @@ Every major subsystem was selected based on measurable performance, reliability,
   - Automatic parent directory ownership synthesis (`0755 <user>:users` on `~/.config` and `~/.local` so root-owned parent directories never break user sessions).
   - Three curated persistence tiers (`minimal`, `workstation`, `developer`).
 
-### 2.3 Control Plane Implementation: Pure-`std` Rust vs. Shell+`jq` vs. Python
-- **Decision**: Implement `strata`, `strata-install`, and `strata-theme` in compiled Rust (`edition = "2021"`, `-C opt-level=3`) with zero external crates.io dependencies ([`crates/strata-cli/`](../crates/strata-cli/)).
+### 2.3 Control Plane Implementation: Pure-`std` Rust + GTK 4 FFI vs. Shell+`jq` vs. Python
+- **Decision**: Implement the StrataOS control-plane workspace (`strata-core`, zero-GUI `strata-priv-helper`, and GTK 4 `strata-desktop`) in compiled Rust (`edition = "2021"`, `-C opt-level=2`) with zero external crates.io dependencies ([`crates/`](../crates/)).
 - **Justification**:
-  - **Performance**: Eliminates the 30+ `jq` subprocess spawns per invocation typical of shell-based wrapper scripts, achieving sub-millisecond CLI startup latency (`0.64 ms`).
-  - **Offline Reproducibility**: Because `strata-cli` uses only Rust `std` and `libc` FFI (`flock`, `isatty`, `geteuid`), it compiles in `< 2.5 seconds` inside a hermetic Nix derivation (`pkgs.runCommandCC`) without requiring a `cargo` vendor tarball or network access.
-  - **Transactional Integrity**: Built-in RFC 8259 JSON parser/serializer and Schema v2 validator guarantee that `manifest.json` can never be written in a corrupted or schema-violating state.
+  - **Performance**: Eliminates shell/Python wrapper overhead and links `strata-desktop` directly against system `libgtk-4` and `libglib-2.0` while keeping privileged `strata-priv-helper` free of GUI linkage, achieving sub-millisecond headless startup (`STRATA_SELF_TEST=1`).
+  - **Offline Reproducibility**: Because all three crates use only Rust `std`, `libc` FFI (`flock`, `geteuid`, `access`), and (in `strata-desktop` only) direct GTK 4 C FFI, they compile inside hermetic Nix derivations (`stdenv.mkDerivation`) without requiring a `cargo` vendor tarball or network access.
+  - **Transactional Integrity**: Built-in RFC 8259 JSON parser/serializer, Schema v2 validator, advisory `flock` locking, and scoped PolicyKit privilege escalation via standalone `strata-priv-helper` guarantee that `manifest.json` and `/persist/secrets` can never be written in a corrupted or schema-violating state.
 
 ### 2.4 Theme & Desktop Configuration: Two-Tier Pure-Nix XDG Engine vs. `stylix` + `home-manager`
 - **Decision**: Replace `stylix` and `home-manager` with a pure-Nix asset compiler ([`modules/design/assets.nix`](../modules/design/assets.nix)) and a Two-Tier XDG Configuration Engine ([`modules/design-system.nix`](../modules/design-system.nix)).
 - **Justification**:
   - `stylix` + `home-manager` pulled in 14+ transitive flake inputs and triggered Import-From-Derivation (IFD) failures during `nix flake show`.
   - `home-manager` symlinks read-only Nix store files into `~/.config`, breaking applications (like KDE System Settings or Dolphin) that write runtime state into their config files.
-  - StrataOS's **Tier 1** places immutable system defaults in `/etc/xdg`, while **Tier 2** (`strata-user-seeds.service`) idempotently copies writable starter configs into `~/.config` only when missing—preserving full user customizability and runtime `strata-theme apply` switching.
+  - StrataOS's **Tier 1** places immutable system defaults in `/etc/xdg`, while **Tier 2** (`strata-user-seeds.service`) idempotently copies writable starter configs into `~/.config` only when missing—preserving full user customizability and runtime theme switching via `strata-desktop`.
 
 ### 2.5 CPU Scheduling & Memory Pressure: `sched_ext` (`scx`) + `systemd-oomd` + `ananicy-cpp`
 - **Decision**: Coordinate `sched_ext` BPF schedulers with `ananicy-cpp` and PSI-based `systemd-oomd` in [`modules/performance.nix`](../modules/performance.nix).
@@ -95,16 +95,16 @@ Every major subsystem was selected based on measurable performance, reliability,
 | Module File | Primary Responsibility | Key Inputs (`strata.*`) | Generated NixOS / Systemd Outputs |
 | :--- | :--- | :--- | :--- |
 | [`modules/contract.nix`](../modules/contract.nix) | Canonical Schema v2 constants, regexes, reserved accounts, allowed preseed keys | — | Imported by `options.nix`, `core.nix`, and `/etc/strata/contract.json` |
-| [`modules/options.nix`](../modules/options.nix) | Typed `options.strata.*` hierarchy + Schema v1 shorthand aliases | User `manifest.json` / Nix overrides | Validated `config.strata` tree |
+| [`modules/options.nix`](../modules/options.nix) | Canonical Schema v2 typed `options.strata.*` hierarchy | User `manifest.json` / Nix overrides | Validated `config.strata` tree |
 | [`modules/core.nix`](../modules/core.nix) | Eval-time contract assertions, bootloader, kernel, locale, immutable users, base packages | `hostname`, `username`, `timezone`, `hardware.kernel`, `extraPackages` | `assertions`, `boot.*`, `users.users`, `nix.*`, `programs.steam`, `virtualisation.podman` |
 | [`modules/storage.nix`](../modules/storage.nix) | Ephemeral `tmpfs` `/`, Disko GPT + ESP + LUKS2 + Btrfs subvolumes, Zram, scrub/trim | `storage.{disk,encryption,tmpfsRootSize,zramPercent,zramMaxGiB}` | `fileSystems."/"`, `disko.devices.disk.main`, `zramSwap`, `services.btrfs.autoScrub` |
-| [`modules/stateless.nix`](../modules/stateless.nix) | Selective persistence synthesizer across system, secrets, and multi-user homes | `persistence.{preset,directories,files,user.*}`, `extraUsers` | `systemd.mounts`, `boot.initrd.systemd.mounts`, `systemd.tmpfiles.settings` |
-| [`modules/performance.nix`](../modules/performance.nix) | Profile-driven `sched_ext`, adaptive power policy, `oomd`, `ananicy-cpp`, I/O udev rules | `profile`, `performance.{tuning,scheduler}` | `services.scx`, `strata-power-policy.service`, `systemd.oomd`, `services.udev.extraRules` |
+| [`modules/stateless.nix`](../modules/stateless.nix) | Selective persistence synthesizer across system, secrets, and multi-user homes | `persistence.{preset,directories,files,user.*}`, `extraUsers` | `systemd.mounts`, `boot.initrd.systemd.mounts`, `systemd.tmpfiles.settings`, `/etc/strata/persistence.json` |
+| [`modules/performance.nix`](../modules/performance.nix) | Profile-driven `sched_ext`, adaptive power policy, `oomd`, `ananicy-cpp`, I/O udev rules | `profile`, `performance.{tuning,scheduler}` | `services.scx-loader`, `strata-power-policy.service`, `systemd.oomd`, `services.udev.extraRules` |
 | [`modules/hardware.nix`](../modules/hardware.nix) | Multi-vendor GPU drivers, hybrid PRIME offload, CPU microcode, `fwupd`, virt guest agents | `hardware.{gpu,nvidiaOpen,prime,virtualization,fwupd}` | `hardware.graphics`, `hardware.nvidia`, `services.fwupd`, `services.qemuGuest` |
-| [`modules/network.nix`](../modules/network.nix) | NetworkManager, adaptive Wi-Fi power, DNS profiles, TCP BBR, CAKE SQM, DSCP/WMM QoS | `network.{wifiPowerSave,dns,tcpBbr,sqm,qos}` | `networking.*`, `/etc/NetworkManager/dispatcher.d/90-strata-sqm`, `strata-qos.service` |
-| [`modules/security.nix`](../modules/security.nix) | Tiered kernel/network sysctl hardening, OpenSSH persistence & lockout guard, `fail2ban` | `security.{hardening,firewall,ssh}` | `boot.kernel.sysctl`, `services.openssh`, `services.fail2ban`, `security.sudo` |
+| [`modules/network.nix`](../modules/network.nix) | NetworkManager, adaptive Wi-Fi power, DNS profiles, TCP BBR, CAKE SQM, DSCP/WMM QoS | `network.{wifiPowerSave,dns,tcpBbr,sqm,qos}` | `networking.*`, `/etc/NetworkManager/dispatcher.d/90-strata-sqm`, `networking.nftables.tables.strata-qos` |
+| [`modules/security.nix`](../modules/security.nix) | Tiered kernel/network sysctl hardening, OpenSSH persistence & lockout guard, `fail2ban`, setuid `pkexec` | `security.{hardening,firewall,ssh}` | `boot.kernel.sysctl`, `services.openssh`, `services.fail2ban`, `security.sudo`, `security.wrappers.pkexec` |
 | [`modules/cache.nix`](../modules/cache.nix) | GPU shader cache environment & daily quota pruner | `performance.shaderCacheMaxGiB` | `environment.sessionVariables`, `strata-shader-cache-prune.{service,timer}` |
 | [`modules/design-system.nix`](../modules/design-system.nix) | Pure-Nix 7-palette compiler, `/etc/xdg` layer, dconf defaults, `strata-user-seeds` | `theme.palette`, `desktop.profile` | `strata-themes-pack`, `environment.etc."xdg/..."`, `strata-user-seeds.service` |
 | [`modules/desktop.nix`](../modules/desktop.nix) | KDE Plasma 6 Wayland, PipeWire, fonts, portals, curated apps, `strata-display-apply` | `desktop.{enable,profile,monitors}`, `features.flatpak` | `services.desktopManager.plasma6`, `services.pipewire`, `strata-display-apply.service` |
 | [`modules/recovery.nix`](../modules/recovery.nix) | Automated daily read-only Btrfs snapshots of `/persist` with 14-snapshot retention | `stateless.persistRoot` | `strata-persist-snapshot.{service,timer}` |
-| [`modules/cli.nix`](../modules/cli.nix) | Installs compiled `strata`, `strata-install`, `strata-theme`, man pages, completions | — | `environment.systemPackages`, `/etc/strata/contract.json` |
+| [`modules/app.nix`](../modules/app.nix) | Always installs zero-GUI `strata-priv-helper` & Polkit policy; desktop profiles install GTK 4 `strata-desktop`, `.desktop` launchers & icons | `desktop.enable` | `environment.systemPackages`, `/etc/strata/contract.json`, `org.strataos.desktop.policy` |

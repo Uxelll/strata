@@ -45,6 +45,11 @@ let
     (strictCfg.users.mutableUsers == false)
     (strictCfg.users.users.root.hashedPassword == "!")
     (strictCfg.security.sudo.execWheelOnly == true)
+
+    # 4. Setuid pkexec wrapper enabled and Nix trusted-users restricted to root
+    (strictCfg.security.wrappers.pkexec.enable == true)
+    (strictCfg.security.wrappers.pkexec.setuid == true)
+    (strictCfg.nix.settings.trusted-users == [ "root" ])
   ];
 in
 assert lib.all (x: x) assertions;

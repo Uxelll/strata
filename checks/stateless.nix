@@ -14,18 +14,28 @@ let
 
   minCfg = evalPreset "minimal" { };
   wsCfg = evalPreset "workstation" {
-    persistence.directories = [ "/srv/data" ];
-    persistence.files = [ "/etc/custom-token" ];
-    persistence.user.directories = [ "Work" ];
+    persistence.directories = [ "/srv/data" "/var/log" ];
+    persistence.files = [ "/etc/custom-token" "/etc/wireguard/wg0.conf" ];
+    persistence.user.directories = [ "Work" "Documents" ];
     persistence.user.files = [ ".npmrc" ];
     extraUsers = [
       { username = "bob"; wheel = false; authorizedKeys = [ ]; }
     ];
   };
   devCfg = evalPreset "developer" { };
+  srvCfg = (strataLib.mkStrataSystem {
+    strata = {
+      hostname = "strata-server-check";
+      username = "admin";
+      profile = "server";
+      storage.disk = "/dev/vda";
+    };
+  }).config;
 
   mountWants = cfg: map (m: m.where) cfg.systemd.mounts;
   initrdMountWants = cfg: map (m: m.where) cfg.boot.initrd.systemd.mounts;
+  findMount = cfg: path: lib.findFirst (m: m.where == path) { wants = [ ]; requires = [ ]; after = [ ]; } cfg.systemd.mounts;
+  persDoc = builtins.fromJSON wsCfg.environment.etc."strata/persistence.json".text;
 
   assertions = [
     # 1. Root is ephemeral tmpfs with mode=755 and neededForBoot
@@ -37,9 +47,13 @@ let
     (wsCfg.fileSystems."/nix".neededForBoot == true)
     (wsCfg.fileSystems."/persist".neededForBoot == true)
 
-    # 3. Initrd binds /sysroot/var/lib/nixos and main system binds /etc/machine-id
+    # 3. Initrd binds /sysroot/var/lib/nixos & /sysroot/etc/machine-id, main system binds /etc/machine-id early, and secrets is 0700
     (builtins.elem "/sysroot/var/lib/nixos" (initrdMountWants wsCfg))
+    (builtins.elem "/sysroot/etc/machine-id" (initrdMountWants wsCfg))
     (builtins.elem "/etc/machine-id" (mountWants wsCfg))
+    (wsCfg.system.activationScripts ? strataMachineId)
+    (wsCfg.systemd.tmpfiles.settings."10-strata-stateless"."/persist/secrets".d.mode == "0700")
+    (wsCfg.systemd.tmpfiles.settings."10-strata-stateless"."/persist/secrets".d.group == "root")
 
     # 4. System bind mounts exist for core state and custom directories
     (builtins.elem "/var/log" (mountWants wsCfg))
@@ -57,6 +71,43 @@ let
     (!(builtins.elem "/var/lib/flatpak" (mountWants minCfg)))
     (builtins.elem "/var/lib/flatpak" (mountWants wsCfg))
     (builtins.elem "/var/lib/containers" (mountWants devCfg))
+
+    # 7. No mount unit creates a circular ordering cycle between local-fs.target and systemd-tmpfiles-setup.service
+    (builtins.all (m: !(builtins.elem "local-fs.target" (m.before or [ ]) && builtins.elem "systemd-tmpfiles-setup.service" (m.after or [ ]))) wsCfg.systemd.mounts)
+
+    # 8. Persistence ledger JSON is exported and /etc/strata is not shadowed by a bind mount
+    (wsCfg.environment.etc."strata/persistence.json".text != null)
+    (!(builtins.elem "/etc/strata" (mountWants wsCfg)))
+
+    # 9. System prep services exist before local-fs and initrd-fs bind mounts
+    (wsCfg.systemd.services ? strata-stateless-prep)
+    (wsCfg.boot.initrd.systemd.services ? strata-initrd-stateless-prep)
+
+    # 10. Nested system persistence file creates intermediate parent tmpfiles rule and .zsh_history is persisted
+    (wsCfg.systemd.tmpfiles.settings."10-strata-stateless" ? "/persist/etc/wireguard")
+    (builtins.elem "/home/alice/.zsh_history" (mountWants wsCfg))
+
+    # 11. Duplicate persistence declarations are deduplicated in systemd.mounts
+    ((builtins.length (mountWants wsCfg)) == (builtins.length (lib.unique (mountWants wsCfg))))
+
+    # 12. Headless server profile does not emit plasmalogin tmpfiles rules (prevents tmpfiles failure)
+    (!(srvCfg.systemd.tmpfiles.settings."10-strata-stateless" ? "/var/lib/plasmalogin"))
+
+    # 13. Live-switch user mounts order after systemd-tmpfiles-resetup.service so backing files/dirs exist before mounting
+    (builtins.elem "systemd-tmpfiles-resetup.service" (lib.findFirst (m: m.where == "/home/alice/.npmrc") { after = [ ]; } wsCfg.systemd.mounts).after)
+
+    # 14. Stage-2 early mounts (directories + inInitrd files) weakly depend (wants/after, NOT requires) on strata-stateless-prep.service to prevent cascade unmounts on switch
+    (builtins.elem "strata-stateless-prep.service" (findMount wsCfg "/var/log").wants)
+    (builtins.elem "strata-stateless-prep.service" (findMount wsCfg "/var/log").after)
+    (!(builtins.elem "strata-stateless-prep.service" (findMount wsCfg "/var/log").requires))
+    (builtins.elem "strata-stateless-prep.service" (findMount wsCfg "/etc/machine-id").wants)
+    (builtins.elem "strata-stateless-prep.service" (findMount wsCfg "/etc/machine-id").after)
+    (!(builtins.elem "strata-stateless-prep.service" (findMount wsCfg "/etc/machine-id").requires))
+    (builtins.elem "systemd-tmpfiles-resetup.service" (findMount wsCfg "/etc/custom-token").after)
+
+    # 15. User directory lists are deduplicated in both resolved state and exported persistence.json
+    ((builtins.length wsCfg.strata.stateless.resolvedUserDirectories) == (builtins.length (lib.unique wsCfg.strata.stateless.resolvedUserDirectories)))
+    ((builtins.length persDoc.userDirectories) == (builtins.length (lib.unique persDoc.userDirectories)))
   ];
 in
 assert lib.all (x: x) assertions;
