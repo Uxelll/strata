@@ -81,7 +81,34 @@ in
       pulse.enable = true;
       # JACK compatibility is provided via pw-jack wrapper to avoid deprecated global LD_LIBRARY_PATH
       jack.enable = false;
-      wireplumber.enable = true;
+      wireplumber = {
+        enable = true;
+        extraConfig = lib.mkIf cfg.features.bluetooth {
+          "51-strata-bluetooth-codecs" = {
+            "monitor.bluez.properties" = {
+              "bluez5.enable-sbc-xq" = true;
+              "bluez5.enable-msbc" = true;
+              "bluez5.enable-hw-volume" = true;
+              "bluez5.codecs" = [ "ldac" "aptx_hd" "aptx" "aac" "sbc_xq" "sbc" ];
+            };
+          };
+        };
+      };
+      extraConfig.pipewire = lib.mkIf (cfg.desktop.audioProfile == "low-latency") {
+        "92-strata-low-latency" = {
+          "context.properties" = {
+            "default.clock.rate" = 48000;
+            "default.clock.allowed-rates" = [ 44100 48000 88200 96000 ];
+            "default.clock.quantum" = 256;
+            "default.clock.min-quantum" = 64;
+            "default.clock.max-quantum" = 1024;
+          };
+        };
+      };
+    };
+
+    programs.kdeconnect = lib.mkIf cfg.desktop.kdeConnect {
+      enable = true;
     };
 
     # ── Wayland Native Session Environment ──────────────────────────────────

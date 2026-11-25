@@ -88,14 +88,33 @@ in
 
     systemd.slices."system".sliceConfig = {
       ManagedOOMMemoryPressure = "kill";
-      ManagedOOMMemoryPressureLimit = "80%";
+      ManagedOOMMemoryPressureLimit = "${toString cfg.performance.oomdMemoryPressureLimit}%";
     };
 
     systemd.slices."user".sliceConfig = {
       ManagedOOMMemoryPressure = "kill";
-      ManagedOOMMemoryPressureLimit = "80%";
+      ManagedOOMMemoryPressureLimit = "${toString cfg.performance.oomdMemoryPressureLimit}%";
       ManagedOOMMemoryPressureDurationSec = "10s";
     };
+
+    # ── Nix Build Isolation, GameMode, Thermal & IRQ Tuning ─────────────────
+    systemd.services.nix-daemon.serviceConfig = lib.mkIf cfg.performance.nixDaemonIsolation {
+      CPUWeight = 20;
+      IOWeight = 20;
+      Nice = 10;
+    };
+
+    programs.gamemode = lib.mkIf cfg.performance.gamemode {
+      enable = true;
+      enableRenice = !scxEnabled;
+      settings.general = {
+        softrealtime = "auto";
+        inhibit_screensaver = 1;
+      };
+    };
+
+    services.thermald.enable = cfg.performance.thermald;
+    services.irqbalance.enable = cfg.performance.irqbalance;
 
     # ── Process Nice / I/O Priority Classifier (ananicy-cpp) ────────────────
     services.ananicy = lib.mkIf cfg.performance.tuning {

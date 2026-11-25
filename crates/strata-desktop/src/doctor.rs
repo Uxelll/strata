@@ -571,6 +571,11 @@ pub fn run_diagnostics(
         detail: format!("{} Tier-2 user seed files present", seed_states),
     });
 
+    // 7. Expanded Subsystem Health & Capacity Audits
+    if let Some(doc) = &doc_opt {
+        evaluate_expanded_subsystem_checks(doc, &cfg.persist_root.value, &mut checks);
+    }
+
     let fail_count = checks.iter().filter(|c| c.status == "fail").count();
     let warn_count = checks.iter().filter(|c| c.status == "warn").count();
     let ok_count = checks.iter().filter(|c| c.status == "ok").count();
@@ -600,6 +605,222 @@ fn find_mount_fstype<'a>(mounts: &'a str, target: &str) -> Option<&'a str> {
         }
     }
     found
+}
+
+pub fn parse_df_avail_percent(output: &str) -> Option<u8> {
+    let line = output
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .nth(1)?;
+    let used_col = line.split_whitespace().nth(4)?;
+    let used_pct = used_col.strip_suffix('%')?.parse::<u8>().ok()?;
+    (used_pct <= 100).then_some(100 - used_pct)
+}
+
+fn check_battery_charge_threshold_in(power_dir: &Path, expected: i64) -> CheckItem {
+    let mut found_threshold = None;
+    if let Ok(entries) = fs::read_dir(power_dir) {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let Some(name_str) = name.to_str() else { continue };
+            if !name_str.starts_with("BAT") {
+                continue;
+            }
+            let thresh_path = entry.path().join("charge_control_end_threshold");
+            if let Ok(raw) = fs::read_to_string(&thresh_path) {
+                if let Ok(actual) = raw.trim().parse::<i64>() {
+                    found_threshold = Some((name_str.to_string(), actual));
+                    if actual == expected {
+                        return CheckItem {
+                            category: "hardware",
+                            name: "battery_charge_limit".into(),
+                            status: "ok",
+                            detail: format!("{}/charge_control_end_threshold is {}%", name_str, actual),
+                        };
+                    }
+                }
+            }
+        }
+    }
+    match found_threshold {
+        Some((bat, actual)) => CheckItem {
+            category: "hardware",
+            name: "battery_charge_limit".into(),
+            status: "warn",
+            detail: format!(
+                "{} charge threshold is {}% (manifest declares {}%)",
+                bat, actual, expected
+            ),
+        },
+        None => CheckItem {
+            category: "hardware",
+            name: "battery_charge_limit".into(),
+            status: "warn",
+            detail: format!(
+                "batteryChargeLimit={}%; no BAT*/charge_control_end_threshold sysfs node present",
+                expected
+            ),
+        },
+    }
+}
+
+fn evaluate_expanded_subsystem_checks(
+    doc: &JsonValue,
+    persist_root: &Path,
+    checks: &mut Vec<CheckItem>,
+) {
+    if persist_root.exists() {
+        let min_free = doc
+            .get_path(&["recovery", "minFreePercent"])
+            .and_then(|v| v.as_i64())
+            .unwrap_or(10) as u8;
+        if let Ok(out) = std::process::Command::new("df")
+            .arg("-P")
+            .arg(persist_root)
+            .output()
+        {
+            if out.status.success() {
+                let text = String::from_utf8_lossy(&out.stdout);
+                if let Some(free_pct) = parse_df_avail_percent(&text) {
+                    checks.push(CheckItem {
+                        category: "storage",
+                        name: "persist_free_space".into(),
+                        status: if free_pct < min_free { "warn" } else { "ok" },
+                        detail: format!(
+                            "{} has {}% free capacity (snapshot floor {}%)",
+                            persist_root.display(),
+                            free_pct,
+                            min_free
+                        ),
+                    });
+                }
+            }
+        }
+    }
+
+    if doc
+        .get_path(&["storage", "tpm2Unlock"])
+        .and_then(|v| v.as_bool())
+        == Some(true)
+    {
+        let present = Path::new("/dev/tpmrm0").exists() || Path::new("/dev/tpm0").exists();
+        checks.push(CheckItem {
+            category: "storage",
+            name: "tpm2_device".into(),
+            status: if present { "ok" } else { "warn" },
+            detail: if present {
+                "TPM 2.0 device node present (/dev/tpmrm0)".into()
+            } else {
+                "storage.tpm2Unlock enabled, but /dev/tpmrm0 is not present".into()
+            },
+        });
+    }
+
+    if let Some(dot) = doc
+        .get_path(&["network", "dnsOverTls"])
+        .and_then(|v| v.as_str())
+    {
+        if dot != "off" {
+            let conf = fs::read_to_string("/etc/systemd/resolved.conf").unwrap_or_default();
+            let active = conf.contains("DNSOverTLS=");
+            checks.push(CheckItem {
+                category: "network",
+                name: "dns_over_tls".into(),
+                status: if active { "ok" } else { "warn" },
+                detail: if active {
+                    format!("systemd-resolved DNS-over-TLS configured (mode={})", dot)
+                } else {
+                    format!("network.dnsOverTls='{}' declared; /etc/systemd/resolved.conf not active yet", dot)
+                },
+            });
+        }
+    }
+
+    if doc
+        .get_path(&["network", "tailscale"])
+        .and_then(|v| v.as_bool())
+        == Some(true)
+    {
+        let sock = Path::new("/run/tailscale/tailscaled.sock").exists();
+        checks.push(CheckItem {
+            category: "network",
+            name: "tailscale_vpn".into(),
+            status: if sock { "ok" } else { "warn" },
+            detail: if sock {
+                "tailscaled daemon socket active at /run/tailscale/tailscaled.sock".into()
+            } else {
+                "network.tailscale enabled, but tailscaled socket not running".into()
+            },
+        });
+    }
+
+    if doc
+        .get_path(&["security", "apparmor"])
+        .and_then(|v| v.as_bool())
+        == Some(true)
+    {
+        let active = fs::read_to_string("/sys/module/apparmor/parameters/enabled")
+            .map(|s| s.trim() == "Y")
+            .unwrap_or(false);
+        checks.push(CheckItem {
+            category: "security",
+            name: "apparmor_lsm".into(),
+            status: if active { "ok" } else { "warn" },
+            detail: if active {
+                "AppArmor kernel LSM active".into()
+            } else {
+                "security.apparmor enabled; AppArmor kernel LSM not active yet".into()
+            },
+        });
+    }
+
+    if doc
+        .get_path(&["security", "usbGuard"])
+        .and_then(|v| v.as_bool())
+        == Some(true)
+    {
+        let present =
+            Path::new("/etc/usbguard/usbguard-daemon.conf").exists() || Path::new("/run/usbguard").exists();
+        checks.push(CheckItem {
+            category: "security",
+            name: "usbguard_daemon".into(),
+            status: if present { "ok" } else { "warn" },
+            detail: if present {
+                "USBGuard daemon configuration present".into()
+            } else {
+                "security.usbGuard enabled; daemon configuration not active yet".into()
+            },
+        });
+    }
+
+    if doc
+        .get_path(&["features", "virtualization"])
+        .and_then(|v| v.as_bool())
+        == Some(true)
+    {
+        let kvm = Path::new("/dev/kvm").exists();
+        checks.push(CheckItem {
+            category: "hardware",
+            name: "kvm_acceleration".into(),
+            status: if kvm { "ok" } else { "warn" },
+            detail: if kvm {
+                "/dev/kvm hardware virtualization active".into()
+            } else {
+                "features.virtualization enabled, but /dev/kvm is unavailable".into()
+            },
+        });
+    }
+
+    if let Some(lim) = doc
+        .get_path(&["hardware", "batteryChargeLimit"])
+        .and_then(|v| v.as_i64())
+    {
+        checks.push(check_battery_charge_threshold_in(
+            Path::new("/sys/class/power_supply"),
+            lim,
+        ));
+    }
 }
 
 pub fn scan_unpersisted_home(doc: Option<&JsonValue>) -> Vec<String> {
@@ -890,6 +1111,48 @@ mod tests {
                 },
             ]
         );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_expanded_doctor_checks_and_df_parser() {
+        let df_sample = "Filesystem     1024-blocks      Used Available Capacity Mounted on\n/dev/vda2        104857600  15728640  89128960      15% /persist\n";
+        assert_eq!(parse_df_avail_percent(df_sample), Some(85));
+        assert_eq!(parse_df_avail_percent("invalid"), None);
+
+        let dir = env::temp_dir().join(format!("strata-doctor-exp-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let bat = dir.join("BAT0");
+        fs::create_dir_all(&bat).unwrap();
+        fs::write(bat.join("charge_control_end_threshold"), "80\n").unwrap();
+        let ok_bat = check_battery_charge_threshold_in(&dir, 80);
+        assert_eq!(ok_bat.status, "ok");
+        let warn_bat = check_battery_charge_threshold_in(&dir, 90);
+        assert_eq!(warn_bat.status, "warn");
+
+        let persist = dir.join("persist");
+        fs::create_dir_all(&persist).unwrap();
+        let doc = JsonValue::parse(
+            r#"{
+              "schemaVersion": 2,
+              "storage": { "disk": "/dev/vda", "encryption": true, "tpm2Unlock": true },
+              "network": { "dns": "cloudflare", "dnsOverTls": "strict", "tailscale": true },
+              "security": { "apparmor": true, "usbGuard": true },
+              "features": { "virtualization": true },
+              "recovery": { "enable": true, "minFreePercent": 5 }
+            }"#,
+        )
+        .unwrap();
+        let mut checks = Vec::new();
+        evaluate_expanded_subsystem_checks(&doc, &persist, &mut checks);
+        assert!(checks.iter().any(|c| c.name == "persist_free_space"));
+        assert!(checks.iter().any(|c| c.name == "tpm2_device"));
+        assert!(checks.iter().any(|c| c.name == "dns_over_tls"));
+        assert!(checks.iter().any(|c| c.name == "tailscale_vpn"));
+        assert!(checks.iter().any(|c| c.name == "apparmor_lsm"));
+        assert!(checks.iter().any(|c| c.name == "usbguard_daemon"));
+        assert!(checks.iter().any(|c| c.name == "kvm_acceleration"));
 
         let _ = fs::remove_dir_all(&dir);
     }

@@ -23,16 +23,25 @@ let
       network
       performance
       persistence
+      recovery
       extraUsers
       extraPackages
       ;
     desktop = {
-      inherit (cfg.desktop) profile monitors;
+      inherit (cfg.desktop)
+        profile
+        audioProfile
+        kdeConnect
+        nightLight
+        monitors
+        ;
     };
     storage = {
       inherit (cfg.storage)
         disk
         encryption
+        smartd
+        tpm2Unlock
         tmpfsRootSize
         tmpfsTmpSize
         zramPercent

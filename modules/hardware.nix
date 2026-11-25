@@ -77,6 +77,29 @@ in
     };
 
     services.fwupd.enable = cfg.hardware.fwupd;
+    services.hardware.bolt.enable = cfg.hardware.thunderbolt;
+    hardware.sensor.iio.enable = cfg.hardware.sensors;
+    hardware.steam-hardware.enable = cfg.features.gaming;
+    hardware.uinput.enable = cfg.features.gaming;
+    services.colord.enable = cfg.desktop.enable || cfg.features.printing || cfg.features.scanning;
+
+    systemd.services.strata-battery-charge-limit = lib.mkIf (cfg.hardware.batteryChargeLimit != null) {
+      description = "StrataOS Battery Charge End Threshold Enforcer (${toString cfg.hardware.batteryChargeLimit}%)";
+      wantedBy = [ "multi-user.target" ];
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = false;
+      };
+      script = ''
+        for f in /sys/class/power_supply/BAT*/charge_control_end_threshold; do
+          [ -w "$f" ] && printf '%s\n' "${toString cfg.hardware.batteryChargeLimit}" > "$f" 2>/dev/null || true
+        done
+      '';
+    };
+
+    services.udev.extraRules = lib.mkIf (cfg.hardware.batteryChargeLimit != null) ''
+      SUBSYSTEM=="power_supply", ACTION=="add|change", TAG+="systemd", ENV{SYSTEMD_WANTS}="strata-battery-charge-limit.service"
+    '';
 
     # ── Hypervisor Guest Integrations ───────────────────────────────────────
     services.qemuGuest.enable = lib.mkDefault (virt == "kvm" || virt == "qemu");

@@ -81,7 +81,26 @@ let
   developerDirs = lib.optionals (p.preset == "developer" || cfg.features.containers) [
     "/var/lib/containers"
     "/var/lib/docker"
+  ];
+
+  libvirtDirs = lib.optionals (p.preset == "developer" || cfg.features.virtualization) [
     "/var/lib/libvirt"
+  ];
+
+  tailscaleDirs = lib.optionals cfg.network.tailscale [
+    { directory = "/var/lib/tailscale"; mode = "0700"; }
+  ];
+
+  usbGuardDirs = lib.optionals cfg.security.usbGuard [
+    { directory = "/var/lib/usbguard"; mode = "0700"; }
+  ];
+
+  thunderboltDirs = lib.optionals cfg.hardware.thunderbolt [
+    { directory = "/var/lib/boltd"; mode = "0700"; }
+  ];
+
+  colordDirs = lib.optionals (cfg.desktop.enable || cfg.features.printing || cfg.features.scanning) [
+    { directory = "/var/lib/colord"; user = "colord"; group = "colord"; mode = "0755"; }
   ];
 
   workstationDirs = lib.optionals (p.preset == "workstation" || p.preset == "developer") [
@@ -112,7 +131,17 @@ let
     "/var/lib/upower"
     "/var/lib/power-profiles-daemon"
     "/var/lib/AccountsService"
-  ] ++ plasmaLoginDirs ++ workstationDirs ++ developerDirs ++ printingDirs ++ p.directories;
+  ]
+  ++ plasmaLoginDirs
+  ++ workstationDirs
+  ++ developerDirs
+  ++ libvirtDirs
+  ++ tailscaleDirs
+  ++ usbGuardDirs
+  ++ thunderboltDirs
+  ++ colordDirs
+  ++ printingDirs
+  ++ p.directories;
 
   baseSystemFiles = [
     { file = "/etc/machine-id"; mode = "0444"; inInitrd = true; }

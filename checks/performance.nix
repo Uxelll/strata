@@ -14,6 +14,8 @@ let
   laptopCfg = mkProf "laptop" { };
   gamingCfg = mkProf "gaming" { };
   gamingBpflandCfg = mkProf "gaming" { performance.scheduler = "scx_bpfland"; };
+  gamingNoScxCfg = mkProf "gaming" { performance.scheduler = "none"; };
+  customOomdCfg = mkProf "desktop" { performance.oomdMemoryPressureLimit = 72; };
   serverCfg = mkProf "server" { };
   powersaveCfg = mkProf "powersave" { };
   noScxCfg = mkProf "desktop" { performance.scheduler = "none"; };
@@ -79,6 +81,19 @@ let
     (!(builtins.elem "multi-user.target" desktopCfg.systemd.services.strata-power-policy.wantedBy))
     (lib.hasInfix "ENV{DEVTYPE}==\"disk\"" desktopCfg.services.udev.extraRules)
     (lib.hasInfix "SUBSYSTEM==\"power_supply\"" desktopCfg.services.udev.extraRules)
+
+    # 6. nix-daemon cgroup isolation, GameMode (yielding renice to scx), thermald, irqbalance & custom OOMD threshold
+    ((desktopCfg.systemd.services.nix-daemon.serviceConfig.CPUWeight or null) == 20)
+    ((desktopCfg.systemd.services.nix-daemon.serviceConfig.IOWeight or null) == 20)
+    ((serverCfg.systemd.services.nix-daemon.serviceConfig.CPUWeight or null) == null)
+    (gamingCfg.programs.gamemode.enable == true)
+    (gamingCfg.programs.gamemode.enableRenice == false)
+    (gamingNoScxCfg.programs.gamemode.enableRenice == true)
+    (laptopCfg.services.thermald.enable == true)
+    (!(desktopCfg.services.thermald.enable))
+    (serverCfg.services.irqbalance.enable == true)
+    (!(desktopCfg.services.irqbalance.enable))
+    (customOomdCfg.systemd.slices."user".sliceConfig.ManagedOOMMemoryPressureLimit == "72%")
   ];
 in
 assert lib.all (x: x) assertions;

@@ -20,6 +20,11 @@ pub struct Contract {
     pub hardening_levels: &'static [&'static str],
     pub persistence_presets: &'static [&'static str],
     pub dns_modes: &'static [&'static str],
+    pub dns_over_tls_modes: &'static [&'static str],
+    pub dnssec_modes: &'static [&'static str],
+    pub recovery_schedules: &'static [&'static str],
+    pub audio_profiles: &'static [&'static str],
+    pub features: &'static [&'static str],
     pub preseed_allowed_keys: &'static [&'static str],
 }
 
@@ -57,6 +62,11 @@ pub fn contract() -> &'static Contract {
             hardening_levels: leak_str_list(&doc, &["hardeningLevels"]),
             persistence_presets: leak_str_list(&doc, &["persistencePresets"]),
             dns_modes: leak_str_list(&doc, &["dnsModes"]),
+            dns_over_tls_modes: leak_str_list(&doc, &["dnsOverTlsModes"]),
+            dnssec_modes: leak_str_list(&doc, &["dnssecModes"]),
+            recovery_schedules: leak_str_list(&doc, &["recoverySchedules"]),
+            audio_profiles: leak_str_list(&doc, &["audioProfiles"]),
+            features: leak_str_list(&doc, &["features"]),
             preseed_allowed_keys: leak_str_list(&doc, &["preseedAllowedKeys"]),
         }
     })
@@ -91,6 +101,21 @@ pub fn persistence_presets() -> &'static [&'static str] {
 }
 pub fn dns_modes() -> &'static [&'static str] {
     contract().dns_modes
+}
+pub fn dns_over_tls_modes() -> &'static [&'static str] {
+    contract().dns_over_tls_modes
+}
+pub fn dnssec_modes() -> &'static [&'static str] {
+    contract().dnssec_modes
+}
+pub fn recovery_schedules() -> &'static [&'static str] {
+    contract().recovery_schedules
+}
+pub fn audio_profiles() -> &'static [&'static str] {
+    contract().audio_profiles
+}
+pub fn features() -> &'static [&'static str] {
+    contract().features
 }
 pub fn preseed_allowed_keys() -> &'static [&'static str] {
     contract().preseed_allowed_keys

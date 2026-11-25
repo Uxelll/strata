@@ -25,6 +25,13 @@ let
 in
 {
   config = {
+    assertions = [
+      {
+        assertion = !cfg.storage.tpm2Unlock || cfg.storage.encryption;
+        message = "strata.storage.tpm2Unlock requires strata.storage.encryption = true.";
+      }
+    ];
+
     # ── Ephemeral Root & Early Boot Mounts ──────────────────────────────────
     fileSystems."/" = {
       device = "none";
@@ -103,6 +110,22 @@ in
       fileSystems = [ "/persist" ];
     };
 
-    environment.systemPackages = [ pkgs.btrfs-progs ];
+    # ── Predictive S.M.A.R.T. Disk Health & TPM 2.0 Unlock ──────────────────
+    services.smartd.enable = cfg.storage.smartd;
+    systemd.services.smartd = lib.mkIf cfg.storage.smartd {
+      unitConfig.ConditionVirtualization = false;
+    };
+
+    security.tpm2 = lib.mkIf cfg.storage.tpm2Unlock {
+      enable = true;
+      pkcs11.enable = true;
+      tctiEnvironment.enable = true;
+    };
+    boot.initrd.systemd.tpm2.enable = lib.mkIf cfg.storage.tpm2Unlock true;
+
+    environment.systemPackages =
+      [ pkgs.btrfs-progs ]
+      ++ lib.optional cfg.storage.smartd pkgs.smartmontools
+      ++ lib.optional cfg.storage.tpm2Unlock pkgs.tpm2-tools;
   };
 }

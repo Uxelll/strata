@@ -3,15 +3,15 @@
 
 use crate::config::AppConfig;
 use crate::contract::{
-    dns_modes, hardening_levels, kernels, palettes, persistence_presets, profiles, schedulers,
-    virt_types,
+    audio_profiles, dns_modes, dns_over_tls_modes, dnssec_modes, features, hardening_levels,
+    kernels, palettes, persistence_presets, profiles, recovery_schedules, schedulers, virt_types,
 };
 use crate::json::JsonValue;
 use crate::lock::{is_permission_denied, is_root, is_writable_path, run_priv_op, sha256_hex, FileLock};
 use crate::schema::{
     is_valid_pkg_attr, is_valid_port_spec, is_valid_rtt, is_valid_ssh_key,
     is_valid_system_persist_path, is_valid_user_persist_path, normalize_to_v2, validate_manifest,
-    DESKTOP_MOTION_PROFILES, DSCP_MODES, FEATURES, ROTATIONS, VRR_MODES,
+    DESKTOP_MOTION_PROFILES, DSCP_MODES, ROTATIONS, VRR_MODES,
 };
 use std::fmt;
 use std::fs::{self, OpenOptions};
@@ -695,7 +695,7 @@ pub fn list_features(doc: &JsonValue) -> Vec<FeatureStatus> {
         .get("profile")
         .and_then(|v| v.as_str())
         .unwrap_or("desktop");
-    FEATURES
+    features()
         .iter()
         .map(|&feat| {
             let default_val = match feat {
@@ -710,10 +710,13 @@ pub fn list_features(doc: &JsonValue) -> Vec<FeatureStatus> {
             let description = match feat {
                 "gaming" => "Steam, Proton/Wine ntsync module, 32-bit drivers, and gaming sysctls",
                 "containers" => "Podman rootless/rootful container engine with Docker CLI compatibility",
+                "virtualization" => "KVM/QEMU/libvirtd hypervisor with swtpm and virt-manager",
                 "flatpak" => "Flatpak sandboxed desktop application store and XDG desktop portals",
                 "printing" => "CUPS printing daemon with Gutenprint drivers and persistent spools",
-                "bluetooth" => "BlueZ Bluetooth stack with persistent paired devices",
+                "scanning" => "SANE + AirScan document scanning subsystem and Skanpage",
+                "bluetooth" => "BlueZ Bluetooth stack with WirePlumber codecs and paired persistence",
                 "shell" => "Curated Zsh & Bash environment ergonomics and aliases",
+                "nixLd" => "programs.nix-ld dynamic linker shim for unpatched Linux ELF binaries",
                 _ => "",
             };
             FeatureStatus {
@@ -726,11 +729,12 @@ pub fn list_features(doc: &JsonValue) -> Vec<FeatureStatus> {
 }
 
 pub fn set_feature(cfg: &AppConfig, name: &str, enable: bool) -> Result<SaveOutcome, StateError> {
-    if !FEATURES.contains(&name) {
+    let valid = features();
+    if !valid.contains(&name) {
         return Err(StateError::InvalidInput(format!(
             "unknown feature '{}'. Valid features: {}",
             name,
-            FEATURES.join(", ")
+            valid.join(", ")
         )));
     }
     mutate_manifest(
@@ -828,12 +832,19 @@ pub fn set_profile(cfg: &AppConfig, target: &str) -> Result<SaveOutcome, StateEr
     )
 }
 
-pub fn set_performance_tuning(
-    cfg: &AppConfig,
-    tuning: bool,
-    scheduler: &str,
-    shader_cache_max_gib: i64,
-) -> Result<SaveOutcome, StateError> {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PerformanceTuningSpec {
+    pub tuning: bool,
+    pub scheduler: String,
+    pub shader_cache_max_gib: i64,
+    pub nix_daemon_isolation: bool,
+    pub gamemode: bool,
+    pub thermald: bool,
+    pub irqbalance: bool,
+    pub oomd_memory_pressure_limit: i64,
+}
+
+fn validate_core_perf(scheduler: &str, shader_cache_max_gib: i64) -> Result<(), StateError> {
     if !schedulers().contains(&scheduler) {
         return Err(StateError::InvalidInput(format!(
             "invalid scheduler '{}'. Expected one of: {}",
@@ -846,6 +857,16 @@ pub fn set_performance_tuning(
             "shaderCacheMaxGiB must be between 1 and 64".into(),
         ));
     }
+    Ok(())
+}
+
+pub fn set_performance_tuning(
+    cfg: &AppConfig,
+    tuning: bool,
+    scheduler: &str,
+    shader_cache_max_gib: i64,
+) -> Result<SaveOutcome, StateError> {
+    validate_core_perf(scheduler, shader_cache_max_gib)?;
     mutate_manifest(
         cfg,
         &format!(
@@ -867,15 +888,80 @@ pub fn set_performance_tuning(
     )
 }
 
+pub fn update_performance_policy(
+    cfg: &AppConfig,
+    spec: &PerformanceTuningSpec,
+) -> Result<SaveOutcome, StateError> {
+    validate_core_perf(&spec.scheduler, spec.shader_cache_max_gib)?;
+    if !(50..=95).contains(&spec.oomd_memory_pressure_limit) {
+        return Err(StateError::InvalidInput(
+            "oomdMemoryPressureLimit must be between 50 and 95".into(),
+        ));
+    }
+    mutate_manifest(
+        cfg,
+        &format!(
+            "Updated performance policy (scheduler={}, nixDaemonIsolation={}, gamemode={}, oomd={}%)",
+            spec.scheduler, spec.nix_daemon_isolation, spec.gamemode, spec.oomd_memory_pressure_limit
+        ),
+        |doc| {
+            doc.set_path(&["performance", "tuning"], JsonValue::Bool(spec.tuning));
+            doc.set_path(
+                &["performance", "scheduler"],
+                JsonValue::String(spec.scheduler.clone()),
+            );
+            doc.set_path(
+                &["performance", "shaderCacheMaxGiB"],
+                JsonValue::Number(spec.shader_cache_max_gib as f64),
+            );
+            doc.set_path(
+                &["performance", "nixDaemonIsolation"],
+                JsonValue::Bool(spec.nix_daemon_isolation),
+            );
+            doc.set_path(&["performance", "gamemode"], JsonValue::Bool(spec.gamemode));
+            doc.set_path(&["performance", "thermald"], JsonValue::Bool(spec.thermald));
+            doc.set_path(
+                &["performance", "irqbalance"],
+                JsonValue::Bool(spec.irqbalance),
+            );
+            doc.set_path(
+                &["performance", "oomdMemoryPressureLimit"],
+                JsonValue::Number(spec.oomd_memory_pressure_limit as f64),
+            );
+            Ok(())
+        },
+    )
+}
+
 // ── Security & OpenSSH ──────────────────────────────────────────────────────
 
 #[derive(Clone, Debug)]
 pub struct SecurityStatus {
     pub hardening: String,
     pub firewall: bool,
+    pub allowed_tcp_ports: Vec<String>,
+    pub allowed_udp_ports: Vec<String>,
+    pub apparmor: bool,
+    pub usb_guard: bool,
+    pub fido2: bool,
     pub ssh_enable: bool,
+    pub ssh_port: i64,
     pub password_authentication: bool,
     pub authorized_keys: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SecurityPolicySpec {
+    pub hardening: String,
+    pub firewall: bool,
+    pub allowed_tcp_ports: Vec<String>,
+    pub allowed_udp_ports: Vec<String>,
+    pub apparmor: bool,
+    pub usb_guard: bool,
+    pub fido2: bool,
+    pub ssh_enable: bool,
+    pub ssh_port: i64,
+    pub password_authentication: bool,
 }
 
 pub fn get_security_status(doc: &JsonValue) -> SecurityStatus {
@@ -888,10 +974,28 @@ pub fn get_security_status(doc: &JsonValue) -> SecurityStatus {
         .get_path(&["security", "firewall"])
         .and_then(|v| v.as_bool())
         .unwrap_or(true);
+    let allowed_tcp_ports = extract_string_list(doc, &["security", "allowedTcpPorts"]);
+    let allowed_udp_ports = extract_string_list(doc, &["security", "allowedUdpPorts"]);
+    let apparmor = doc
+        .get_path(&["security", "apparmor"])
+        .and_then(|v| v.as_bool())
+        .unwrap_or(hardening == "strict");
+    let usb_guard = doc
+        .get_path(&["security", "usbGuard"])
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let fido2 = doc
+        .get_path(&["security", "fido2"])
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
     let ssh_enable = doc
         .get_path(&["security", "ssh", "enable"])
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
+    let ssh_port = doc
+        .get_path(&["security", "ssh", "port"])
+        .and_then(|v| v.as_i64())
+        .unwrap_or(22);
     let password_authentication = doc
         .get_path(&["security", "ssh", "passwordAuthentication"])
         .and_then(|v| v.as_bool())
@@ -900,7 +1004,13 @@ pub fn get_security_status(doc: &JsonValue) -> SecurityStatus {
     SecurityStatus {
         hardening,
         firewall,
+        allowed_tcp_ports,
+        allowed_udp_ports,
+        apparmor,
+        usb_guard,
+        fido2,
         ssh_enable,
+        ssh_port,
         password_authentication,
         authorized_keys,
     }
@@ -936,6 +1046,85 @@ pub fn update_security_policy(
             doc.set_path(
                 &["security", "ssh", "passwordAuthentication"],
                 JsonValue::Bool(password_auth),
+            );
+            Ok(())
+        },
+    )
+}
+
+pub fn update_security_spec(
+    cfg: &AppConfig,
+    spec: &SecurityPolicySpec,
+) -> Result<SaveOutcome, StateError> {
+    if !hardening_levels().contains(&spec.hardening.as_str()) {
+        return Err(StateError::InvalidInput(format!(
+            "invalid hardening tier '{}'. Expected: {}",
+            spec.hardening,
+            hardening_levels().join(", ")
+        )));
+    }
+    if !(1..=65535).contains(&spec.ssh_port) {
+        return Err(StateError::InvalidInput(
+            "OpenSSH port must be an integer between 1 and 65535".into(),
+        ));
+    }
+    for p in &spec.allowed_tcp_ports {
+        if !is_valid_port_spec(p.trim()) {
+            return Err(StateError::InvalidInput(format!(
+                "invalid allowed TCP port/range '{}' (expected 1..65535 without leading zeros)",
+                p
+            )));
+        }
+    }
+    for p in &spec.allowed_udp_ports {
+        if !is_valid_port_spec(p.trim()) {
+            return Err(StateError::InvalidInput(format!(
+                "invalid allowed UDP port/range '{}' (expected 1..65535 without leading zeros)",
+                p
+            )));
+        }
+    }
+    mutate_manifest(
+        cfg,
+        &format!(
+            "Updated security policy (hardening={}, firewall={}, apparmor={}, usbGuard={}, fido2={}, ssh={}:{})",
+            spec.hardening, spec.firewall, spec.apparmor, spec.usb_guard, spec.fido2, spec.ssh_enable, spec.ssh_port
+        ),
+        |doc| {
+            doc.set_path(
+                &["security", "hardening"],
+                JsonValue::String(spec.hardening.clone()),
+            );
+            doc.set_path(&["security", "firewall"], JsonValue::Bool(spec.firewall));
+            doc.set_path(
+                &["security", "allowedTcpPorts"],
+                JsonValue::Array(
+                    spec.allowed_tcp_ports
+                        .iter()
+                        .map(|s| JsonValue::String(s.trim().to_string()))
+                        .collect(),
+                ),
+            );
+            doc.set_path(
+                &["security", "allowedUdpPorts"],
+                JsonValue::Array(
+                    spec.allowed_udp_ports
+                        .iter()
+                        .map(|s| JsonValue::String(s.trim().to_string()))
+                        .collect(),
+                ),
+            );
+            doc.set_path(&["security", "apparmor"], JsonValue::Bool(spec.apparmor));
+            doc.set_path(&["security", "usbGuard"], JsonValue::Bool(spec.usb_guard));
+            doc.set_path(&["security", "fido2"], JsonValue::Bool(spec.fido2));
+            doc.set_path(&["security", "ssh", "enable"], JsonValue::Bool(spec.ssh_enable));
+            doc.set_path(
+                &["security", "ssh", "port"],
+                JsonValue::Number(spec.ssh_port as f64),
+            );
+            doc.set_path(
+                &["security", "ssh", "passwordAuthentication"],
+                JsonValue::Bool(spec.password_authentication),
             );
             Ok(())
         },
@@ -1156,6 +1345,182 @@ pub fn clear_monitors(cfg: &AppConfig) -> Result<SaveOutcome, StateError> {
     })
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DesktopDisplayPrefs {
+    pub motion_profile: String,
+    pub audio_profile: String,
+    pub kde_connect: bool,
+    pub night_light_enable: bool,
+    pub night_light_temperature: i64,
+}
+
+pub fn get_desktop_prefs(doc: &JsonValue) -> DesktopDisplayPrefs {
+    let profile = doc
+        .get("profile")
+        .and_then(|v| v.as_str())
+        .unwrap_or("desktop");
+    let default_audio = if profile == "gaming" || profile == "workstation" {
+        "low-latency"
+    } else {
+        "balanced"
+    };
+    DesktopDisplayPrefs {
+        motion_profile: get_desktop_motion_profile(doc),
+        audio_profile: doc
+            .get_path(&["desktop", "audioProfile"])
+            .and_then(|v| v.as_str())
+            .unwrap_or(default_audio)
+            .to_string(),
+        kde_connect: doc
+            .get_path(&["desktop", "kdeConnect"])
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
+        night_light_enable: doc
+            .get_path(&["desktop", "nightLight", "enable"])
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
+        night_light_temperature: doc
+            .get_path(&["desktop", "nightLight", "temperature"])
+            .and_then(|v| v.as_i64())
+            .unwrap_or(3500),
+    }
+}
+
+pub fn update_desktop_prefs(
+    cfg: &AppConfig,
+    prefs: &DesktopDisplayPrefs,
+) -> Result<SaveOutcome, StateError> {
+    if !DESKTOP_MOTION_PROFILES.contains(&prefs.motion_profile.as_str()) {
+        return Err(StateError::InvalidInput(format!(
+            "invalid desktop motion profile '{}'. Expected one of: {}",
+            prefs.motion_profile,
+            DESKTOP_MOTION_PROFILES.join(", ")
+        )));
+    }
+    let valid_audio = audio_profiles();
+    if !valid_audio.contains(&prefs.audio_profile.as_str()) {
+        return Err(StateError::InvalidInput(format!(
+            "invalid audio profile '{}'. Expected one of: {}",
+            prefs.audio_profile,
+            valid_audio.join(", ")
+        )));
+    }
+    if !(1500..=6500).contains(&prefs.night_light_temperature) {
+        return Err(StateError::InvalidInput(
+            "Night Light temperature must be between 1500 and 6500 Kelvin".into(),
+        ));
+    }
+    mutate_manifest(
+        cfg,
+        &format!(
+            "Updated desktop prefs (motion={}, audio={}, nightLight={}, kdeConnect={})",
+            prefs.motion_profile, prefs.audio_profile, prefs.night_light_enable, prefs.kde_connect
+        ),
+        |doc| {
+            doc.set_path(
+                &["desktop", "profile"],
+                JsonValue::String(prefs.motion_profile.clone()),
+            );
+            doc.set_path(
+                &["desktop", "audioProfile"],
+                JsonValue::String(prefs.audio_profile.clone()),
+            );
+            doc.set_path(
+                &["desktop", "kdeConnect"],
+                JsonValue::Bool(prefs.kde_connect),
+            );
+            doc.set_path(
+                &["desktop", "nightLight", "enable"],
+                JsonValue::Bool(prefs.night_light_enable),
+            );
+            doc.set_path(
+                &["desktop", "nightLight", "temperature"],
+                JsonValue::Number(prefs.night_light_temperature as f64),
+            );
+            Ok(())
+        },
+    )
+}
+
+// ── Automated Recovery Policy ───────────────────────────────────────────────
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecoveryPolicy {
+    pub enable: bool,
+    pub schedule: String,
+    pub retention: i64,
+    pub min_free_percent: i64,
+}
+
+pub fn get_recovery_policy(doc: &JsonValue) -> RecoveryPolicy {
+    RecoveryPolicy {
+        enable: doc
+            .get_path(&["recovery", "enable"])
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true),
+        schedule: doc
+            .get_path(&["recovery", "schedule"])
+            .and_then(|v| v.as_str())
+            .unwrap_or("daily")
+            .to_string(),
+        retention: doc
+            .get_path(&["recovery", "retention"])
+            .and_then(|v| v.as_i64())
+            .unwrap_or(14),
+        min_free_percent: doc
+            .get_path(&["recovery", "minFreePercent"])
+            .and_then(|v| v.as_i64())
+            .unwrap_or(10),
+    }
+}
+
+pub fn update_recovery_policy(
+    cfg: &AppConfig,
+    policy: &RecoveryPolicy,
+) -> Result<SaveOutcome, StateError> {
+    let valid_sched = recovery_schedules();
+    if !valid_sched.contains(&policy.schedule.as_str()) {
+        return Err(StateError::InvalidInput(format!(
+            "invalid recovery schedule '{}'. Expected one of: {}",
+            policy.schedule,
+            valid_sched.join(", ")
+        )));
+    }
+    if !(1..=90).contains(&policy.retention) {
+        return Err(StateError::InvalidInput(
+            "recovery.retention must be between 1 and 90".into(),
+        ));
+    }
+    if !(5..=50).contains(&policy.min_free_percent) {
+        return Err(StateError::InvalidInput(
+            "recovery.minFreePercent must be between 5 and 50".into(),
+        ));
+    }
+    mutate_manifest(
+        cfg,
+        &format!(
+            "Updated recovery snapshot policy (enable={}, schedule={}, retention={}, minFree={}%)",
+            policy.enable, policy.schedule, policy.retention, policy.min_free_percent
+        ),
+        |doc| {
+            doc.set_path(&["recovery", "enable"], JsonValue::Bool(policy.enable));
+            doc.set_path(
+                &["recovery", "schedule"],
+                JsonValue::String(policy.schedule.clone()),
+            );
+            doc.set_path(
+                &["recovery", "retention"],
+                JsonValue::Number(policy.retention as f64),
+            );
+            doc.set_path(
+                &["recovery", "minFreePercent"],
+                JsonValue::Number(policy.min_free_percent as f64),
+            );
+            Ok(())
+        },
+    )
+}
+
 // ── Setup, Hardware, Storage, Network, Performance & Raw Manifest Studio ────
 
 #[derive(Clone, Debug)]
@@ -1171,6 +1536,8 @@ pub struct SystemSetupSpec {
     pub palette: String,
     pub disk: String,
     pub encryption: bool,
+    pub smartd: bool,
+    pub tpm2_unlock: bool,
     pub tmpfs_root_size: String,
     pub tmpfs_tmp_size: String,
     pub zram_percent: i64,
@@ -1178,12 +1545,20 @@ pub struct SystemSetupSpec {
     pub kernel: String,
     pub virtualization: String,
     pub fwupd: bool,
+    pub thunderbolt: bool,
+    pub sensors: bool,
+    pub battery_charge_limit: Option<i64>,
     pub nvidia_open: bool,
     pub gpus: Vec<String>,
     pub prime_intel: Option<String>,
     pub prime_amd: Option<String>,
     pub prime_nvidia: Option<String>,
     pub dns: String,
+    pub dns_over_tls: String,
+    pub dnssec: String,
+    pub mdns: bool,
+    pub mac_randomization: bool,
+    pub tailscale: bool,
     pub tcp_bbr: bool,
     pub tcp_mtu_probing: bool,
     pub sqm_enable: bool,
@@ -1197,6 +1572,11 @@ pub struct SystemSetupSpec {
     pub perf_tuning: bool,
     pub perf_scheduler: String,
     pub shader_cache_max_gib: i64,
+    pub nix_daemon_isolation: bool,
+    pub gamemode: bool,
+    pub thermald: bool,
+    pub irqbalance: bool,
+    pub oomd_memory_pressure_limit: i64,
 }
 
 pub fn extract_setup_spec(doc: &JsonValue) -> SystemSetupSpec {
@@ -1211,6 +1591,18 @@ pub fn extract_setup_spec(doc: &JsonValue) -> SystemSetupSpec {
         .and_then(|v| v.as_str())
         .unwrap_or("desktop")
         .to_string();
+    let gaming_feat = doc
+        .get_path(&["features", "gaming"])
+        .and_then(|v| v.as_bool())
+        .unwrap_or(profile == "gaming");
+    let printing_feat = doc
+        .get_path(&["features", "printing"])
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let scanning_feat = doc
+        .get_path(&["features", "scanning"])
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
     SystemSetupSpec {
         hostname: doc
             .get("hostname")
@@ -1262,6 +1654,14 @@ pub fn extract_setup_spec(doc: &JsonValue) -> SystemSetupSpec {
             .get_path(&["storage", "encryption"])
             .and_then(|v| v.as_bool())
             .unwrap_or(false),
+        smartd: doc
+            .get_path(&["storage", "smartd"])
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
+        tpm2_unlock: doc
+            .get_path(&["storage", "tpm2Unlock"])
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
         tmpfs_root_size: doc
             .get_path(&["storage", "tmpfsRootSize"])
             .and_then(|v| v.as_str())
@@ -1294,6 +1694,17 @@ pub fn extract_setup_spec(doc: &JsonValue) -> SystemSetupSpec {
             .get_path(&["hardware", "fwupd"])
             .and_then(|v| v.as_bool())
             .unwrap_or(true),
+        thunderbolt: doc
+            .get_path(&["hardware", "thunderbolt"])
+            .and_then(|v| v.as_bool())
+            .unwrap_or(profile == "laptop" || profile == "workstation"),
+        sensors: doc
+            .get_path(&["hardware", "sensors"])
+            .and_then(|v| v.as_bool())
+            .unwrap_or(profile == "laptop"),
+        battery_charge_limit: doc
+            .get_path(&["hardware", "batteryChargeLimit"])
+            .and_then(|v| v.as_i64()),
         nvidia_open: doc
             .get_path(&["hardware", "nvidiaOpen"])
             .and_then(|v| v.as_bool())
@@ -1307,6 +1718,28 @@ pub fn extract_setup_spec(doc: &JsonValue) -> SystemSetupSpec {
             .and_then(|v| v.as_str())
             .unwrap_or("system")
             .to_string(),
+        dns_over_tls: doc
+            .get_path(&["network", "dnsOverTls"])
+            .and_then(|v| v.as_str())
+            .unwrap_or("opportunistic")
+            .to_string(),
+        dnssec: doc
+            .get_path(&["network", "dnssec"])
+            .and_then(|v| v.as_str())
+            .unwrap_or("allow-downgrade")
+            .to_string(),
+        mdns: doc
+            .get_path(&["network", "mdns"])
+            .and_then(|v| v.as_bool())
+            .unwrap_or(printing_feat || scanning_feat),
+        mac_randomization: doc
+            .get_path(&["network", "macRandomization"])
+            .and_then(|v| v.as_bool())
+            .unwrap_or(profile == "laptop" || profile == "powersave"),
+        tailscale: doc
+            .get_path(&["network", "tailscale"])
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
         tcp_bbr: doc
             .get_path(&["network", "tcpBbr"])
             .and_then(|v| v.as_bool())
@@ -1369,6 +1802,26 @@ pub fn extract_setup_spec(doc: &JsonValue) -> SystemSetupSpec {
             .get_path(&["performance", "shaderCacheMaxGiB"])
             .and_then(|v| v.as_i64())
             .unwrap_or(4),
+        nix_daemon_isolation: doc
+            .get_path(&["performance", "nixDaemonIsolation"])
+            .and_then(|v| v.as_bool())
+            .unwrap_or(profile != "server"),
+        gamemode: doc
+            .get_path(&["performance", "gamemode"])
+            .and_then(|v| v.as_bool())
+            .unwrap_or(gaming_feat || profile == "gaming"),
+        thermald: doc
+            .get_path(&["performance", "thermald"])
+            .and_then(|v| v.as_bool())
+            .unwrap_or(profile == "laptop" || profile == "powersave"),
+        irqbalance: doc
+            .get_path(&["performance", "irqbalance"])
+            .and_then(|v| v.as_bool())
+            .unwrap_or(profile == "workstation" || profile == "server"),
+        oomd_memory_pressure_limit: doc
+            .get_path(&["performance", "oomdMemoryPressureLimit"])
+            .and_then(|v| v.as_i64())
+            .unwrap_or(80),
     }
 }
 
@@ -1402,6 +1855,41 @@ pub fn apply_setup_spec(cfg: &AppConfig, spec: &SystemSetupSpec) -> Result<SaveO
             "invalid DNS mode '{}'",
             spec.dns
         )));
+    }
+    if !dns_over_tls_modes().contains(&spec.dns_over_tls.as_str()) {
+        return Err(StateError::InvalidInput(format!(
+            "invalid DNS-over-TLS mode '{}'",
+            spec.dns_over_tls
+        )));
+    }
+    if spec.dns_over_tls == "strict" && spec.dns == "system" {
+        return Err(StateError::InvalidInput(
+            "DNS-over-TLS 'strict' requires a DoT-capable DNS provider (cloudflare, quad9, or mullvad), not 'system'"
+                .into(),
+        ));
+    }
+    if !dnssec_modes().contains(&spec.dnssec.as_str()) {
+        return Err(StateError::InvalidInput(format!(
+            "invalid DNSSEC mode '{}'",
+            spec.dnssec
+        )));
+    }
+    if spec.tpm2_unlock && !spec.encryption {
+        return Err(StateError::InvalidInput(
+            "storage.tpm2Unlock requires storage.encryption = true".into(),
+        ));
+    }
+    if let Some(lim) = spec.battery_charge_limit {
+        if !(40..=100).contains(&lim) {
+            return Err(StateError::InvalidInput(
+                "hardware.batteryChargeLimit must be between 40 and 100 (or null)".into(),
+            ));
+        }
+    }
+    if !(50..=95).contains(&spec.oomd_memory_pressure_limit) {
+        return Err(StateError::InvalidInput(
+            "performance.oomdMemoryPressureLimit must be between 50 and 95".into(),
+        ));
     }
     if !DSCP_MODES.contains(&spec.qos_dscp.as_str()) {
         return Err(StateError::InvalidInput(format!(
@@ -1498,6 +1986,8 @@ pub fn apply_setup_spec(cfg: &AppConfig, spec: &SystemSetupSpec) -> Result<SaveO
 
             doc.set_path(&["storage", "disk"], JsonValue::String(spec.disk.trim().into()));
             doc.set_path(&["storage", "encryption"], JsonValue::Bool(spec.encryption));
+            doc.set_path(&["storage", "smartd"], JsonValue::Bool(spec.smartd));
+            doc.set_path(&["storage", "tpm2Unlock"], JsonValue::Bool(spec.tpm2_unlock));
             doc.set_path(
                 &["storage", "tmpfsRootSize"],
                 JsonValue::String(spec.tmpfs_root_size.trim().into()),
@@ -1552,8 +2042,28 @@ pub fn apply_setup_spec(cfg: &AppConfig, spec: &SystemSetupSpec) -> Result<SaveO
             );
             doc.set_path(&["hardware", "kernel"], JsonValue::String(spec.kernel.clone()));
             doc.set_path(&["hardware", "fwupd"], JsonValue::Bool(spec.fwupd));
+            doc.set_path(&["hardware", "thunderbolt"], JsonValue::Bool(spec.thunderbolt));
+            doc.set_path(&["hardware", "sensors"], JsonValue::Bool(spec.sensors));
+            doc.set_path(
+                &["hardware", "batteryChargeLimit"],
+                match spec.battery_charge_limit {
+                    Some(v) => JsonValue::Number(v as f64),
+                    None => JsonValue::Null,
+                },
+            );
 
             doc.set_path(&["network", "dns"], JsonValue::String(spec.dns.clone()));
+            doc.set_path(
+                &["network", "dnsOverTls"],
+                JsonValue::String(spec.dns_over_tls.clone()),
+            );
+            doc.set_path(&["network", "dnssec"], JsonValue::String(spec.dnssec.clone()));
+            doc.set_path(&["network", "mdns"], JsonValue::Bool(spec.mdns));
+            doc.set_path(
+                &["network", "macRandomization"],
+                JsonValue::Bool(spec.mac_randomization),
+            );
+            doc.set_path(&["network", "tailscale"], JsonValue::Bool(spec.tailscale));
             doc.set_path(&["network", "tcpBbr"], JsonValue::Bool(spec.tcp_bbr));
             doc.set_path(
                 &["network", "tcpMtuProbing"],
@@ -1599,6 +2109,20 @@ pub fn apply_setup_spec(cfg: &AppConfig, spec: &SystemSetupSpec) -> Result<SaveO
             doc.set_path(
                 &["performance", "shaderCacheMaxGiB"],
                 JsonValue::Number(spec.shader_cache_max_gib as f64),
+            );
+            doc.set_path(
+                &["performance", "nixDaemonIsolation"],
+                JsonValue::Bool(spec.nix_daemon_isolation),
+            );
+            doc.set_path(&["performance", "gamemode"], JsonValue::Bool(spec.gamemode));
+            doc.set_path(&["performance", "thermald"], JsonValue::Bool(spec.thermald));
+            doc.set_path(
+                &["performance", "irqbalance"],
+                JsonValue::Bool(spec.irqbalance),
+            );
+            doc.set_path(
+                &["performance", "oomdMemoryPressureLimit"],
+                JsonValue::Number(spec.oomd_memory_pressure_limit as f64),
             );
             Ok(())
         },
@@ -1929,6 +2453,143 @@ mod tests {
             Err(StateError::InvalidInput(_))
         ));
         std::env::remove_var("STRATA_PERSISTENCE_JSON");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_expanded_subsystem_state_roundtrip_and_guards() {
+        let (dir, cfg) = test_cfg("expanded");
+
+        // All 9 contract features toggleable
+        for feat in ["virtualization", "scanning", "nixLd"] {
+            set_feature(&cfg, feat, true).unwrap();
+        }
+        let doc = load_manifest(&cfg.manifest_path.value).unwrap();
+        let fl = list_features(&doc);
+        assert_eq!(fl.len(), 9);
+        assert!(fl.iter().find(|f| f.name == "virtualization").unwrap().enabled);
+        assert!(fl.iter().find(|f| f.name == "scanning").unwrap().enabled);
+        assert!(fl.iter().find(|f| f.name == "nixLd").unwrap().enabled);
+
+        // Recovery policy round-trip + invalid bounds
+        let rec = RecoveryPolicy {
+            enable: true,
+            schedule: "hourly".into(),
+            retention: 24,
+            min_free_percent: 15,
+        };
+        update_recovery_policy(&cfg, &rec).unwrap();
+        assert_eq!(
+            get_recovery_policy(&load_manifest(&cfg.manifest_path.value).unwrap()),
+            rec
+        );
+        assert!(matches!(
+            update_recovery_policy(
+                &cfg,
+                &RecoveryPolicy {
+                    enable: true,
+                    schedule: "monthly".into(),
+                    retention: 10,
+                    min_free_percent: 10,
+                }
+            ),
+            Err(StateError::InvalidInput(_))
+        ));
+
+        // Desktop prefs round-trip + invalid temperature
+        let dp = DesktopDisplayPrefs {
+            motion_profile: "reduced-motion".into(),
+            audio_profile: "low-latency".into(),
+            kde_connect: true,
+            night_light_enable: true,
+            night_light_temperature: 3900,
+        };
+        update_desktop_prefs(&cfg, &dp).unwrap();
+        assert_eq!(
+            get_desktop_prefs(&load_manifest(&cfg.manifest_path.value).unwrap()),
+            dp
+        );
+        assert!(matches!(
+            update_desktop_prefs(
+                &cfg,
+                &DesktopDisplayPrefs {
+                    night_light_temperature: 9000,
+                    ..dp
+                }
+            ),
+            Err(StateError::InvalidInput(_))
+        ));
+
+        // Security spec round-trip + invalid ports
+        let sec = SecurityPolicySpec {
+            hardening: "strict".into(),
+            firewall: true,
+            allowed_tcp_ports: vec!["8080".into(), "8000-8010".into()],
+            allowed_udp_ports: vec!["51820".into()],
+            apparmor: true,
+            usb_guard: true,
+            fido2: true,
+            ssh_enable: true,
+            ssh_port: 2222,
+            password_authentication: true,
+        };
+        update_security_spec(&cfg, &sec).unwrap();
+        let ss = get_security_status(&load_manifest(&cfg.manifest_path.value).unwrap());
+        assert_eq!(ss.allowed_tcp_ports, vec!["8080", "8000-8010"]);
+        assert_eq!(ss.allowed_udp_ports, vec!["51820"]);
+        assert_eq!(ss.ssh_port, 2222);
+        assert!(ss.apparmor && ss.usb_guard && ss.fido2);
+        assert!(matches!(
+            update_security_spec(
+                &cfg,
+                &SecurityPolicySpec {
+                    allowed_tcp_ports: vec!["080".into()],
+                    ..sec.clone()
+                }
+            ),
+            Err(StateError::InvalidInput(_))
+        ));
+        assert!(matches!(
+            update_security_spec(
+                &cfg,
+                &SecurityPolicySpec {
+                    ssh_port: 0,
+                    ..sec
+                }
+            ),
+            Err(StateError::InvalidInput(_))
+        ));
+
+        // Performance policy + SystemSetupSpec cross-checks
+        let perf = PerformanceTuningSpec {
+            tuning: true,
+            scheduler: "scx_bpfland".into(),
+            shader_cache_max_gib: 8,
+            nix_daemon_isolation: true,
+            gamemode: true,
+            thermald: true,
+            irqbalance: true,
+            oomd_memory_pressure_limit: 75,
+        };
+        update_performance_policy(&cfg, &perf).unwrap();
+        let mut setup = extract_setup_spec(&load_manifest(&cfg.manifest_path.value).unwrap());
+        assert!(setup.gamemode && setup.thermald && setup.irqbalance);
+        assert_eq!(setup.oomd_memory_pressure_limit, 75);
+
+        setup.tpm2_unlock = true;
+        setup.encryption = false;
+        assert!(matches!(
+            apply_setup_spec(&cfg, &setup),
+            Err(StateError::InvalidInput(_))
+        ));
+        setup.encryption = true;
+        setup.dns = "system".into();
+        setup.dns_over_tls = "strict".into();
+        assert!(matches!(
+            apply_setup_spec(&cfg, &setup),
+            Err(StateError::InvalidInput(_))
+        ));
 
         let _ = fs::remove_dir_all(&dir);
     }

@@ -43,17 +43,17 @@ StrataOS is a clean-sheet operating system built on a pure, Zero-IFD NixOS found
 ├── modules/
 │   ├── contract.nix                # Single source of truth for Schema v2 rules & enums (embedded into Rust)
 │   ├── options.nix                 # Canonical Schema v2 typed strata.* option hierarchy
-│   ├── core.nix                    # Eval-time assertions, boot, kernel, users, features
-│   ├── storage.nix                 # Ephemeral tmpfs /, Disko GPT/LUKS2/Btrfs, Zram, scrub/trim
-│   ├── stateless.nix               # Native selective persistence synthesizer (/persist) & early machine-id
-│   ├── performance.nix             # sched_ext BPF, adaptive power, oomd, ananicy-cpp, udev I/O
-│   ├── hardware.nix                # GPU drivers, hybrid PRIME offload, microcode, fwupd, virt
-│   ├── network.nix                 # NetworkManager, DNS, TCP BBR, CAKE SQM, declarative nftables QoS
-│   ├── security.nix                # Hardening tiers, OpenSSH persistence & lockout guard, fail2ban
+│   ├── core.nix                    # Eval assertions, bounded journald/nix GC, kernel, users & 9 features (libvirt, nix-ld, SANE)
+│   ├── storage.nix                 # Ephemeral tmpfs /, Disko GPT/LUKS2/Btrfs, Zram, smartd, TPM2 LUKS2, scrub/trim
+│   ├── stateless.nix               # Native selective persistence synthesizer (/persist, service state) & early machine-id
+│   ├── performance.nix             # sched_ext BPF, nix-daemon isolation, GameMode, thermald, irqbalance, configurable oomd
+│   ├── hardware.nix                # GPU drivers, PRIME, microcode, fwupd, Thunderbolt, sensors, battery limit, virt
+│   ├── network.nix                 # NetworkManager, MAC rand, DNS-over-TLS/DNSSEC (resolved), mDNS, Tailscale, BBR, CAKE, QoS
+│   ├── security.nix                # Hardening tiers, AppArmor, USBGuard, FIDO2, firewall ports, OpenSSH port & fail2ban
 │   ├── cache.nix                   # Persistent GPU shader cache quota enforcer
-│   ├── design-system.nix           # Pure-Nix theme asset pack & unified Two-Tier XDG seed engine
-│   ├── desktop.nix                 # KDE Plasma 6 Wayland, PipeWire, fonts, multi-monitor VRR
-│   ├── recovery.nix                # Daily /persist/.snapshots Btrfs snapshot service & timer
+│   ├── design-system.nix           # Pure-Nix theme asset pack, Night Light & Two-Tier XDG seed engine
+│   ├── desktop.nix                 # KDE Plasma 6 Wayland, PipeWire latency & BT codecs, KDE Connect, fonts, VRR
+│   ├── recovery.nix                # Configurable /persist/.snapshots Btrfs schedule, retention & free-space guard
 │   ├── app.nix                     # Always installs zero-GUI strata-priv-helper + Polkit; desktop gates GUI & launchers
 │   ├── iso.nix                     # Auto-login graphical Live Installer ISO with strata-desktop, helper & disko
 │   └── design/

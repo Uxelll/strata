@@ -4,14 +4,14 @@ use super::{
     add_stack_page, apply_palette_css, kv_row, page_shell, run_async_action, run_async_save,
     section_header_row, two_col_split, UiContext,
 };
-use crate::contract::hardening_levels;
+use crate::contract::{audio_profiles, hardening_levels};
 use crate::gtk_ffi::*;
 use crate::lifecycle::update_user_password;
 use crate::schema::{DESKTOP_MOTION_PROFILES, ROTATIONS, VRR_MODES};
 use crate::state::{
-    add_ssh_key, clear_monitors, get_desktop_motion_profile, get_security_status, list_monitors,
-    load_or_default_manifest, remove_monitor, remove_ssh_key, set_desktop_motion_profile,
-    set_monitor, update_security_policy, MonitorConfig,
+    add_ssh_key, clear_monitors, get_desktop_prefs, get_security_status, list_monitors,
+    load_or_default_manifest, remove_monitor, remove_ssh_key, set_monitor, update_desktop_prefs,
+    update_security_spec, DesktopDisplayPrefs, MonitorConfig, SecurityPolicySpec,
 };
 use crate::theme::{apply_theme, current_theme_id, get_theme, theme_catalogue, ThemeMeta};
 
@@ -30,18 +30,26 @@ pub(super) fn build_page_display(stack: Widget, ctx: &UiContext) {
 
     let motion_panel = panel_box(10);
     let m_ctrl = box_new(false, 8);
-    let motion_dd = dropdown_new(DESKTOP_MOTION_PROFILES, 0);
     let motion_btn = primary_button_new("Apply");
-    box_append(m_ctrl, motion_dd);
     box_append(m_ctrl, motion_btn);
     box_append(
         motion_panel,
         section_header_row(
-            "Compositor Motion Profile",
-            Some("KWin animation & desktop effects cadence"),
+            "Desktop & Audio Experience",
+            Some("KWin motion cadence, PipeWire latency, Night Light & KDE Connect"),
             Some(m_ctrl),
         ),
     );
+    let motion_dd = dropdown_new(DESKTOP_MOTION_PROFILES, 0);
+    let audio_dd = dropdown_new(audio_profiles(), 0);
+    let night_light_sw = switch_new(false);
+    let night_light_spin = spin_new(1500.0, 6500.0, 100.0, 3500.0);
+    let kde_connect_sw = switch_new(false);
+    box_append(motion_panel, kv_row("Motion Profile", motion_dd));
+    box_append(motion_panel, kv_row("PipeWire Audio Latency", audio_dd));
+    box_append(motion_panel, kv_row("Night Light (KWin)", night_light_sw));
+    box_append(motion_panel, kv_row("Night Light Temp (K)", night_light_spin));
+    box_append(motion_panel, kv_row("KDE Connect", kde_connect_sw));
     box_append(left_col, motion_panel);
 
     let list_panel = panel_box(10);
@@ -87,6 +95,10 @@ pub(super) fn build_page_display(stack: Widget, ctx: &UiContext) {
     {
         let mut st = ctx.state.borrow_mut();
         st.display.motion_dd = motion_dd;
+        st.display.audio_dd = audio_dd;
+        st.display.kde_connect_sw = kde_connect_sw;
+        st.display.night_light_sw = night_light_sw;
+        st.display.night_light_spin = night_light_spin;
         st.display.out_entry = out_e;
         st.display.mode_entry = mode_e;
         st.display.pos_entry = pos_e;
@@ -98,13 +110,30 @@ pub(super) fn build_page_display(stack: Widget, ctx: &UiContext) {
 
     let ctx_m = ctx.clone();
     connect_clicked(motion_btn, move || {
-        let (cfg, idx) = {
+        let (cfg, prefs) = {
             let st = ctx_m.state.borrow();
-            (st.cfg.clone(), dropdown_selected(st.display.motion_dd))
+            let mp = DESKTOP_MOTION_PROFILES
+                .get(dropdown_selected(st.display.motion_dd))
+                .copied()
+                .unwrap_or("standard")
+                .to_string();
+            let ap = audio_profiles()
+                .get(dropdown_selected(st.display.audio_dd))
+                .copied()
+                .unwrap_or("balanced")
+                .to_string();
+            (
+                st.cfg.clone(),
+                DesktopDisplayPrefs {
+                    motion_profile: mp,
+                    audio_profile: ap,
+                    kde_connect: switch_get(st.display.kde_connect_sw),
+                    night_light_enable: switch_get(st.display.night_light_sw),
+                    night_light_temperature: spin_get_int(st.display.night_light_spin) as i64,
+                },
+            )
         };
-        if let Some(&mp) = DESKTOP_MOTION_PROFILES.get(idx) {
-            run_async_save(&ctx_m, None, move || set_desktop_motion_profile(&cfg, mp));
-        }
+        run_async_save(&ctx_m, None, move || update_desktop_prefs(&cfg, &prefs));
     });
 
     let ctx_a = ctx.clone();
@@ -160,11 +189,29 @@ pub(super) fn build_page_display(stack: Widget, ctx: &UiContext) {
 }
 
 pub(super) fn refresh_display(ctx: &UiContext) {
-    let (cfg, motion_dd, list_box, out_e, mode_e, pos_e, scale_e, vrr_dd, rot_dd) = {
+    let (
+        cfg,
+        motion_dd,
+        audio_dd,
+        kde_connect_sw,
+        nl_sw,
+        nl_spin,
+        list_box,
+        out_e,
+        mode_e,
+        pos_e,
+        scale_e,
+        vrr_dd,
+        rot_dd,
+    ) = {
         let st = ctx.state.borrow();
         (
             st.cfg.clone(),
             st.display.motion_dd,
+            st.display.audio_dd,
+            st.display.kde_connect_sw,
+            st.display.night_light_sw,
+            st.display.night_light_spin,
             st.display.list_box,
             st.display.out_entry,
             st.display.mode_entry,
@@ -175,10 +222,19 @@ pub(super) fn refresh_display(ctx: &UiContext) {
         )
     };
     let doc = load_or_default_manifest(&cfg);
-    let mp = get_desktop_motion_profile(&doc);
-    if let Some(idx) = DESKTOP_MOTION_PROFILES.iter().position(|&m| m == mp) {
+    let dp = get_desktop_prefs(&doc);
+    if let Some(idx) = DESKTOP_MOTION_PROFILES
+        .iter()
+        .position(|&m| m == dp.motion_profile)
+    {
         dropdown_set_selected(motion_dd, idx);
     }
+    if let Some(idx) = audio_profiles().iter().position(|&a| a == dp.audio_profile) {
+        dropdown_set_selected(audio_dd, idx);
+    }
+    switch_set(kde_connect_sw, dp.kde_connect);
+    switch_set(nl_sw, dp.night_light_enable);
+    spin_set_val(nl_spin, dp.night_light_temperature as f64);
 
     clear_box(list_box);
     let mons = list_monitors(&doc);
@@ -464,11 +520,19 @@ fn has_extra_user_ssh_keys(doc: &crate::json::JsonValue) -> bool {
         .unwrap_or(false)
 }
 
+fn parse_port_csv(raw: &str) -> Vec<String> {
+    raw.split(|c: char| c == ',' || c.is_whitespace())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
 pub(super) fn build_page_security(stack: Widget, ctx: &UiContext) {
     let (sw, inner) = page_shell(
         ctx,
         "Security, OpenSSH & Passwords",
-        "Manage kernel hardening tiers, nftables firewall, OpenSSH lockout protection, and isolated 0600 yescrypt passwords.",
+        "Manage kernel hardening tiers, nftables firewall ports, AppArmor, USBGuard, FIDO2, OpenSSH, and 0600 yescrypt passwords.",
         None,
     );
 
@@ -487,11 +551,23 @@ pub(super) fn build_page_security(stack: Widget, ctx: &UiContext) {
     );
     let hard_dd = dropdown_new(hardening_levels(), 1);
     let fw_sw = switch_new(true);
+    let tcp_ports_entry = entry_new("e.g. 8080, 8000-8010", "");
+    let udp_ports_entry = entry_new("e.g. 51820, 60000-60010", "");
+    let apparmor_sw = switch_new(false);
+    let usbguard_sw = switch_new(false);
+    let fido2_sw = switch_new(false);
     let ssh_sw = switch_new(false);
+    let ssh_port_spin = spin_new(1.0, 65535.0, 1.0, 22.0);
     let pw_auth_sw = switch_new(true);
     box_append(pol_panel, kv_row("Kernel Hardening Tier", hard_dd));
     box_append(pol_panel, kv_row("Firewall (nftables)", fw_sw));
+    box_append(pol_panel, kv_row("Allowed TCP Ports", tcp_ports_entry));
+    box_append(pol_panel, kv_row("Allowed UDP Ports", udp_ports_entry));
+    box_append(pol_panel, kv_row("AppArmor MAC LSM", apparmor_sw));
+    box_append(pol_panel, kv_row("USBGuard Device Policy", usbguard_sw));
+    box_append(pol_panel, kv_row("FIDO2 / Security Keys", fido2_sw));
     box_append(pol_panel, kv_row("OpenSSH + Fail2ban", ssh_sw));
+    box_append(pol_panel, kv_row("OpenSSH TCP Port", ssh_port_spin));
     box_append(pol_panel, kv_row("SSH Password Auth", pw_auth_sw));
 
     let lockout_banner = box_new(false, 8);
@@ -561,7 +637,13 @@ pub(super) fn build_page_security(stack: Widget, ctx: &UiContext) {
         let mut st = ctx.state.borrow_mut();
         st.security.hardening_dd = hard_dd;
         st.security.fw_sw = fw_sw;
+        st.security.tcp_ports_entry = tcp_ports_entry;
+        st.security.udp_ports_entry = udp_ports_entry;
+        st.security.apparmor_sw = apparmor_sw;
+        st.security.usbguard_sw = usbguard_sw;
+        st.security.fido2_sw = fido2_sw;
         st.security.ssh_sw = ssh_sw;
+        st.security.ssh_port_spin = ssh_port_spin;
         st.security.pw_auth_sw = pw_auth_sw;
         st.security.lockout_banner = lockout_banner;
         st.security.new_key_entry = key_entry;
@@ -598,25 +680,51 @@ pub(super) fn build_page_security(stack: Widget, ctx: &UiContext) {
 
     let ctx_sp = ctx.clone();
     connect_clicked(save_pol_btn, move || {
-        let (cfg, win, h_idx, fw, ssh_en, pw_auth) = {
+        let (cfg, win, spec) = {
             let st = ctx_sp.state.borrow();
+            let h_idx = dropdown_selected(st.security.hardening_dd);
+            let level = hardening_levels().get(h_idx).copied().unwrap_or("standard").to_string();
             (
                 st.cfg.clone(),
                 st.window,
-                dropdown_selected(st.security.hardening_dd),
-                switch_get(st.security.fw_sw),
-                switch_get(st.security.ssh_sw),
-                switch_get(st.security.pw_auth_sw),
+                SecurityPolicySpec {
+                    hardening: level,
+                    firewall: switch_get(st.security.fw_sw),
+                    allowed_tcp_ports: parse_port_csv(&get_editable_text(st.security.tcp_ports_entry)),
+                    allowed_udp_ports: parse_port_csv(&get_editable_text(st.security.udp_ports_entry)),
+                    apparmor: switch_get(st.security.apparmor_sw),
+                    usb_guard: switch_get(st.security.usbguard_sw),
+                    fido2: switch_get(st.security.fido2_sw),
+                    ssh_enable: switch_get(st.security.ssh_sw),
+                    ssh_port: spin_get_int(st.security.ssh_port_spin) as i64,
+                    password_authentication: switch_get(st.security.pw_auth_sw),
+                },
             )
         };
-        let level = hardening_levels().get(h_idx).copied().unwrap_or("standard");
+        let tcp_str = if spec.allowed_tcp_ports.is_empty() {
+            "none".to_string()
+        } else {
+            spec.allowed_tcp_ports.join(", ")
+        };
+        let udp_str = if spec.allowed_udp_ports.is_empty() {
+            "none".to_string()
+        } else {
+            spec.allowed_udp_ports.join(", ")
+        };
         let summary = format!(
-            "Hardening: {}\nFirewall (nftables): {}\nOpenSSH + Fail2ban: {}\nSSH Password Auth: {}",
-            level,
-            if fw { "Enabled" } else { "Disabled" },
-            if ssh_en { "Enabled" } else { "Disabled" },
-            if pw_auth { "Enabled" } else { "Key-only" },
+            "Hardening: {}\nFirewall (nftables): {}\nAllowed TCP Ports: {}\nAllowed UDP Ports: {}\nAppArmor: {}\nUSBGuard: {}\nFIDO2 Keys: {}\nOpenSSH + Fail2ban: {} (port {})\nSSH Password Auth: {}",
+            spec.hardening,
+            if spec.firewall { "Enabled" } else { "Disabled" },
+            tcp_str,
+            udp_str,
+            if spec.apparmor { "Enabled" } else { "Disabled" },
+            if spec.usb_guard { "Enabled" } else { "Disabled" },
+            if spec.fido2 { "Enabled" } else { "Disabled" },
+            if spec.ssh_enable { "Enabled" } else { "Disabled" },
+            spec.ssh_port,
+            if spec.password_authentication { "Enabled" } else { "Key-only" },
         );
+        let danger = !spec.firewall;
         let ctx_go = ctx_sp.clone();
         show_confirm_modal(
             win,
@@ -624,12 +732,11 @@ pub(super) fn build_page_security(stack: Widget, ctx: &UiContext) {
             "Write updated host security & OpenSSH policy to manifest.json?",
             Some(&summary),
             "Save Security Policy",
-            !fw,
+            danger,
             move || {
                 let c2 = cfg.clone();
-                run_async_save(&ctx_go, None, move || {
-                    update_security_policy(&c2, level, fw, ssh_en, pw_auth)
-                });
+                let s2 = spec.clone();
+                run_async_save(&ctx_go, None, move || update_security_spec(&c2, &s2));
             },
             || {},
         );
@@ -669,13 +776,34 @@ pub(super) fn build_page_security(stack: Widget, ctx: &UiContext) {
 }
 
 pub(super) fn refresh_security(ctx: &UiContext) {
-    let (cfg, hard_dd, fw_sw, ssh_sw, pw_sw, banner, keys_box, pw_user_e) = {
+    let (
+        cfg,
+        hard_dd,
+        fw_sw,
+        tcp_e,
+        udp_e,
+        apparmor_sw,
+        usb_sw,
+        fido2_sw,
+        ssh_sw,
+        ssh_port_spin,
+        pw_sw,
+        banner,
+        keys_box,
+        pw_user_e,
+    ) = {
         let st = ctx.state.borrow();
         (
             st.cfg.clone(),
             st.security.hardening_dd,
             st.security.fw_sw,
+            st.security.tcp_ports_entry,
+            st.security.udp_ports_entry,
+            st.security.apparmor_sw,
+            st.security.usbguard_sw,
+            st.security.fido2_sw,
             st.security.ssh_sw,
+            st.security.ssh_port_spin,
             st.security.pw_auth_sw,
             st.security.lockout_banner,
             st.security.keys_box,
@@ -688,7 +816,13 @@ pub(super) fn refresh_security(ctx: &UiContext) {
         dropdown_set_selected(hard_dd, idx);
     }
     switch_set(fw_sw, ss.firewall);
+    set_editable_text(tcp_e, &ss.allowed_tcp_ports.join(", "));
+    set_editable_text(udp_e, &ss.allowed_udp_ports.join(", "));
+    switch_set(apparmor_sw, ss.apparmor);
+    switch_set(usb_sw, ss.usb_guard);
+    switch_set(fido2_sw, ss.fido2);
     switch_set(ssh_sw, ss.ssh_enable);
+    spin_set_val(ssh_port_spin, ss.ssh_port as f64);
     switch_set(pw_sw, ss.password_authentication);
     set_visible(
         banner,

@@ -7,13 +7,13 @@ let
   # 10 valid configurations spanning all profiles, GPU vendors, virtualization, and palettes
   validMatrix = [
     { hostname = "strata-desktop"; profile = "desktop"; storage.disk = "/dev/nvme0n1"; theme.palette = "obsidian-cyan"; }
-    { hostname = "strata-laptop"; profile = "laptop"; storage.disk = "/dev/nvme0n1"; storage.encryption = true; theme.palette = "nordic-aurora"; hardware.gpu = [ "intel" ]; }
-    { hostname = "strata-gaming"; profile = "gaming"; storage.disk = "/dev/nvme0n1"; features.gaming = true; theme.palette = "carbon-violet"; hardware.gpu = [ "amd" ]; }
-    { hostname = "strata-hybrid"; profile = "laptop"; storage.disk = "/dev/nvme0n1"; theme.palette = "evergreen-mist"; hardware.gpu = [ "intel" "nvidia" ]; hardware.prime = { intelBusId = "PCI:0:2:0"; nvidiaBusId = "PCI:1:0:0"; }; }
-    { hostname = "strata-workstation"; profile = "workstation"; storage.disk = "/dev/sda"; features.containers = true; persistence.preset = "developer"; theme.palette = "titanium-amber"; hardware.kernel = "lts"; }
-    { hostname = "strata-daylight"; profile = "desktop"; storage.disk = "/dev/vda"; theme.palette = "alabaster-ink"; desktop.profile = "reduced-motion"; }
-    { hostname = "strata-editorial"; profile = "laptop"; storage.disk = "/dev/vda"; theme.palette = "solar-parchment"; features.printing = true; }
-    { hostname = "strata-server"; profile = "server"; storage.disk = "/dev/vda"; security.hardening = "strict"; security.ssh = { enable = true; passwordAuthentication = false; authorizedKeys = [ "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGb4f1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6q7r8s9t0 admin@strata" ]; }; }
+    { hostname = "strata-laptop"; profile = "laptop"; storage.disk = "/dev/nvme0n1"; storage.encryption = true; storage.tpm2Unlock = true; theme.palette = "nordic-aurora"; hardware.gpu = [ "intel" ]; network.tailscale = true; }
+    { hostname = "strata-gaming"; profile = "gaming"; storage.disk = "/dev/nvme0n1"; features.gaming = true; desktop.audioProfile = "low-latency"; theme.palette = "carbon-violet"; hardware.gpu = [ "amd" ]; }
+    { hostname = "strata-hybrid"; profile = "laptop"; storage.disk = "/dev/nvme0n1"; theme.palette = "evergreen-mist"; hardware = { gpu = [ "intel" "nvidia" ]; prime = { intelBusId = "PCI:0:2:0"; nvidiaBusId = "PCI:1:0:0"; }; batteryChargeLimit = 80; }; }
+    { hostname = "strata-workstation"; profile = "workstation"; storage.disk = "/dev/sda"; storage.smartd = true; features = { containers = true; virtualization = true; nixLd = true; }; persistence.preset = "developer"; theme.palette = "titanium-amber"; hardware.kernel = "lts"; }
+    { hostname = "strata-daylight"; profile = "desktop"; storage.disk = "/dev/vda"; theme.palette = "alabaster-ink"; desktop = { profile = "reduced-motion"; kdeConnect = true; nightLight = { enable = true; temperature = 3800; }; }; }
+    { hostname = "strata-editorial"; profile = "laptop"; storage.disk = "/dev/vda"; theme.palette = "solar-parchment"; features = { printing = true; scanning = true; }; network.mdns = true; }
+    { hostname = "strata-server"; profile = "server"; storage.disk = "/dev/vda"; security = { hardening = "strict"; allowedTcpPorts = [ "8080" ]; usbGuard = true; fido2 = true; ssh = { enable = true; port = 2222; passwordAuthentication = false; authorizedKeys = [ "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGb4f1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6q7r8s9t0 admin@strata" ]; }; }; network = { dns = "quad9"; dnsOverTls = "strict"; dnssec = "strict"; tailscale = true; }; recovery = { enable = true; schedule = "hourly"; retention = 24; minFreePercent = 15; }; }
     { hostname = "strata-powersave"; profile = "powersave"; storage.disk = "/dev/mmcblk0"; persistence.preset = "minimal"; }
     { hostname = "strata-kvm"; profile = "desktop"; storage.disk = "/dev/vda"; hardware.virtualization = "kvm"; extraPackages = [ "htop" "jq" "kdePackages.kate" ]; }
   ];
@@ -48,6 +48,14 @@ let
     { username = "user"; storage.disk = "/dev/vda"; extraUsers = [ { username = "user"; } ]; }
     # 14. Leading-zero UDP port spec in QoS (would fail lib.toInt without regex guard)
     { storage.disk = "/dev/vda"; network.qos = { enable = true; udpPorts = [ "080" ]; }; }
+    # 15. TPM 2.0 LUKS2 unlock enabled without storage.encryption
+    { storage = { disk = "/dev/vda"; encryption = false; tpm2Unlock = true; }; }
+    # 16. Strict DNS-over-TLS without an explicit DoT provider
+    { storage.disk = "/dev/vda"; network = { dns = "system"; dnsOverTls = "strict"; }; }
+    # 17. Invalid firewall allowedTcpPorts entry
+    { storage.disk = "/dev/vda"; security.allowedTcpPorts = [ "080" ]; }
+    # 18. Inverted firewall allowedUdpPorts range
+    { storage.disk = "/dev/vda"; security.allowedUdpPorts = [ "500-100" ]; }
   ];
 
   checkPositive = idx: strata:
@@ -72,5 +80,5 @@ let
 in
 assert lib.all (x: x) assertions;
 pkgs.runCommandLocal "check-strata-matrix" { } ''
-  echo "PASS: 10-profile positive matrix and 14 negative contract assertions verified." > "$out"
+  echo "PASS: 10-profile positive matrix and 18 negative contract assertions verified." > "$out"
 ''

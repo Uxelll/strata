@@ -10,6 +10,12 @@ let
       desktop = {
         enable = true;
         profile = "reduced-motion";
+        audioProfile = "low-latency";
+        kdeConnect = true;
+        nightLight = {
+          enable = true;
+          temperature = 3700;
+        };
         monitors = [
           {
             output = "DP-1";
@@ -20,6 +26,15 @@ let
             rotation = "normal";
           }
         ];
+      };
+      hardware = {
+        thunderbolt = true;
+        batteryChargeLimit = 80;
+      };
+      features = {
+        virtualization = true;
+        scanning = true;
+        nixLd = true;
       };
       performance.shaderCacheMaxGiB = 6;
     };
@@ -54,10 +69,22 @@ let
     (lib.hasInfix "gtk-application-prefer-dark-theme=0" deskCfg.environment.etc."xdg/gtk-3.0/settings.ini".text)
     (lib.hasInfix "gtk-enable-animations=0" deskCfg.environment.etc."xdg/gtk-3.0/settings.ini".text)
 
-    # 4. PipeWire pro-audio & shader cache pruner (pw-jack without deprecated global LD_LIBRARY_PATH)
+    # 4. PipeWire pro-audio, BT codecs, KDE Connect, virtualization, scanning, nix-ld & shader cache pruner
     (deskCfg.services.pipewire.enable == true)
     (deskCfg.services.pulseaudio.enable == false)
     (deskCfg.services.pipewire.jack.enable == false)
+    (deskCfg.services.pipewire.extraConfig.pipewire ? "92-strata-low-latency")
+    (deskCfg.services.pipewire.wireplumber.extraConfig ? "51-strata-bluetooth-codecs")
+    (deskCfg.programs.kdeconnect.enable == true)
+    (deskCfg.services.colord.enable == true)
+    (deskCfg.services.hardware.bolt.enable == true)
+    (deskCfg.systemd.services ? strata-battery-charge-limit)
+    (deskCfg.virtualisation.libvirtd.enable == true)
+    (deskCfg.programs.virt-manager.enable == true)
+    (deskCfg.programs.nix-ld.enable == true)
+    (deskCfg.hardware.sane.enable == true)
+    (builtins.elem "libvirtd" deskCfg.users.users.user.extraGroups)
+    (builtins.elem "scanner" deskCfg.users.users.user.extraGroups)
     (builtins.elem pkgs.firefox deskCfg.environment.systemPackages)
     (builtins.elem pkgs.pipewire.jack deskCfg.environment.systemPackages)
     (deskCfg.environment.sessionVariables.MESA_SHADER_CACHE_MAX_SIZE == "6G")
@@ -67,6 +94,10 @@ let
     (activatedText != null)
     (activatedDoc.theme.palette == "alabaster-ink")
     (activatedDoc.desktop.profile == "reduced-motion")
+    (activatedDoc.desktop.audioProfile == "low-latency")
+    (activatedDoc.desktop.nightLight.enable == true)
+    (activatedDoc.desktop.nightLight.temperature == 3700)
+    (activatedDoc.recovery.retention == 14)
     (activatedDoc.performance.shaderCacheMaxGiB == 6)
     (!(activatedDoc ? stateless))
     (!(activatedDoc.desktop ? enable))
@@ -83,5 +114,8 @@ let
 in
 assert lib.all (x: x) assertions;
 pkgs.runCommandLocal "check-strata-desktop" { } ''
-  echo "PASS: Desktop experience, declarative multi-monitor layout, and shader cache quota verified." > "$out"
+  kwin_seed="$(printf '%s\n' ${lib.escapeShellArg deskCfg.systemd.user.services.strata-user-seeds.script} | grep -oE '/nix/store/[0-9a-z]+-kwinrc-seed' | head -n 1)"
+  test -n "$kwin_seed"
+  grep -q 'NightTemperature=3700' "$kwin_seed"
+  echo "PASS: Desktop experience, audio profiles, Night Light, features, and shader cache quota verified." > "$out"
 ''

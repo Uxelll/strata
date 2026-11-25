@@ -27,12 +27,56 @@ let
       inBounds lo && inBounds hi && lo <= hi
     else false;
 
+  dotEnabled = net.dnsOverTls != "off";
+  useResolved = dotEnabled || net.dnssec != "off";
+
   dnsServers = {
     system = [ ];
-    cloudflare = [ "1.1.1.1" "1.0.0.1" "2606:4700:4700::1111" "2606:4700:4700::1001" ];
-    quad9 = [ "9.9.9.9" "149.112.112.112" "2620:fe::fe" "2620:fe::9" ];
-    mullvad = [ "194.242.2.2" "2a07:e340::2" ];
+    cloudflare =
+      if dotEnabled then [
+        "1.1.1.1#cloudflare-dns.com"
+        "1.0.0.1#cloudflare-dns.com"
+        "2606:4700:4700::1111#cloudflare-dns.com"
+        "2606:4700:4700::1001#cloudflare-dns.com"
+      ] else [
+        "1.1.1.1"
+        "1.0.0.1"
+        "2606:4700:4700::1111"
+        "2606:4700:4700::1001"
+      ];
+    quad9 =
+      if dotEnabled then [
+        "9.9.9.9#dns.quad9.net"
+        "149.112.112.112#dns.quad9.net"
+        "2620:fe::fe#dns.quad9.net"
+        "2620:fe::9#dns.quad9.net"
+      ] else [
+        "9.9.9.9"
+        "149.112.112.112"
+        "2620:fe::fe"
+        "2620:fe::9"
+      ];
+    mullvad =
+      if dotEnabled then [
+        "194.242.2.2#dns.mullvad.net"
+        "2a07:e340::2#dns.mullvad.net"
+      ] else [
+        "194.242.2.2"
+        "2a07:e340::2"
+      ];
   }.${net.dns};
+
+  resolvedDotSetting = {
+    off = "no";
+    opportunistic = "opportunistic";
+    strict = "yes";
+  }.${net.dnsOverTls};
+
+  resolvedDnssecSetting = {
+    off = "no";
+    allow-downgrade = "allow-downgrade";
+    strict = "yes";
+  }.${net.dnssec};
 
   sqmScript = pkgs.writeShellScript "90-strata-sqm" ''
     IFACE="$1"
@@ -94,16 +138,54 @@ in
         assertion = !net.qos.enable || (net.qos.udpPorts != [ ] && builtins.all validPortSpec net.qos.udpPorts);
         message = "strata.network.qos.udpPorts must be a non-empty list of valid UDP ports or ranges in 1..65535.";
       }
+      {
+        assertion = net.dnsOverTls != "strict" || net.dns != "system";
+        message = "strata.network.dnsOverTls = 'strict' requires a DoT-capable DNS provider (cloudflare, quad9, or mullvad), not 'system'.";
+      }
     ];
 
     networking = {
       networkmanager = {
         enable = true;
-        wifi.powersave = effectiveWifiPowerSave;
+        wifi = {
+          powersave = effectiveWifiPowerSave;
+          scanRandMacAddress = net.macRandomization;
+          macAddress = lib.mkIf net.macRandomization "random";
+        };
       };
       nftables.enable = true;
-      firewall.enable = cfg.security.firewall;
+      firewall = {
+        enable = cfg.security.firewall;
+        trustedInterfaces = lib.optional net.tailscale "tailscale0";
+      };
       nameservers = lib.mkIf (net.dns != "system") dnsServers;
+    };
+
+    # ── Encrypted DNS (systemd-resolved), LAN mDNS (Avahi), & Tailscale VPN ─
+    services.resolved = lib.mkIf useResolved {
+      enable = true;
+      settings.Resolve = {
+        DNSOverTLS = resolvedDotSetting;
+        DNSSEC = resolvedDnssecSetting;
+        MulticastDNS = !net.mdns;
+      };
+    };
+
+    services.avahi = lib.mkIf net.mdns {
+      enable = true;
+      nssmdns4 = true;
+      openFirewall = true;
+      settings.publish = {
+        disable-publishing = false;
+        publish-addresses = true;
+        publish-workstation = cfg.desktop.enable;
+      };
+    };
+
+    services.tailscale = lib.mkIf net.tailscale {
+      enable = true;
+      openFirewall = true;
+      useRoutingFeatures = if cfg.profile == "server" then "both" else "client";
     };
 
     # Do not block boot on DHCP/carrier link negotiation.

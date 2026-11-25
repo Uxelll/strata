@@ -9,6 +9,11 @@ let
   sshSubmodule = types.submodule {
     options = {
       enable = mkEnableOption "OpenSSH server daemon";
+      port = mkOption {
+        type = types.ints.between 1 65535;
+        default = 22;
+        description = "OpenSSH listening TCP port.";
+      };
       authorizedKeys = mkOption {
         type = types.listOf types.str;
         default = [ ];
@@ -137,6 +142,36 @@ in
         default = "standard";
         description = "Desktop motion and compositor effects preset.";
       };
+      audioProfile = mkOption {
+        type = types.enum contract.audioProfiles;
+        default =
+          if cfg.profile == "gaming" || cfg.profile == "workstation"
+          then "low-latency"
+          else "balanced";
+        defaultText = lib.literalExpression ''
+          if config.strata.profile == "gaming" || config.strata.profile == "workstation"
+          then "low-latency"
+          else "balanced"
+        '';
+        description = "PipeWire pro-audio quantum and sample-rate latency profile (balanced or low-latency).";
+      };
+      kdeConnect = mkOption {
+        type = types.bool;
+        default = false;
+        description = "Enable KDE Connect phone/device integration and firewall ports.";
+      };
+      nightLight = {
+        enable = mkOption {
+          type = types.bool;
+          default = false;
+          description = "Enable KDE KWin Night Light warm color temperature seed.";
+        };
+        temperature = mkOption {
+          type = types.ints.between 1500 6500;
+          default = 3500;
+          description = "Night Light target color temperature in Kelvin (1500-6500).";
+        };
+      };
       monitors = mkOption {
         type = types.listOf monitorSubmodule;
         default = [ ];
@@ -183,6 +218,23 @@ in
         default = true;
         description = "Enable LVFS firmware update service (`fwupd`).";
       };
+      thunderbolt = mkOption {
+        type = types.bool;
+        default = cfg.profile == "laptop" || cfg.profile == "workstation";
+        defaultText = lib.literalExpression ''config.strata.profile == "laptop" || config.strata.profile == "workstation"'';
+        description = "Enable Thunderbolt / USB4 device authorization daemon (`boltd`).";
+      };
+      sensors = mkOption {
+        type = types.bool;
+        default = cfg.profile == "laptop";
+        defaultText = lib.literalExpression ''config.strata.profile == "laptop"'';
+        description = "Enable IIO accelerometer and ambient light sensor proxy (`iio-sensor-proxy`).";
+      };
+      batteryChargeLimit = mkOption {
+        type = types.nullOr (types.ints.between 40 100);
+        default = null;
+        description = "Optional laptop battery charge end threshold percentage (40-100; null disables).";
+      };
     };
 
     storage = {
@@ -195,6 +247,16 @@ in
         type = types.bool;
         default = false;
         description = "Enable LUKS2 full-disk encryption with Argon2id.";
+      };
+      smartd = mkOption {
+        type = types.bool;
+        default = false;
+        description = "Enable S.M.A.R.T. predictive disk failure monitoring (auto-skipped inside VMs).";
+      };
+      tpm2Unlock = mkOption {
+        type = types.bool;
+        default = false;
+        description = "Enable TPM 2.0 stack and systemd initrd TPM2 LUKS2 unlock support (requires storage.encryption).";
       };
       luksKeyFile = mkOption {
         type = types.nullOr types.str;
@@ -235,9 +297,35 @@ in
         default = true;
         description = "Enable stateful nftables host firewall.";
       };
+      allowedTcpPorts = mkOption {
+        type = types.listOf types.str;
+        default = [ ];
+        description = "Declarative allowed inbound TCP ports or ranges (e.g. '8080', '8000-8010').";
+      };
+      allowedUdpPorts = mkOption {
+        type = types.listOf types.str;
+        default = [ ];
+        description = "Declarative allowed inbound UDP ports or ranges.";
+      };
+      apparmor = mkOption {
+        type = types.bool;
+        default = cfg.security.hardening == "strict";
+        defaultText = lib.literalExpression ''config.strata.security.hardening == "strict"'';
+        description = "Enable AppArmor mandatory access control kernel LSM.";
+      };
+      usbGuard = mkOption {
+        type = types.bool;
+        default = false;
+        description = "Enable USBGuard device authorization policy with /var/lib/usbguard persistence.";
+      };
+      fido2 = mkOption {
+        type = types.bool;
+        default = false;
+        description = "Enable PC/SC smartcard daemon and FIDO2/YubiKey hardware security key udev rules.";
+      };
       ssh = mkOption {
         type = sshSubmodule;
-        default = { enable = false; authorizedKeys = [ ]; passwordAuthentication = true; };
+        default = { enable = false; port = 22; authorizedKeys = [ ]; passwordAuthentication = true; };
         description = "OpenSSH daemon configuration with lockout prevention and fail2ban.";
       };
     };
@@ -254,6 +342,11 @@ in
         default = false;
         description = "Enable Podman rootless/rootful container runtime with Docker CLI compatibility.";
       };
+      virtualization = mkOption {
+        type = types.bool;
+        default = false;
+        description = "Enable KVM/QEMU/libvirtd host hypervisor with swtpm and virt-manager (on desktop).";
+      };
       flatpak = mkOption {
         type = types.bool;
         default = true;
@@ -264,6 +357,11 @@ in
         default = false;
         description = "Enable CUPS printing subsystem with Gutenprint drivers.";
       };
+      scanning = mkOption {
+        type = types.bool;
+        default = false;
+        description = "Enable SANE + AirScan document scanning subsystem.";
+      };
       bluetooth = mkOption {
         type = types.bool;
         default = true;
@@ -273,6 +371,11 @@ in
         type = types.bool;
         default = true;
         description = "Enable curated Zsh/Bash aliases and history ergonomics.";
+      };
+      nixLd = mkOption {
+        type = types.bool;
+        default = false;
+        description = "Enable programs.nix-ld dynamic linker shim for running unpatched Linux ELF binaries.";
       };
     };
 
@@ -296,6 +399,33 @@ in
         type = types.enum contract.dnsModes;
         default = "system";
         description = "DNS resolver profile (system, cloudflare, quad9, mullvad).";
+      };
+      dnsOverTls = mkOption {
+        type = types.enum contract.dnsOverTlsModes;
+        default = "opportunistic";
+        description = "DNS-over-TLS policy via systemd-resolved (off, opportunistic, strict).";
+      };
+      dnssec = mkOption {
+        type = types.enum contract.dnssecModes;
+        default = "allow-downgrade";
+        description = "DNSSEC validation policy via systemd-resolved (off, allow-downgrade, strict).";
+      };
+      mdns = mkOption {
+        type = types.bool;
+        default = cfg.features.printing || cfg.features.scanning;
+        defaultText = lib.literalExpression ''config.strata.features.printing || config.strata.features.scanning'';
+        description = "Enable Avahi mDNS/DNS-SD zero-config LAN discovery.";
+      };
+      macRandomization = mkOption {
+        type = types.bool;
+        default = cfg.profile == "laptop" || cfg.profile == "powersave";
+        defaultText = lib.literalExpression ''config.strata.profile == "laptop" || config.strata.profile == "powersave"'';
+        description = "Randomize Wi-Fi scan and association MAC addresses via NetworkManager.";
+      };
+      tailscale = mkOption {
+        type = types.bool;
+        default = false;
+        description = "Enable Tailscale mesh VPN daemon with persistent node state and firewall trust.";
       };
       sqm = {
         enable = mkOption {
@@ -369,6 +499,58 @@ in
         type = types.ints.between 1 64;
         default = 4;
         description = "Maximum persistent disk quota per GPU shader cache directory in GiB.";
+      };
+      nixDaemonIsolation = mkOption {
+        type = types.bool;
+        default = cfg.profile != "server";
+        defaultText = lib.literalExpression ''config.strata.profile != "server"'';
+        description = "Isolate background nix-daemon builds to lower CPU/IO cgroup weights to prevent UI stutter.";
+      };
+      gamemode = mkOption {
+        type = types.bool;
+        default = cfg.features.gaming || cfg.profile == "gaming";
+        defaultText = lib.literalExpression ''config.strata.features.gaming || config.strata.profile == "gaming"'';
+        description = "Enable Feral GameMode (yielding renice when sched_ext is active).";
+      };
+      thermald = mkOption {
+        type = types.bool;
+        default = cfg.profile == "laptop" || cfg.profile == "powersave";
+        defaultText = lib.literalExpression ''config.strata.profile == "laptop" || config.strata.profile == "powersave"'';
+        description = "Enable Intel thermald dynamic thermal management.";
+      };
+      irqbalance = mkOption {
+        type = types.bool;
+        default = cfg.profile == "workstation" || cfg.profile == "server";
+        defaultText = lib.literalExpression ''config.strata.profile == "workstation" || config.strata.profile == "server"'';
+        description = "Enable irqbalance multi-core hardware interrupt distribution.";
+      };
+      oomdMemoryPressureLimit = mkOption {
+        type = types.ints.between 50 95;
+        default = 80;
+        description = "PSI memory pressure percentage threshold (50-95) for systemd-oomd.";
+      };
+    };
+
+    recovery = {
+      enable = mkOption {
+        type = types.bool;
+        default = true;
+        description = "Enable automated read-only Btrfs snapshots of /persist.";
+      };
+      schedule = mkOption {
+        type = types.enum contract.recoverySchedules;
+        default = "daily";
+        description = "Automated snapshot cadence (hourly, daily, weekly).";
+      };
+      retention = mkOption {
+        type = types.ints.between 1 90;
+        default = 14;
+        description = "Maximum automated read-only snapshots retained.";
+      };
+      minFreePercent = mkOption {
+        type = types.ints.between 5 50;
+        default = 10;
+        description = "Skip automated snapshots if /persist free space drops below this percentage.";
       };
     };
 

@@ -64,8 +64,12 @@
       "fwupd-refresh"
       "wpa_supplicant"
       "nm-openvpn"
+      "nm-iodine"
       "qemu-libvirtd"
       "tss"
+      "pcscd"
+      "rpc"
+      "saned"
     ];
   };
 
@@ -137,6 +141,41 @@
     "mullvad"
   ];
 
+  dnsOverTlsModes = [
+    "off"
+    "opportunistic"
+    "strict"
+  ];
+
+  dnssecModes = [
+    "off"
+    "allow-downgrade"
+    "strict"
+  ];
+
+  recoverySchedules = [
+    "hourly"
+    "daily"
+    "weekly"
+  ];
+
+  audioProfiles = [
+    "balanced"
+    "low-latency"
+  ];
+
+  features = [
+    "gaming"
+    "containers"
+    "virtualization"
+    "flatpak"
+    "printing"
+    "scanning"
+    "bluetooth"
+    "shell"
+    "nixLd"
+  ];
+
   locales = [
     "en_US.UTF-8"
     "en_GB.UTF-8"
@@ -192,6 +231,7 @@
     "network"
     "performance"
     "persistence"
+    "recovery"
     "extraUsers"
     "extraPackages"
     "confirmDisk"

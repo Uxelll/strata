@@ -2,8 +2,9 @@
 //! Driven directly by `crate::contract` (generated from `modules/contract.nix`).
 
 use crate::contract::{
-    dns_modes, gpu_vendors, hardening_levels, kernels, palettes, persistence_presets,
-    preseed_allowed_keys, profiles, reserved_usernames, schedulers, virt_types,
+    audio_profiles, dns_modes, dns_over_tls_modes, dnssec_modes, features, gpu_vendors,
+    hardening_levels, kernels, palettes, persistence_presets, preseed_allowed_keys, profiles,
+    recovery_schedules, reserved_usernames, schedulers, virt_types,
 };
 use crate::json::JsonValue;
 use std::collections::BTreeSet;
@@ -12,14 +13,6 @@ pub const DSCP_MODES: &[&str] = &["ef", "cs5", "cs6"];
 pub const DESKTOP_MOTION_PROFILES: &[&str] = &["standard", "reduced-motion"];
 pub const VRR_MODES: &[&str] = &["automatic", "always", "never"];
 pub const ROTATIONS: &[&str] = &["normal", "left", "right", "inverted"];
-pub const FEATURES: &[&str] = &[
-    "gaming",
-    "containers",
-    "flatpak",
-    "printing",
-    "bluetooth",
-    "shell",
-];
 
 pub fn is_valid_hostname(s: &str) -> bool {
     if s.is_empty() || s.len() > 63 {
@@ -217,6 +210,66 @@ pub fn is_valid_rtt(s: &str) -> bool {
     !num_part.is_empty() && num_part.bytes().all(|b| b.is_ascii_digit())
 }
 
+fn check_bool(doc: &JsonValue, path: &[&str], label: &str, errors: &mut Vec<String>) {
+    if let Some(val) = doc.get_path(path) {
+        if val.as_bool().is_none() {
+            errors.push(format!("{} must be a boolean", label));
+        }
+    }
+}
+
+fn check_int_range(
+    doc: &JsonValue,
+    path: &[&str],
+    min: i64,
+    max: i64,
+    label: &str,
+    errors: &mut Vec<String>,
+) {
+    if let Some(val) = doc.get_path(path) {
+        match val.as_i64() {
+            Some(v) if (min..=max).contains(&v) => {}
+            _ => errors.push(format!(
+                "{} must be an integer between {} and {}",
+                label, min, max
+            )),
+        }
+    }
+}
+
+fn check_enum(
+    doc: &JsonValue,
+    path: &[&str],
+    allowed: &[&str],
+    label: &str,
+    errors: &mut Vec<String>,
+) {
+    if let Some(val) = doc.get_path(path) {
+        match val.as_str() {
+            Some(s) if allowed.contains(&s) => {}
+            _ => errors.push(format!("{} must be one of: {}", label, allowed.join(", "))),
+        }
+    }
+}
+
+fn check_port_list(doc: &JsonValue, path: &[&str], label: &str, errors: &mut Vec<String>) {
+    if let Some(val) = doc.get_path(path) {
+        if let Some(arr) = val.as_array() {
+            for p in arr {
+                match p.as_str() {
+                    Some(s) if is_valid_port_spec(s) => {}
+                    _ => errors.push(format!(
+                        "{} contains an invalid port or range (expected 1..65535 without leading zeros)",
+                        label
+                    )),
+                }
+            }
+        } else {
+            errors.push(format!("{} must be an array of strings", label));
+        }
+    }
+}
+
 pub fn validate_manifest(doc: &JsonValue) -> Result<(), Vec<String>> {
     let mut errors = Vec::new();
     if doc.as_object().is_none() {
@@ -290,6 +343,20 @@ pub fn validate_manifest(doc: &JsonValue) -> Result<(), Vec<String>> {
             _ => errors.push("storage.zramMaxGiB must be a positive integer".into()),
         }
     }
+    check_bool(doc, &["storage", "smartd"], "storage.smartd", &mut errors);
+    check_bool(doc, &["storage", "tpm2Unlock"], "storage.tpm2Unlock", &mut errors);
+    let enc_on = doc
+        .get_path(&["storage", "encryption"])
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    if doc
+        .get_path(&["storage", "tpm2Unlock"])
+        .and_then(|v| v.as_bool())
+        == Some(true)
+        && !enc_on
+    {
+        errors.push("storage.tpm2Unlock requires storage.encryption = true".into());
+    }
 
     if let Some(dp) = doc.get_path(&["desktop", "profile"]) {
         match dp.as_str() {
@@ -298,6 +365,39 @@ pub fn validate_manifest(doc: &JsonValue) -> Result<(), Vec<String>> {
                 "desktop.profile must be one of: {}",
                 DESKTOP_MOTION_PROFILES.join(", ")
             )),
+        }
+    }
+    check_enum(
+        doc,
+        &["desktop", "audioProfile"],
+        audio_profiles(),
+        "desktop.audioProfile",
+        &mut errors,
+    );
+    check_bool(
+        doc,
+        &["desktop", "kdeConnect"],
+        "desktop.kdeConnect",
+        &mut errors,
+    );
+    if let Some(nl) = doc.get_path(&["desktop", "nightLight"]) {
+        if nl.as_object().is_none() {
+            errors.push("desktop.nightLight must be an object".into());
+        } else {
+            check_bool(
+                doc,
+                &["desktop", "nightLight", "enable"],
+                "desktop.nightLight.enable",
+                &mut errors,
+            );
+            check_int_range(
+                doc,
+                &["desktop", "nightLight", "temperature"],
+                1500,
+                6500,
+                "desktop.nightLight.temperature",
+                &mut errors,
+            );
         }
     }
 
@@ -393,6 +493,25 @@ pub fn validate_manifest(doc: &JsonValue) -> Result<(), Vec<String>> {
             _ => errors.push("hardware.kernel must be 'latest' or 'lts'".into()),
         }
     }
+    check_bool(
+        doc,
+        &["hardware", "thunderbolt"],
+        "hardware.thunderbolt",
+        &mut errors,
+    );
+    check_bool(doc, &["hardware", "sensors"], "hardware.sensors", &mut errors);
+    if let Some(lim) = doc.get_path(&["hardware", "batteryChargeLimit"]) {
+        if !lim.is_null() {
+            check_int_range(
+                doc,
+                &["hardware", "batteryChargeLimit"],
+                40,
+                100,
+                "hardware.batteryChargeLimit",
+                &mut errors,
+            );
+        }
+    }
 
     if let Some(h) = doc.get_path(&["security", "hardening"]) {
         match h.as_str() {
@@ -403,6 +522,21 @@ pub fn validate_manifest(doc: &JsonValue) -> Result<(), Vec<String>> {
             )),
         }
     }
+    check_port_list(
+        doc,
+        &["security", "allowedTcpPorts"],
+        "security.allowedTcpPorts",
+        &mut errors,
+    );
+    check_port_list(
+        doc,
+        &["security", "allowedUdpPorts"],
+        "security.allowedUdpPorts",
+        &mut errors,
+    );
+    check_bool(doc, &["security", "apparmor"], "security.apparmor", &mut errors);
+    check_bool(doc, &["security", "usbGuard"], "security.usbGuard", &mut errors);
+    check_bool(doc, &["security", "fido2"], "security.fido2", &mut errors);
 
     let mut extra_user_ssh_keys = 0usize;
     if let Some(users_val) = doc.get("extraUsers") {
@@ -456,8 +590,31 @@ pub fn validate_manifest(doc: &JsonValue) -> Result<(), Vec<String>> {
                         .into(),
                 );
             }
+            check_int_range(
+                doc,
+                &["security", "ssh", "port"],
+                1,
+                65535,
+                "security.ssh.port",
+                &mut errors,
+            );
         } else {
             errors.push("security.ssh must be an object".into());
+        }
+    }
+
+    if let Some(feat_obj) = doc.get("features") {
+        if feat_obj.as_object().is_none() {
+            errors.push("features must be an object".into());
+        } else {
+            for &feat in features() {
+                check_bool(
+                    doc,
+                    &["features", feat],
+                    &format!("features.{}", feat),
+                    &mut errors,
+                );
+            }
         }
     }
 
@@ -547,6 +704,48 @@ pub fn validate_manifest(doc: &JsonValue) -> Result<(), Vec<String>> {
             )),
         }
     }
+    check_enum(
+        doc,
+        &["network", "dnsOverTls"],
+        dns_over_tls_modes(),
+        "network.dnsOverTls",
+        &mut errors,
+    );
+    check_enum(
+        doc,
+        &["network", "dnssec"],
+        dnssec_modes(),
+        "network.dnssec",
+        &mut errors,
+    );
+    let dns_val = doc
+        .get_path(&["network", "dns"])
+        .and_then(|v| v.as_str())
+        .unwrap_or("system");
+    if doc
+        .get_path(&["network", "dnsOverTls"])
+        .and_then(|v| v.as_str())
+        == Some("strict")
+        && dns_val == "system"
+    {
+        errors.push(
+            "network.dnsOverTls = 'strict' requires a DoT-capable network.dns provider (cloudflare, quad9, or mullvad), not 'system'"
+                .into(),
+        );
+    }
+    check_bool(doc, &["network", "mdns"], "network.mdns", &mut errors);
+    check_bool(
+        doc,
+        &["network", "macRandomization"],
+        "network.macRandomization",
+        &mut errors,
+    );
+    check_bool(
+        doc,
+        &["network", "tailscale"],
+        "network.tailscale",
+        &mut errors,
+    );
     if let Some(up) = doc.get_path(&["network", "sqm", "uploadMbit"]) {
         match up.as_i64() {
             Some(v) if v >= 1 => {}
@@ -613,6 +812,69 @@ pub fn validate_manifest(doc: &JsonValue) -> Result<(), Vec<String>> {
         match sc_max.as_i64() {
             Some(v) if (1..=64).contains(&v) => {}
             _ => errors.push("performance.shaderCacheMaxGiB must be an integer between 1 and 64".into()),
+        }
+    }
+    check_bool(
+        doc,
+        &["performance", "nixDaemonIsolation"],
+        "performance.nixDaemonIsolation",
+        &mut errors,
+    );
+    check_bool(
+        doc,
+        &["performance", "gamemode"],
+        "performance.gamemode",
+        &mut errors,
+    );
+    check_bool(
+        doc,
+        &["performance", "thermald"],
+        "performance.thermald",
+        &mut errors,
+    );
+    check_bool(
+        doc,
+        &["performance", "irqbalance"],
+        "performance.irqbalance",
+        &mut errors,
+    );
+    check_int_range(
+        doc,
+        &["performance", "oomdMemoryPressureLimit"],
+        50,
+        95,
+        "performance.oomdMemoryPressureLimit",
+        &mut errors,
+    );
+
+    if let Some(rec) = doc.get("recovery") {
+        if rec.as_object().is_none() {
+            errors.push("recovery must be an object".into());
+        } else {
+            check_bool(doc, &["recovery", "enable"], "recovery.enable", &mut errors);
+            check_enum(
+                doc,
+                &["recovery", "schedule"],
+                recovery_schedules(),
+                "recovery.schedule",
+                &mut errors,
+            );
+            check_int_range(
+                doc,
+                &["recovery", "retention"],
+                1,
+                90,
+                "recovery.retention",
+                &mut errors,
+            );
+            check_int_range(
+                doc,
+                &["recovery", "minFreePercent"],
+                5,
+                50,
+                "recovery.minFreePercent",
+                &mut errors,
+            );
         }
     }
 
@@ -958,5 +1220,59 @@ mod tests {
         assert!(errs.iter().any(|e| e.contains("monitors[].vrr")));
         assert!(errs.iter().any(|e| e.contains("duplicate username 'alice'")));
         assert!(errs.iter().any(|e| e.contains("extraUsers[].authorizedKeys")));
+    }
+
+    #[test]
+    fn test_expanded_subsystem_validation_and_cross_field_rules() {
+        let valid = JsonValue::parse(
+            r#"{
+              "schemaVersion": 2,
+              "hostname": "strata",
+              "username": "alice",
+              "storage": { "disk": "/dev/nvme0n1", "encryption": true, "smartd": true, "tpm2Unlock": true },
+              "desktop": { "audioProfile": "low-latency", "kdeConnect": true, "nightLight": { "enable": true, "temperature": 3800 } },
+              "hardware": { "thunderbolt": true, "sensors": true, "batteryChargeLimit": 80 },
+              "security": { "hardening": "strict", "allowedTcpPorts": ["8080", "8000-8010"], "allowedUdpPorts": ["51820"], "apparmor": true, "usbGuard": true, "fido2": true, "ssh": { "enable": true, "port": 2222, "passwordAuthentication": true } },
+              "features": { "virtualization": true, "scanning": true, "nixLd": true },
+              "network": { "dns": "cloudflare", "dnsOverTls": "strict", "dnssec": "strict", "mdns": true, "macRandomization": true, "tailscale": true },
+              "performance": { "nixDaemonIsolation": true, "gamemode": true, "thermald": true, "irqbalance": false, "oomdMemoryPressureLimit": 75 },
+              "recovery": { "enable": true, "schedule": "hourly", "retention": 24, "minFreePercent": 15 }
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(validate_manifest(&valid), Ok(()));
+        assert_eq!(validate_preseed(&valid), Ok(()));
+
+        let bad = JsonValue::parse(
+            r#"{
+              "schemaVersion": 2,
+              "hostname": "strata",
+              "username": "alice",
+              "storage": { "disk": "/dev/vda", "encryption": false, "tpm2Unlock": true },
+              "desktop": { "audioProfile": "ultra", "nightLight": { "enable": true, "temperature": 1200 } },
+              "hardware": { "batteryChargeLimit": 25 },
+              "security": { "allowedTcpPorts": ["080"], "allowedUdpPorts": ["500-100"], "ssh": { "port": 70000 } },
+              "features": { "virtualization": "yes" },
+              "network": { "dns": "system", "dnsOverTls": "strict", "dnssec": "bogus" },
+              "performance": { "oomdMemoryPressureLimit": 40 },
+              "recovery": { "schedule": "yearly", "retention": 120, "minFreePercent": 80 }
+            }"#,
+        )
+        .unwrap();
+        let errs = validate_manifest(&bad).unwrap_err();
+        assert!(errs.iter().any(|e| e.contains("tpm2Unlock")));
+        assert!(errs.iter().any(|e| e.contains("audioProfile")));
+        assert!(errs.iter().any(|e| e.contains("nightLight.temperature")));
+        assert!(errs.iter().any(|e| e.contains("batteryChargeLimit")));
+        assert!(errs.iter().any(|e| e.contains("allowedTcpPorts")));
+        assert!(errs.iter().any(|e| e.contains("allowedUdpPorts")));
+        assert!(errs.iter().any(|e| e.contains("security.ssh.port")));
+        assert!(errs.iter().any(|e| e.contains("features.virtualization")));
+        assert!(errs.iter().any(|e| e.contains("dnsOverTls = 'strict'")));
+        assert!(errs.iter().any(|e| e.contains("network.dnssec")));
+        assert!(errs.iter().any(|e| e.contains("oomdMemoryPressureLimit")));
+        assert!(errs.iter().any(|e| e.contains("recovery.schedule")));
+        assert!(errs.iter().any(|e| e.contains("recovery.retention")));
+        assert!(errs.iter().any(|e| e.contains("recovery.minFreePercent")));
     }
 }

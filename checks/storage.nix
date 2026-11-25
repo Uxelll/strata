@@ -13,8 +13,23 @@ let
     strata = {
       storage.disk = "/dev/nvme0n1";
       storage.encryption = true;
+      storage.smartd = true;
+      storage.tpm2Unlock = true;
       storage.luksKeyFile = "/tmp/strata-luks.key";
       storage.zramMaxGiB = 12;
+      recovery = {
+        enable = true;
+        schedule = "hourly";
+        retention = 24;
+        minFreePercent = 15;
+      };
+    };
+  }).config;
+
+  recOffCfg = (strataLib.mkStrataSystem {
+    strata = {
+      storage.disk = "/dev/vda";
+      recovery.enable = false;
     };
   }).config;
 
@@ -53,6 +68,20 @@ let
     (luksCfg.systemd.services."btrfs-scrub@".serviceConfig.IOSchedulingClass == "idle")
     (luksCfg.systemd.services."btrfs-scrub@".serviceConfig.Nice == 19)
     (builtins.elem "btrfs-scrub@persist.timer" luksCfg.systemd.targets.timers.wants)
+
+    # 5. Predictive S.M.A.R.T., TPM 2.0 initrd unlock & configurable Btrfs recovery policy
+    (luksCfg.services.smartd.enable == true)
+    (luksCfg.systemd.services.smartd.unitConfig.ConditionVirtualization == false)
+    (builtins.elem pkgs.smartmontools luksCfg.environment.systemPackages)
+    (luksCfg.security.tpm2.enable == true)
+    (luksCfg.security.tpm2.pkcs11.enable == true)
+    (luksCfg.boot.initrd.systemd.tpm2.enable == true)
+    (builtins.elem "tss" luksCfg.users.users.user.extraGroups)
+    (luksCfg.systemd.timers.strata-persist-snapshot.timerConfig.OnCalendar == "hourly")
+    (lib.hasInfix "tail -n +25" luksCfg.systemd.services.strata-persist-snapshot.script)
+    (lib.hasInfix "-lt 15" luksCfg.systemd.services.strata-persist-snapshot.script)
+    (!(recOffCfg.systemd.timers ? strata-persist-snapshot))
+    (!(recOffCfg.systemd.services ? strata-persist-snapshot))
   ];
 in
 assert lib.all (x: x) assertions;

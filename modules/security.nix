@@ -16,6 +16,39 @@ let
     && !(lib.hasInfix "\n" k)
     && !(lib.hasInfix "\r" k)
     && builtins.match "^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521)|sk-ssh-ed25519@openssh\\.com|sk-ecdsa-sha2-nistp256@openssh\\.com) [A-Za-z0-9+/=]+.*$" k != null;
+
+  validPortSpec = spec:
+    let
+      mSingle = builtins.match "^([1-9][0-9]*)$" spec;
+      mRange = builtins.match "^([1-9][0-9]*)-([1-9][0-9]*)$" spec;
+      inBounds = n: n >= 1 && n <= 65535;
+    in
+    if mSingle != null then
+      inBounds (lib.toInt (builtins.head mSingle))
+    else if mRange != null then
+      let
+        lo = lib.toInt (builtins.elemAt mRange 0);
+        hi = lib.toInt (builtins.elemAt mRange 1);
+      in
+      inBounds lo && inBounds hi && lo <= hi
+    else false;
+
+  parseSinglePorts = specs:
+    lib.concatMap (spec:
+      let m = builtins.match "^([1-9][0-9]*)$" spec; in
+      if validPortSpec spec && m != null then [ (lib.toInt (builtins.head m)) ] else [ ]
+    ) specs;
+
+  parsePortRanges = specs:
+    lib.concatMap (spec:
+      let m = builtins.match "^([1-9][0-9]*)-([1-9][0-9]*)$" spec; in
+      if validPortSpec spec && m != null then [
+        {
+          from = lib.toInt (builtins.elemAt m 0);
+          to = lib.toInt (builtins.elemAt m 1);
+        }
+      ] else [ ]
+    ) specs;
 in
 {
   config = {
@@ -27,6 +60,14 @@ in
       {
         assertion = !sshCfg.enable || sshCfg.passwordAuthentication || allSshKeys != [ ];
         message = "SSH lockout prevention: strata.security.ssh.passwordAuthentication cannot be false when authorizedKeys is empty.";
+      }
+      {
+        assertion = builtins.all validPortSpec cfg.security.allowedTcpPorts;
+        message = "strata.security.allowedTcpPorts entries must be valid ports or ranges in 1..65535 without leading zeros.";
+      }
+      {
+        assertion = builtins.all validPortSpec cfg.security.allowedUdpPorts;
+        message = "strata.security.allowedUdpPorts entries must be valid ports or ranges in 1..65535 without leading zeros.";
       }
     ];
 
@@ -56,10 +97,36 @@ in
       "fs.protected_regular" = 2;
     };
 
+    # Strict-tier memory & legacy attack-surface hardening
+    boot.blacklistedKernelModules = lib.mkIf (level == "strict") [
+      "dccp"
+      "sctp"
+      "rds"
+      "tipc"
+      "firewire-core"
+      "firewire-ohci"
+    ];
+
+    boot.kernelParams = lib.mkIf (level == "strict") [
+      "slab_nomerge"
+      "init_on_alloc=1"
+      "init_on_free=1"
+      "page_alloc.shuffle=1"
+    ];
+
+    # ── Declarative Firewall Ports & Port Ranges ────────────────────────────
+    networking.firewall = {
+      allowedTCPPorts = parseSinglePorts cfg.security.allowedTcpPorts;
+      allowedTCPPortRanges = parsePortRanges cfg.security.allowedTcpPorts;
+      allowedUDPPorts = parseSinglePorts cfg.security.allowedUdpPorts;
+      allowedUDPPortRanges = parsePortRanges cfg.security.allowedUdpPorts;
+    };
+
     # ── OpenSSH Server & Intrusion Prevention ───────────────────────────────
     services.openssh = lib.mkIf sshCfg.enable {
       enable = true;
       openFirewall = true;
+      ports = [ sshCfg.port ];
       hostKeys = [
         {
           path = "${cfg.stateless.persistRoot}/etc/ssh/ssh_host_ed25519_key";
@@ -80,6 +147,28 @@ in
       maxretry = 5;
       bantime = "1h";
     };
+
+    # ── MAC, USBGuard & FIDO2 Hardware Keys ─────────────────────────────────
+    security.apparmor = lib.mkIf cfg.security.apparmor {
+      enable = true;
+      killUnconfinedConfinables = false;
+    };
+
+    services.usbguard = lib.mkIf cfg.security.usbGuard {
+      enable = true;
+      dbus.enable = true;
+      presentControllerPolicy = "allow";
+      presentDevicePolicy = "allow";
+      implicitPolicyTarget = "block";
+      IPCAllowedUsers = [ "root" cfg.username ];
+    };
+
+    services.pcscd.enable = cfg.security.fido2;
+    hardware.gpgSmartcards.enable = cfg.security.fido2;
+    services.udev.packages = lib.optionals cfg.security.fido2 [
+      pkgs.yubikey-personalization
+      pkgs.libfido2
+    ];
 
     # ── Privilege Escalation & Transaction Lock ─────────────────────────────
     security = {

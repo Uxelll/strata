@@ -53,8 +53,9 @@ flowchart LR
 [`modules/stateless.nix`](../modules/stateless.nix) provides three curated persistence presets:
 
 - **`minimal`**: Core system identity (`/etc/machine-id`, `/etc/nixos`, `/var/log`, `/var/lib/nixos`, `/var/lib/NetworkManager`, `/var/lib/bluetooth`, `/var/lib/plasmalogin`) + core user directories (`Desktop`, `Documents`, `Downloads`, `Music`, `Pictures`, `Videos`, `Projects`, `.config`, `.local/share`, `.ssh`, `.gnupg`, shell RC/history files, and GPU shader caches). NixOS exports the resolved persistence ledger to `/etc/strata/persistence.json`.
-- **`workstation`** *(Default)*: Everything in `minimal` plus `/var/lib/flatpak` and `/var/lib/fwupd`.
-- **`developer`**: Everything in `workstation` plus `/var/lib/containers`, `/var/lib/docker`, and `/var/lib/libvirt`.
+- **`workstation`** *(Default)*: Everything in `minimal` plus `/var/lib/flatpak` and `/var/lib/fwupd` (plus `/var/lib/colord` when desktop/printing/scanning is active).
+- **`developer`**: Everything in `workstation` plus `/var/lib/containers`, `/var/lib/docker`, and `/var/lib/libvirt` (`/var/lib/libvirt`, `/var/lib/tailscale`, `/var/lib/usbguard`, and `/var/lib/boltd` are also projected automatically whenever their corresponding subsystem features are enabled).
+- **Storage Health & Unlock ([`modules/storage.nix`](../modules/storage.nix), [`modules/recovery.nix`](../modules/recovery.nix))**: Supports predictive `smartd` disk monitoring, optional initrd TPM 2.0 LUKS2 unlock (`storage.tpm2Unlock`), and configurable Btrfs snapshot scheduling (`hourly`/`daily`/`weekly`), retention (`1-90`), and `/persist` free-space watermark guards (`recovery.minFreePercent`).
 
 ### 3.1 Managing Persistent Paths Post-Install
 Users never need to edit Nix files to persist a new directory or file:

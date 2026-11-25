@@ -29,6 +29,19 @@ let
       username = "admin";
       profile = "server";
       storage.disk = "/dev/vda";
+      hardware.thunderbolt = false;
+    };
+  }).config;
+  expCfg = (strataLib.mkStrataSystem {
+    strata = {
+      hostname = "strata-expanded-persist";
+      username = "alice";
+      profile = "laptop";
+      storage.disk = "/dev/vda";
+      persistence.preset = "minimal";
+      features = { virtualization = true; scanning = true; };
+      network.tailscale = true;
+      security.usbGuard = true;
     };
   }).config;
 
@@ -114,6 +127,18 @@ let
     # 15. User directory lists are deduplicated in both resolved state and exported persistence.json
     ((builtins.length wsCfg.strata.stateless.resolvedUserDirectories) == (builtins.length (lib.unique wsCfg.strata.stateless.resolvedUserDirectories)))
     ((builtins.length persDoc.userDirectories) == (builtins.length (lib.unique persDoc.userDirectories)))
+
+    # 16. Feature-aware persistence for libvirt, Tailscale, USBGuard, Thunderbolt (boltd), and colord
+    (!(builtins.elem "/var/lib/libvirt" (mountWants minCfg)))
+    (!(builtins.elem "/var/lib/tailscale" (mountWants minCfg)))
+    (!(builtins.elem "/var/lib/usbguard" (mountWants minCfg)))
+    (!(builtins.elem "/var/lib/boltd" (mountWants minCfg)))
+    (!(builtins.elem "/var/lib/colord" (mountWants srvCfg)))
+    (builtins.elem "/var/lib/libvirt" (mountWants expCfg))
+    (builtins.elem "/var/lib/tailscale" (mountWants expCfg))
+    (builtins.elem "/var/lib/usbguard" (mountWants expCfg))
+    (builtins.elem "/var/lib/boltd" (mountWants expCfg))
+    (builtins.elem "/var/lib/colord" (mountWants expCfg))
   ];
 in
 assert lib.all (x: x) assertions;

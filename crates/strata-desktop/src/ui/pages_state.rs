@@ -9,8 +9,8 @@ use crate::gtk_ffi::*;
 use crate::state::{
     add_packages, add_persist_path, extract_setup_spec, get_persistence_status, list_features,
     list_packages, list_profiles, load_or_default_manifest, remove_packages, remove_persist_path,
-    set_feature, set_performance_tuning, set_persistence_preset, set_profile, PersistKind,
-    PersistScope,
+    set_feature, set_persistence_preset, set_profile, update_performance_policy,
+    PerformanceTuningSpec, PersistKind, PersistScope,
 };
 
 // ── 4. Declarative Packages ─────────────────────────────────────────────────
@@ -480,9 +480,19 @@ pub(super) fn build_page_profiles_features(stack: Widget, ctx: &UiContext) {
     let perf_tuning_sw = switch_new(true);
     let perf_sched_dd = dropdown_new(schedulers(), 0);
     let perf_shader_spin = spin_new(1.0, 64.0, 1.0, 4.0);
+    let perf_nix_iso_sw = switch_new(true);
+    let perf_gamemode_sw = switch_new(false);
+    let perf_thermald_sw = switch_new(false);
+    let perf_irq_sw = switch_new(false);
+    let perf_oomd_spin = spin_new(50.0, 95.0, 5.0, 80.0);
     box_append(perf_panel, kv_row("Performance Tuning", perf_tuning_sw));
     box_append(perf_panel, kv_row("sched_ext Scheduler", perf_sched_dd));
     box_append(perf_panel, kv_row("Shader Cache Max (GiB)", perf_shader_spin));
+    box_append(perf_panel, kv_row("Nix Daemon Cgroup Isolation", perf_nix_iso_sw));
+    box_append(perf_panel, kv_row("Feral GameMode", perf_gamemode_sw));
+    box_append(perf_panel, kv_row("Intel Thermald", perf_thermald_sw));
+    box_append(perf_panel, kv_row("IRQ Balance", perf_irq_sw));
+    box_append(perf_panel, kv_row("OOMD PSI Pressure Limit (%)", perf_oomd_spin));
 
     box_append(inner, two_col_split(ctx, feat_panel, perf_panel, 16, 780));
 
@@ -493,22 +503,35 @@ pub(super) fn build_page_profiles_features(stack: Widget, ctx: &UiContext) {
         st.profiles.perf_tuning_sw = perf_tuning_sw;
         st.profiles.perf_sched_dd = perf_sched_dd;
         st.profiles.perf_shader_spin = perf_shader_spin;
+        st.profiles.perf_nix_iso_sw = perf_nix_iso_sw;
+        st.profiles.perf_gamemode_sw = perf_gamemode_sw;
+        st.profiles.perf_thermald_sw = perf_thermald_sw;
+        st.profiles.perf_irq_sw = perf_irq_sw;
+        st.profiles.perf_oomd_spin = perf_oomd_spin;
     }
 
     let ctx_ps = ctx.clone();
     connect_clicked(perf_save, move || {
-        let (cfg, tuning, sched_idx, shader_gib) = {
+        let (cfg, spec) = {
             let st = ctx_ps.state.borrow();
+            let sched_idx = dropdown_selected(st.profiles.perf_sched_dd);
+            let scheduler = schedulers().get(sched_idx).copied().unwrap_or("auto").to_string();
             (
                 st.cfg.clone(),
-                switch_get(st.profiles.perf_tuning_sw),
-                dropdown_selected(st.profiles.perf_sched_dd),
-                spin_get_int(st.profiles.perf_shader_spin) as i64,
+                PerformanceTuningSpec {
+                    tuning: switch_get(st.profiles.perf_tuning_sw),
+                    scheduler,
+                    shader_cache_max_gib: spin_get_int(st.profiles.perf_shader_spin) as i64,
+                    nix_daemon_isolation: switch_get(st.profiles.perf_nix_iso_sw),
+                    gamemode: switch_get(st.profiles.perf_gamemode_sw),
+                    thermald: switch_get(st.profiles.perf_thermald_sw),
+                    irqbalance: switch_get(st.profiles.perf_irq_sw),
+                    oomd_memory_pressure_limit: spin_get_int(st.profiles.perf_oomd_spin) as i64,
+                },
             )
         };
-        let scheduler = schedulers().get(sched_idx).copied().unwrap_or("auto").to_string();
         run_async_save(&ctx_ps, None, move || {
-            set_performance_tuning(&cfg, tuning, &scheduler, shader_gib)
+            update_performance_policy(&cfg, &spec)
         });
     });
 
@@ -516,7 +539,19 @@ pub(super) fn build_page_profiles_features(stack: Widget, ctx: &UiContext) {
 }
 
 pub(super) fn refresh_profiles_features(ctx: &UiContext) {
-    let (cfg, prof_box, feat_box, tun_sw, sched_dd, sh_spin) = {
+    let (
+        cfg,
+        prof_box,
+        feat_box,
+        tun_sw,
+        sched_dd,
+        sh_spin,
+        nix_iso_sw,
+        gm_sw,
+        th_sw,
+        irq_sw,
+        oomd_spin,
+    ) = {
         let st = ctx.state.borrow();
         (
             st.cfg.clone(),
@@ -525,6 +560,11 @@ pub(super) fn refresh_profiles_features(ctx: &UiContext) {
             st.profiles.perf_tuning_sw,
             st.profiles.perf_sched_dd,
             st.profiles.perf_shader_spin,
+            st.profiles.perf_nix_iso_sw,
+            st.profiles.perf_gamemode_sw,
+            st.profiles.perf_thermald_sw,
+            st.profiles.perf_irq_sw,
+            st.profiles.perf_oomd_spin,
         )
     };
     let doc = load_or_default_manifest(&cfg);
@@ -596,4 +636,9 @@ pub(super) fn refresh_profiles_features(ctx: &UiContext) {
         dropdown_set_selected(sched_dd, idx);
     }
     spin_set_val(sh_spin, spec.shader_cache_max_gib as f64);
+    switch_set(nix_iso_sw, spec.nix_daemon_isolation);
+    switch_set(gm_sw, spec.gamemode);
+    switch_set(th_sw, spec.thermald);
+    switch_set(irq_sw, spec.irqbalance);
+    spin_set_val(oomd_spin, spec.oomd_memory_pressure_limit as f64);
 }

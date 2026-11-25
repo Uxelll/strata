@@ -13,6 +13,12 @@
   },
   "desktop": {
     "profile": "standard",
+    "audioProfile": "balanced",
+    "kdeConnect": false,
+    "nightLight": {
+      "enable": false,
+      "temperature": 3500
+    },
     "monitors": []
   },
   "theme": {
@@ -28,11 +34,16 @@
     },
     "virtualization": "none",
     "kernel": "latest",
-    "fwupd": true
+    "fwupd": true,
+    "thunderbolt": false,
+    "sensors": false,
+    "batteryChargeLimit": null
   },
   "storage": {
     "disk": "/dev/vda",
     "encryption": false,
+    "smartd": false,
+    "tpm2Unlock": false,
     "tmpfsRootSize": "25%",
     "tmpfsTmpSize": "25%",
     "zramPercent": 100,
@@ -41,8 +52,14 @@
   "security": {
     "hardening": "standard",
     "firewall": true,
+    "allowedTcpPorts": [],
+    "allowedUdpPorts": [],
+    "apparmor": false,
+    "usbGuard": false,
+    "fido2": false,
     "ssh": {
       "enable": false,
+      "port": 22,
       "authorizedKeys": [],
       "passwordAuthentication": true
     }
@@ -50,16 +67,24 @@
   "features": {
     "gaming": false,
     "containers": false,
+    "virtualization": false,
     "flatpak": true,
     "printing": false,
+    "scanning": false,
     "bluetooth": true,
-    "shell": true
+    "shell": true,
+    "nixLd": false
   },
   "network": {
     "wifiPowerSave": null,
     "tcpBbr": true,
     "tcpMtuProbing": true,
     "dns": "system",
+    "dnsOverTls": "opportunistic",
+    "dnssec": "allow-downgrade",
+    "mdns": false,
+    "macRandomization": false,
+    "tailscale": false,
     "sqm": {
       "enable": false,
       "uploadMbit": 50,
@@ -82,7 +107,12 @@
   "performance": {
     "tuning": true,
     "scheduler": "auto",
-    "shaderCacheMaxGiB": 4
+    "shaderCacheMaxGiB": 4,
+    "nixDaemonIsolation": true,
+    "gamemode": false,
+    "thermald": false,
+    "irqbalance": false,
+    "oomdMemoryPressureLimit": 80
   },
   "persistence": {
     "preset": "workstation",
@@ -92,6 +122,12 @@
       "directories": [],
       "files": []
     }
+  },
+  "recovery": {
+    "enable": true,
+    "schedule": "daily",
+    "retention": 14,
+    "minFreePercent": 10
   },
   "extraUsers": [],
   "extraPackages": []

@@ -81,6 +81,12 @@ let
 
     [Wayland]
     EnablePrimarySelection=true
+  '' + lib.optionalString cfg.desktop.nightLight.enable ''
+
+    [NightColor]
+    Active=true
+    Mode=Times
+    NightTemperature=${toString cfg.desktop.nightLight.temperature}
   '';
 
   # Single canonical Tier-2 user seed table: drives both strata-user-seeds and /etc/xdg/strata/seeds.json.

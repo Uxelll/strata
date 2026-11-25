@@ -6,7 +6,8 @@ use super::{
     two_col_split, InstallerFormWidgets, SetupFormWidgets, UiContext, WorkerMsg,
 };
 use crate::contract::{
-    dns_modes, kernels, palettes, profiles, schedulers, virt_types,
+    dns_modes, dns_over_tls_modes, dnssec_modes, kernels, palettes, profiles, recovery_schedules,
+    schedulers, virt_types,
 };
 use crate::gtk_ffi::*;
 use crate::installer::{
@@ -19,9 +20,9 @@ use crate::snapshot::{
     create_snapshot, list_snapshots, prune_snapshots, restore_snapshot_path, snapshot_dir,
 };
 use crate::state::{
-    apply_setup_spec, extract_setup_spec, import_manifest_from_file, load_manifest,
-    load_or_default_manifest, restore_manifest_from_backup, save_raw_manifest_json,
-    SystemSetupSpec,
+    apply_setup_spec, extract_setup_spec, get_recovery_policy, import_manifest_from_file,
+    load_manifest, load_or_default_manifest, restore_manifest_from_backup, save_raw_manifest_json,
+    update_recovery_policy, RecoveryPolicy, SystemSetupSpec,
 };
 use std::path::PathBuf;
 
@@ -67,6 +68,34 @@ pub(super) fn build_page_snapshots(stack: Widget, ctx: &UiContext) {
     box_append(top_panel, p_row);
     box_append(inner, top_panel);
 
+    // Automated Recovery Schedule & Space Guard Policy
+    let rec_panel = panel_box(10);
+    let rec_save_btn = primary_button_new("Save Recovery Policy");
+    box_append(
+        rec_panel,
+        section_header_row(
+            "Automated Recovery Policy",
+            Some("Scheduled systemd timer, snapshot retention, and free-space guard for /persist"),
+            Some(rec_save_btn),
+        ),
+    );
+    let rec_enable_sw = switch_new(true);
+    let rec_sched_dd = dropdown_new(recovery_schedules(), 1);
+    let rec_ret_spin = spin_new(1.0, 90.0, 1.0, 14.0);
+    let rec_free_spin = spin_new(5.0, 50.0, 1.0, 10.0);
+    let rec_grid = box_new(false, 12);
+    let rec_left = box_new(true, 6);
+    let rec_right = box_new(true, 6);
+    box_append(rec_left, kv_row("Automated Snapshots", rec_enable_sw));
+    box_append(rec_left, kv_row("Snapshot Schedule", rec_sched_dd));
+    box_append(rec_right, kv_row("Retention (count)", rec_ret_spin));
+    box_append(rec_right, kv_row("Min Free Space Guard (%)", rec_free_spin));
+    box_append(rec_grid, rec_left);
+    box_append(rec_grid, rec_right);
+    responsive_row(ctx, rec_grid, 720, true);
+    box_append(rec_panel, rec_grid);
+    box_append(inner, rec_panel);
+
     // 2-Column Split: Available Snapshots | CoW Path Restore Inspector
     let list_panel = panel_box(10);
     box_append(
@@ -111,11 +140,40 @@ pub(super) fn build_page_snapshots(stack: Widget, ctx: &UiContext) {
         st.snapshots.dir_lbl = dir_lbl;
         st.snapshots.label_entry = label_entry;
         st.snapshots.keep_spin = keep_spin;
+        st.snapshots.rec_enable_sw = rec_enable_sw;
+        st.snapshots.rec_sched_dd = rec_sched_dd;
+        st.snapshots.rec_ret_spin = rec_ret_spin;
+        st.snapshots.rec_free_spin = rec_free_spin;
         st.snapshots.restore_entry = snap_name_e;
         st.snapshots.restore_path_entry = rel_path_e;
         st.snapshots.restore_preview_lbl = preview_lbl;
         st.snapshots.list_box = list_box;
     }
+
+    let ctx_rec = ctx.clone();
+    connect_clicked(rec_save_btn, move || {
+        let (cfg, policy) = {
+            let st = ctx_rec.state.borrow();
+            let sched_idx = dropdown_selected(st.snapshots.rec_sched_dd);
+            let schedule = recovery_schedules()
+                .get(sched_idx)
+                .copied()
+                .unwrap_or("daily")
+                .to_string();
+            (
+                st.cfg.clone(),
+                RecoveryPolicy {
+                    enable: switch_get(st.snapshots.rec_enable_sw),
+                    schedule,
+                    retention: spin_get_int(st.snapshots.rec_ret_spin) as i64,
+                    min_free_percent: spin_get_int(st.snapshots.rec_free_spin) as i64,
+                },
+            )
+        };
+        run_async_save(&ctx_rec, None, move || {
+            update_recovery_policy(&cfg, &policy)
+        });
+    });
 
     // Live restore destination preview
     let update_preview = {
@@ -259,15 +317,27 @@ pub(super) fn build_page_snapshots(stack: Widget, ctx: &UiContext) {
 }
 
 pub(super) fn refresh_snapshots(ctx: &UiContext) {
-    let (cfg, dir_lbl, list_box, snap_entry) = {
+    let (cfg, dir_lbl, list_box, snap_entry, rec_en, rec_sc, rec_ret, rec_free) = {
         let st = ctx.state.borrow();
         (
             st.cfg.clone(),
             st.snapshots.dir_lbl,
             st.snapshots.list_box,
             st.snapshots.restore_entry,
+            st.snapshots.rec_enable_sw,
+            st.snapshots.rec_sched_dd,
+            st.snapshots.rec_ret_spin,
+            st.snapshots.rec_free_spin,
         )
     };
+    let doc = load_or_default_manifest(&cfg);
+    let rec = get_recovery_policy(&doc);
+    switch_set(rec_en, rec.enable);
+    if let Some(i) = recovery_schedules().iter().position(|&s| s == rec.schedule) {
+        dropdown_set_selected(rec_sc, i);
+    }
+    spin_set_val(rec_ret, rec.retention as f64);
+    spin_set_val(rec_free, rec.min_free_percent as f64);
     label_set_text(dir_lbl, &snapshot_dir(&cfg).display().to_string());
     clear_box(list_box);
     let snaps = list_snapshots(&cfg);
@@ -356,6 +426,8 @@ pub(super) fn build_page_settings_config(stack: Widget, ctx: &UiContext) {
     let sto_inner = panel_box(8);
     let disk = entry_new("/dev/nvme0n1", "");
     let encryption = switch_new(false);
+    let smartd = switch_new(false);
+    let tpm2_unlock = switch_new(false);
     let tmpfs_root = entry_new("25%", "");
     let tmpfs_tmp = entry_new("25%", "");
     let zram_pct = spin_new(10.0, 200.0, 5.0, 100.0);
@@ -363,8 +435,17 @@ pub(super) fn build_page_settings_config(stack: Widget, ctx: &UiContext) {
     let kernel = dropdown_new(kernels(), 0);
     let virt = dropdown_new(virt_types(), 0);
     let fwupd = switch_new(true);
+    let thunderbolt = switch_new(false);
+    let sensors = switch_new(false);
+    let battery_limit = spin_new(0.0, 100.0, 5.0, 0.0);
+    set_tooltip(
+        battery_limit,
+        "Set to 0 to disable charge threshold, or 40-100 to cap laptop battery charge %.",
+    );
     box_append(sto_inner, kv_row("Storage Disk (/dev/...)", disk));
     box_append(sto_inner, kv_row("LUKS2 Encryption", encryption));
+    box_append(sto_inner, kv_row("S.M.A.R.T. Health Monitor", smartd));
+    box_append(sto_inner, kv_row("TPM 2.0 LUKS2 Unlock", tpm2_unlock));
     box_append(sto_inner, kv_row("tmpfs / Size", tmpfs_root));
     box_append(sto_inner, kv_row("tmpfs /tmp Size", tmpfs_tmp));
     box_append(sto_inner, kv_row("Zram % of RAM", zram_pct));
@@ -372,9 +453,12 @@ pub(super) fn build_page_settings_config(stack: Widget, ctx: &UiContext) {
     box_append(sto_inner, kv_row("Kernel Track", kernel));
     box_append(sto_inner, kv_row("Virtualization Guest", virt));
     box_append(sto_inner, kv_row("fwupd Firmware Updates", fwupd));
+    box_append(sto_inner, kv_row("Thunderbolt / USB4 (bolt)", thunderbolt));
+    box_append(sto_inner, kv_row("IIO Ambient/Motion Sensors", sensors));
+    box_append(sto_inner, kv_row("Battery Charge Limit (0=off)", battery_limit));
     box_append(
         setup_box,
-        disclosure_box("Storage, Ephemeral tmpfs, Zram & Kernel", false, sto_inner),
+        disclosure_box("Storage, Hardware, Zram & Kernel", false, sto_inner),
     );
 
     // Group 3: GPU & Hybrid PRIME (progressive disclosure)
@@ -403,6 +487,11 @@ pub(super) fn build_page_settings_config(stack: Widget, ctx: &UiContext) {
     // Group 4: Network, CAKE SQM, DSCP QoS & Performance (progressive disclosure)
     let net_inner = panel_box(8);
     let dns = dropdown_new(dns_modes(), 0);
+    let dns_dot = dropdown_new(dns_over_tls_modes(), 1);
+    let dnssec = dropdown_new(dnssec_modes(), 1);
+    let mdns = switch_new(false);
+    let mac_rand = switch_new(false);
+    let tailscale = switch_new(false);
     let tcp_bbr = switch_new(true);
     let mtu_probe = switch_new(true);
     let sqm_en = switch_new(false);
@@ -416,7 +505,17 @@ pub(super) fn build_page_settings_config(stack: Widget, ctx: &UiContext) {
     let perf_tuning = switch_new(true);
     let perf_sched = dropdown_new(schedulers(), 0);
     let shader_max = spin_new(1.0, 64.0, 1.0, 4.0);
+    let nix_daemon_iso = switch_new(true);
+    let gamemode = switch_new(false);
+    let thermald = switch_new(false);
+    let irqbalance = switch_new(false);
+    let oomd_limit = spin_new(50.0, 95.0, 5.0, 80.0);
     box_append(net_inner, kv_row("DNS Privacy Mode", dns));
+    box_append(net_inner, kv_row("DNS-over-TLS (resolved)", dns_dot));
+    box_append(net_inner, kv_row("DNSSEC Policy", dnssec));
+    box_append(net_inner, kv_row("mDNS / Avahi Discovery", mdns));
+    box_append(net_inner, kv_row("Wi-Fi MAC Randomization", mac_rand));
+    box_append(net_inner, kv_row("Tailscale Mesh VPN", tailscale));
     box_append(net_inner, kv_row("TCP BBR Congestion Ctrl", tcp_bbr));
     box_append(net_inner, kv_row("TCP MTU Probing", mtu_probe));
     box_append(net_inner, kv_row("CAKE SQM Enable", sqm_en));
@@ -430,6 +529,11 @@ pub(super) fn build_page_settings_config(stack: Widget, ctx: &UiContext) {
     box_append(net_inner, kv_row("Performance Tuning", perf_tuning));
     box_append(net_inner, kv_row("sched_ext Scheduler", perf_sched));
     box_append(net_inner, kv_row("Shader Cache Max (GiB)", shader_max));
+    box_append(net_inner, kv_row("Nix Daemon Isolation", nix_daemon_iso));
+    box_append(net_inner, kv_row("Feral GameMode", gamemode));
+    box_append(net_inner, kv_row("Intel Thermald", thermald));
+    box_append(net_inner, kv_row("IRQ Balance", irqbalance));
+    box_append(net_inner, kv_row("OOMD PSI Limit (%)", oomd_limit));
     box_append(
         setup_box,
         disclosure_box("Network, CAKE SQM, DSCP QoS & Scheduler", false, net_inner),
@@ -495,6 +599,8 @@ pub(super) fn build_page_settings_config(stack: Widget, ctx: &UiContext) {
             palette,
             disk,
             encryption,
+            smartd,
+            tpm2_unlock,
             tmpfs_root,
             tmpfs_tmp,
             zram_pct,
@@ -502,6 +608,9 @@ pub(super) fn build_page_settings_config(stack: Widget, ctx: &UiContext) {
             kernel,
             virt,
             fwupd,
+            thunderbolt,
+            sensors,
+            battery_limit,
             nvidia_open,
             gpu_intel,
             gpu_amd,
@@ -510,6 +619,11 @@ pub(super) fn build_page_settings_config(stack: Widget, ctx: &UiContext) {
             prime_amd,
             prime_nvidia,
             dns,
+            dns_dot,
+            dnssec,
+            mdns,
+            mac_rand,
+            tailscale,
             tcp_bbr,
             mtu_probe,
             sqm_en,
@@ -523,6 +637,11 @@ pub(super) fn build_page_settings_config(stack: Widget, ctx: &UiContext) {
             perf_tuning,
             perf_sched,
             shader_max,
+            nix_daemon_iso,
+            gamemode,
+            thermald,
+            irqbalance,
+            oomd_limit,
         });
         st.settings.raw_tv = raw_tv;
         st.settings.cfg_rows_box = cfg_rows_box;
@@ -567,6 +686,8 @@ pub(super) fn build_page_settings_config(stack: Widget, ctx: &UiContext) {
                     palette: palettes().get(dropdown_selected(s.palette)).copied().unwrap_or("obsidian-cyan").to_string(),
                     disk: get_editable_text(s.disk),
                     encryption: switch_get(s.encryption),
+                    smartd: switch_get(s.smartd),
+                    tpm2_unlock: switch_get(s.tpm2_unlock),
                     tmpfs_root_size: get_editable_text(s.tmpfs_root),
                     tmpfs_tmp_size: get_editable_text(s.tmpfs_tmp),
                     zram_percent: spin_get_int(s.zram_pct) as i64,
@@ -574,12 +695,23 @@ pub(super) fn build_page_settings_config(stack: Widget, ctx: &UiContext) {
                     kernel: kernels().get(dropdown_selected(s.kernel)).copied().unwrap_or("latest").to_string(),
                     virtualization: virt_types().get(dropdown_selected(s.virt)).copied().unwrap_or("none").to_string(),
                     fwupd: switch_get(s.fwupd),
+                    thunderbolt: switch_get(s.thunderbolt),
+                    sensors: switch_get(s.sensors),
+                    battery_charge_limit: {
+                        let v = spin_get_int(s.battery_limit) as i64;
+                        (v > 0).then_some(v)
+                    },
                     nvidia_open: switch_get(s.nvidia_open),
                     gpus,
                     prime_intel: opt_e(s.prime_intel),
                     prime_amd: opt_e(s.prime_amd),
                     prime_nvidia: opt_e(s.prime_nvidia),
                     dns: dns_modes().get(dropdown_selected(s.dns)).copied().unwrap_or("system").to_string(),
+                    dns_over_tls: dns_over_tls_modes().get(dropdown_selected(s.dns_dot)).copied().unwrap_or("opportunistic").to_string(),
+                    dnssec: dnssec_modes().get(dropdown_selected(s.dnssec)).copied().unwrap_or("allow-downgrade").to_string(),
+                    mdns: switch_get(s.mdns),
+                    mac_randomization: switch_get(s.mac_rand),
+                    tailscale: switch_get(s.tailscale),
                     tcp_bbr: switch_get(s.tcp_bbr),
                     tcp_mtu_probing: switch_get(s.mtu_probe),
                     sqm_enable: switch_get(s.sqm_en),
@@ -593,6 +725,11 @@ pub(super) fn build_page_settings_config(stack: Widget, ctx: &UiContext) {
                     perf_tuning: switch_get(s.perf_tuning),
                     perf_scheduler: schedulers().get(dropdown_selected(s.perf_sched)).copied().unwrap_or("auto").to_string(),
                     shader_cache_max_gib: spin_get_int(s.shader_max) as i64,
+                    nix_daemon_isolation: switch_get(s.nix_daemon_iso),
+                    gamemode: switch_get(s.gamemode),
+                    thermald: switch_get(s.thermald),
+                    irqbalance: switch_get(s.irqbalance),
+                    oomd_memory_pressure_limit: spin_get_int(s.oomd_limit) as i64,
                 },
             )
         };
@@ -733,6 +870,8 @@ pub(super) fn refresh_settings_config(ctx: &UiContext) {
             }
             set_editable_text(s.disk, &spec.disk);
             switch_set(s.encryption, spec.encryption);
+            switch_set(s.smartd, spec.smartd);
+            switch_set(s.tpm2_unlock, spec.tpm2_unlock);
             set_editable_text(s.tmpfs_root, &spec.tmpfs_root_size);
             set_editable_text(s.tmpfs_tmp, &spec.tmpfs_tmp_size);
             spin_set_val(s.zram_pct, spec.zram_percent as f64);
@@ -744,6 +883,9 @@ pub(super) fn refresh_settings_config(ctx: &UiContext) {
                 dropdown_set_selected(s.virt, i);
             }
             switch_set(s.fwupd, spec.fwupd);
+            switch_set(s.thunderbolt, spec.thunderbolt);
+            switch_set(s.sensors, spec.sensors);
+            spin_set_val(s.battery_limit, spec.battery_charge_limit.unwrap_or(0) as f64);
             switch_set(s.nvidia_open, spec.nvidia_open);
             check_set(s.gpu_intel, spec.gpus.iter().any(|g| g == "intel"));
             check_set(s.gpu_amd, spec.gpus.iter().any(|g| g == "amd"));
@@ -754,6 +896,15 @@ pub(super) fn refresh_settings_config(ctx: &UiContext) {
             if let Some(i) = dns_modes().iter().position(|&x| x == spec.dns) {
                 dropdown_set_selected(s.dns, i);
             }
+            if let Some(i) = dns_over_tls_modes().iter().position(|&x| x == spec.dns_over_tls) {
+                dropdown_set_selected(s.dns_dot, i);
+            }
+            if let Some(i) = dnssec_modes().iter().position(|&x| x == spec.dnssec) {
+                dropdown_set_selected(s.dnssec, i);
+            }
+            switch_set(s.mdns, spec.mdns);
+            switch_set(s.mac_rand, spec.mac_randomization);
+            switch_set(s.tailscale, spec.tailscale);
             switch_set(s.tcp_bbr, spec.tcp_bbr);
             switch_set(s.mtu_probe, spec.tcp_mtu_probing);
             switch_set(s.sqm_en, spec.sqm_enable);
@@ -771,6 +922,11 @@ pub(super) fn refresh_settings_config(ctx: &UiContext) {
                 dropdown_set_selected(s.perf_sched, i);
             }
             spin_set_val(s.shader_max, spec.shader_cache_max_gib as f64);
+            switch_set(s.nix_daemon_iso, spec.nix_daemon_isolation);
+            switch_set(s.gamemode, spec.gamemode);
+            switch_set(s.thermald, spec.thermald);
+            switch_set(s.irqbalance, spec.irqbalance);
+            spin_set_val(s.oomd_limit, spec.oomd_memory_pressure_limit as f64);
         }
     }
 

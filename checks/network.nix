@@ -8,6 +8,10 @@ let
       storage.disk = "/dev/vda";
       network = {
         dns = "cloudflare";
+        dnsOverTls = "opportunistic";
+        dnssec = "allow-downgrade";
+        mdns = true;
+        tailscale = true;
         sqm = {
           enable = true;
           uploadMbit = 85;
@@ -25,6 +29,30 @@ let
     };
   }).config;
 
+  plainDnsCfg = (strataLib.mkStrataSystem {
+    strata = {
+      profile = "desktop";
+      storage.disk = "/dev/vda";
+      network = {
+        dns = "cloudflare";
+        dnsOverTls = "off";
+        dnssec = "off";
+      };
+    };
+  }).config;
+
+  strictDotCfg = (strataLib.mkStrataSystem {
+    strata = {
+      profile = "laptop";
+      storage.disk = "/dev/vda";
+      network = {
+        dns = "quad9";
+        dnsOverTls = "strict";
+        dnssec = "strict";
+      };
+    };
+  }).config;
+
   laptopNetCfg = (strataLib.mkStrataSystem {
     strata = {
       profile = "laptop";
@@ -33,22 +61,39 @@ let
   }).config;
 
   assertions = [
-    # 1. Adaptive Wi-Fi power saving: false on desktop, true on laptop by default
+    # 1. Adaptive Wi-Fi power saving & MAC randomization
     (netCfg.networking.networkmanager.wifi.powersave == false)
     (laptopNetCfg.networking.networkmanager.wifi.powersave == true)
+    (laptopNetCfg.networking.networkmanager.wifi.scanRandMacAddress == true)
+    (laptopNetCfg.networking.networkmanager.wifi.macAddress == "random")
 
     # 2. NetworkManager-wait-online is disabled for fast boot
     (netCfg.systemd.services.NetworkManager-wait-online.enable == false)
 
-    # 3. Cloudflare DNS servers configured
-    (builtins.elem "1.1.1.1" netCfg.networking.nameservers)
+    # 3. Encrypted DNS-over-TLS / DNSSEC (systemd-resolved) vs plain DNS mode
+    (netCfg.services.resolved.enable == true)
+    (netCfg.services.resolved.settings.Resolve.DNSOverTLS == "opportunistic")
+    (netCfg.services.resolved.settings.Resolve.DNSSEC == "allow-downgrade")
+    (netCfg.services.resolved.settings.Resolve.MulticastDNS == false)
+    (builtins.elem "1.1.1.1#cloudflare-dns.com" netCfg.networking.nameservers)
+    (plainDnsCfg.services.resolved.enable == false)
+    (builtins.elem "1.1.1.1" plainDnsCfg.networking.nameservers)
+    (strictDotCfg.services.resolved.settings.Resolve.DNSOverTLS == "yes")
+    (strictDotCfg.services.resolved.settings.Resolve.DNSSEC == "yes")
+    (builtins.elem "9.9.9.9#dns.quad9.net" strictDotCfg.networking.nameservers)
 
-    # 4. TCP BBR + fq + MTU probing sysctls
+    # 4. mDNS (Avahi) & Tailscale mesh VPN
+    (netCfg.services.avahi.enable == true)
+    (netCfg.services.avahi.nssmdns4 == true)
+    (netCfg.services.tailscale.enable == true)
+    (builtins.elem "tailscale0" netCfg.networking.firewall.trustedInterfaces)
+
+    # 5. TCP BBR + fq + MTU probing sysctls
     (netCfg.boot.kernel.sysctl."net.ipv4.tcp_congestion_control" == "bbr")
     (netCfg.boot.kernel.sysctl."net.core.default_qdisc" == "fq")
     (netCfg.boot.kernel.sysctl."net.ipv4.tcp_mtu_probing" == 1)
 
-    # 5. CAKE SQM dispatcher & declarative QoS nftables table generated
+    # 6. CAKE SQM dispatcher & declarative QoS nftables table generated
     (netCfg.environment.etc ? "NetworkManager/dispatcher.d/90-strata-sqm")
     (netCfg.networking.nftables.tables ? strata_qos)
     (netCfg.networking.nftables.tables.strata_qos.family == "inet")

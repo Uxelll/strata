@@ -156,12 +156,20 @@ in
         build-dir = "/nix/var/nix/builds";
         max-jobs = "auto";
         download-buffer-size = 67108864; # 64 MiB
+        min-free = 1073741824; # 1 GiB
+        max-free = 5368709120; # 5 GiB
       };
       gc = {
         automatic = true;
         dates = "weekly";
         options = "--delete-older-than 14d";
       };
+    };
+
+    # Bound persistent journald disk usage to keep /var/log predictable on /persist.
+    services.journald.settings.Journal = {
+      SystemMaxUse = "500M";
+      MaxRetentionSec = "14day";
     };
 
     # ── Bootloader, Initrd & Kernel Selection ───────────────────────────────
@@ -249,9 +257,12 @@ in
           createHome = true;
           shell = pkgs.zsh;
           hashedPasswordFile = "${cfg.stateless.persistRoot}/secrets/${cfg.username}.passwd";
-          extraGroups = [ "wheel" "networkmanager" "video" "audio" "input" ]
+          extraGroups = lib.unique ([ "wheel" "networkmanager" "video" "audio" "input" ]
             ++ lib.optional cfg.features.containers "podman"
-            ++ lib.optional cfg.features.printing "lp";
+            ++ lib.optionals cfg.features.virtualization [ "libvirtd" "kvm" ]
+            ++ lib.optional (cfg.features.printing || cfg.features.scanning) "lp"
+            ++ lib.optional cfg.features.scanning "scanner"
+            ++ lib.optional cfg.storage.tpm2Unlock "tss");
           openssh.authorizedKeys.keys = cfg.security.ssh.authorizedKeys;
         };
       }
@@ -263,10 +274,12 @@ in
         createHome = true;
         shell = pkgs.zsh;
         hashedPasswordFile = "${cfg.stateless.persistRoot}/secrets/${u.username}.passwd";
-        extraGroups = [ "networkmanager" "video" "audio" "input" ]
+        extraGroups = lib.unique ([ "networkmanager" "video" "audio" "input" ]
           ++ lib.optional u.wheel "wheel"
           ++ lib.optional cfg.features.containers "podman"
-          ++ lib.optional cfg.features.printing "lp";
+          ++ lib.optionals cfg.features.virtualization [ "libvirtd" "kvm" ]
+          ++ lib.optional (cfg.features.printing || cfg.features.scanning) "lp"
+          ++ lib.optional cfg.features.scanning "scanner");
         openssh.authorizedKeys.keys = u.authorizedKeys;
       };
     }) uniqueExtraUsers);
@@ -299,6 +312,35 @@ in
       drivers = [ pkgs.gutenprint ];
     };
 
+    virtualisation.libvirtd = lib.mkIf cfg.features.virtualization {
+      enable = true;
+      qemu = {
+        package = pkgs.qemu_kvm;
+        swtpm.enable = true;
+      };
+    };
+    programs.virt-manager.enable = lib.mkIf (cfg.features.virtualization && cfg.desktop.enable) true;
+    virtualisation.spiceUSBRedirection.enable = lib.mkIf (cfg.features.virtualization && cfg.desktop.enable) true;
+
+    programs.nix-ld = lib.mkIf cfg.features.nixLd {
+      enable = true;
+      libraries = with pkgs; [
+        stdenv.cc.cc
+        zlib
+        zstd
+        openssl
+        curl
+        fuse3
+        libGL
+      ];
+    };
+
+    hardware.sane = lib.mkIf cfg.features.scanning {
+      enable = true;
+      extraBackends = [ pkgs.sane-airscan ];
+    };
+    services.udev.packages = lib.optional cfg.features.scanning pkgs.sane-airscan;
+
     # ── Base System Utilities ───────────────────────────────────────────────
     environment.systemPackages = with pkgs; [
       git
@@ -316,6 +358,8 @@ in
       usbutils
       lm_sensors
       neovim
-    ] ++ map (p: lib.getAttrFromPath (pkgAttrPath p) pkgs) (builtins.filter hasValidPkg cfg.extraPackages);
+    ]
+    ++ lib.optional (cfg.features.scanning && cfg.desktop.enable) pkgs.kdePackages.skanpage
+    ++ map (p: lib.getAttrFromPath (pkgAttrPath p) pkgs) (builtins.filter hasValidPkg cfg.extraPackages);
   };
 }
