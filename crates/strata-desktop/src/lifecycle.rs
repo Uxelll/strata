@@ -482,13 +482,45 @@ fn clear_activation_record(cfg: &AppConfig) {
     clear_activation_record_at(cfg, path.as_deref());
 }
 
-pub fn get_manifest_diff(cfg: &AppConfig) -> Result<ManifestDiffReport, String> {
+fn activated_manifest_path(cfg: &AppConfig) -> Option<PathBuf> {
     let sys_manifest = is_system_manifest_path(cfg);
-    let activated_path = env::var("STRATA_ACTIVATED_MANIFEST")
+    env::var("STRATA_ACTIVATED_MANIFEST")
         .ok()
         .filter(|s| !s.trim().is_empty())
         .map(PathBuf::from)
-        .or_else(|| sys_manifest.then(|| PathBuf::from("/etc/strata/activated-manifest.json")));
+        .or_else(|| sys_manifest.then(|| PathBuf::from("/etc/strata/activated-manifest.json")))
+}
+
+/// Loads the currently active baseline manifest for comparison against desired `manifest.json`
+/// without falling back to `.bak` edits (returns `None` if no generation or rebuild baseline exists).
+pub fn load_active_baseline_manifest(cfg: &AppConfig) -> Option<(JsonValue, DiffSource)> {
+    if let Some(act_p) = activated_manifest_path(cfg) {
+        if act_p.exists() {
+            if let Ok(doc) = load_manifest(&act_p) {
+                return Some((doc, DiffSource::ActivatedGeneration));
+            }
+        }
+    }
+    if let Some(st_p) = activation_state_path() {
+        if st_p.exists() {
+            if let Ok(state_doc) = load_manifest(&st_p) {
+                let key = cfg.manifest_path.value.display().to_string();
+                if let Some(doc) = state_doc
+                    .get(&key)
+                    .and_then(|e| e.get("manifest"))
+                    .filter(|m| m.is_object())
+                {
+                    return Some((doc.clone(), DiffSource::RecordedActivation));
+                }
+            }
+        }
+    }
+    None
+}
+
+pub fn get_manifest_diff(cfg: &AppConfig) -> Result<ManifestDiffReport, String> {
+    let sys_manifest = is_system_manifest_path(cfg);
+    let activated_path = activated_manifest_path(cfg);
     let staged_path = env::var("STRATA_STAGED_MANIFEST")
         .ok()
         .filter(|s| !s.trim().is_empty())

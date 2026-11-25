@@ -13,6 +13,7 @@ use crate::schema::{
     is_valid_system_persist_path, is_valid_user_persist_path, normalize_to_v2, validate_manifest,
     DESKTOP_MOTION_PROFILES, DSCP_MODES, ROTATIONS, VRR_MODES,
 };
+use std::collections::BTreeSet;
 use std::fmt;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
@@ -336,6 +337,113 @@ pub fn list_packages(doc: &JsonValue) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// Parses free-form package input (whitespace, comma, or semicolon separated,
+/// ignoring `#` line comments) into deduplicated tokens in first-seen order.
+pub fn parse_package_input(raw: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for line in raw.lines() {
+        let code = line.split('#').next().unwrap_or("");
+        for tok in code.split(|c: char| c.is_whitespace() || c == ',' || c == ';') {
+            let trimmed = tok.trim();
+            if !trimmed.is_empty() && !out.iter().any(|existing: &String| existing == trimmed) {
+                out.push(trimmed.to_string());
+            }
+        }
+    }
+    out
+}
+
+/// Parses either a newline/whitespace/comma-separated text package list or a JSON
+/// file (array of strings or manifest object with `"extraPackages"`), validating
+/// every attribute name with [`is_valid_pkg_attr`].
+pub fn parse_package_list_file(content: &str) -> Result<Vec<String>, StateError> {
+    let trimmed = content.trim();
+    if trimmed.is_empty() {
+        return Err(StateError::InvalidInput(
+            "Package list file contains no package attributes.".into(),
+        ));
+    }
+
+    let raw_items: Vec<String> = if trimmed.starts_with('[') || trimmed.starts_with('{') {
+        let doc = JsonValue::parse(trimmed)
+            .map_err(|e| StateError::InvalidInput(format!("Invalid JSON package list: {}", e)))?;
+        if let Some(arr) = doc.as_array() {
+            let mut items = Vec::new();
+            for val in arr {
+                let s = val.as_str().ok_or_else(|| {
+                    StateError::InvalidInput(
+                        "JSON package array must contain only string attribute names.".into(),
+                    )
+                })?;
+                let t = s.trim();
+                if !t.is_empty() && !items.iter().any(|x: &String| x == t) {
+                    items.push(t.to_string());
+                }
+            }
+            items
+        } else if let Some(arr) = doc.get("extraPackages").and_then(|v| v.as_array()) {
+            let mut items = Vec::new();
+            for val in arr {
+                let s = val.as_str().ok_or_else(|| {
+                    StateError::InvalidInput(
+                        "Manifest \"extraPackages\" array must contain only strings.".into(),
+                    )
+                })?;
+                let t = s.trim();
+                if !t.is_empty() && !items.iter().any(|x: &String| x == t) {
+                    items.push(t.to_string());
+                }
+            }
+            items
+        } else {
+            return Err(StateError::InvalidInput(
+                "JSON package file must be an array of package names or a manifest with \"extraPackages\"."
+                    .into(),
+            ));
+        }
+    } else {
+        parse_package_input(content)
+    };
+
+    if raw_items.is_empty() {
+        return Err(StateError::InvalidInput(
+            "Package list contains no package attributes.".into(),
+        ));
+    }
+
+    for pkg in &raw_items {
+        if !is_valid_pkg_attr(pkg) {
+            return Err(StateError::InvalidInput(format!(
+                "invalid package attribute '{}': must contain only alphanumeric, '_', '-', '+', or '.' characters",
+                pkg
+            )));
+        }
+    }
+
+    Ok(raw_items)
+}
+
+/// Formats declared package attributes deterministically (sorted & deduplicated)
+/// as either a pretty JSON array or a `#`-commented newline-delimited `.txt` list.
+pub fn format_package_list_export(pkgs: &[String], as_json: bool) -> String {
+    let sorted: BTreeSet<String> = pkgs
+        .iter()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if as_json {
+        let arr = JsonValue::Array(sorted.into_iter().map(JsonValue::String).collect());
+        format!("{}\n", arr.to_string_pretty())
+    } else {
+        let mut out = String::from("# StrataOS declarative extraPackages export\n");
+        for pkg in sorted {
+            out.push_str(&pkg);
+            out.push('\n');
+        }
+        out
+    }
+}
+
 pub fn add_packages(cfg: &AppConfig, pkgs: &[String]) -> Result<SaveOutcome, StateError> {
     if pkgs.is_empty() {
         return Err(StateError::InvalidInput(
@@ -354,7 +462,9 @@ pub fn add_packages(cfg: &AppConfig, pkgs: &[String]) -> Result<SaveOutcome, Sta
                 pkg
             )));
         }
-        cleaned.push(pkg.to_string());
+        if !cleaned.iter().any(|existing: &String| existing == pkg) {
+            cleaned.push(pkg.to_string());
+        }
     }
     if cleaned.is_empty() {
         return Err(StateError::InvalidInput(
@@ -362,7 +472,9 @@ pub fn add_packages(cfg: &AppConfig, pkgs: &[String]) -> Result<SaveOutcome, Sta
         ));
     }
 
-    mutate_manifest(
+    let mut added = Vec::new();
+    let mut already = 0usize;
+    let mut out = mutate_manifest(
         cfg,
         &format!("Added package(s): {}", cleaned.join(", ")),
         |doc| {
@@ -370,13 +482,33 @@ pub fn add_packages(cfg: &AppConfig, pkgs: &[String]) -> Result<SaveOutcome, Sta
             for pkg in &cleaned {
                 if !list.contains(pkg) {
                     list.push(pkg.clone());
+                    added.push(pkg.clone());
+                } else {
+                    already += 1;
                 }
             }
             let json_arr = JsonValue::Array(list.into_iter().map(JsonValue::String).collect());
             doc.set("extraPackages", json_arr);
             Ok(())
         },
-    )
+    )?;
+
+    let prefix = if out.dry_run { "[Simulation Mode] " } else { "" };
+    if added.is_empty() && already > 0 {
+        out.message = format!(
+            "{}All {} specified package(s) are already declared in extraPackages.",
+            prefix, already
+        );
+    } else if already > 0 {
+        out.message = format!(
+            "{}Added {} package(s): {} ({} already declared).",
+            prefix,
+            added.len(),
+            added.join(", "),
+            already
+        );
+    }
+    Ok(out)
 }
 
 pub fn remove_packages(cfg: &AppConfig, pkgs: &[String]) -> Result<SaveOutcome, StateError> {
@@ -385,19 +517,128 @@ pub fn remove_packages(cfg: &AppConfig, pkgs: &[String]) -> Result<SaveOutcome, 
             "Specify at least one package name to remove.".into(),
         ));
     }
-    mutate_manifest(
+    let cleaned: Vec<String> = pkgs
+        .iter()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if cleaned.is_empty() {
+        return Err(StateError::InvalidInput(
+            "Specify at least one package name to remove.".into(),
+        ));
+    }
+    let mut removed_count = 0usize;
+    let mut out = mutate_manifest(
         cfg,
-        &format!("Removed package(s): {}", pkgs.join(", ")),
+        &format!("Removed package(s): {}", cleaned.join(", ")),
         |doc| {
-            let list: Vec<String> = list_packages(doc)
+            let existing = list_packages(doc);
+            let list: Vec<String> = existing
                 .into_iter()
-                .filter(|s| !pkgs.iter().any(|rm| rm.trim() == s))
+                .filter(|s| {
+                    let drop_item = cleaned.iter().any(|rm| rm == s);
+                    if drop_item {
+                        removed_count += 1;
+                    }
+                    !drop_item
+                })
                 .collect();
             let json_arr = JsonValue::Array(list.into_iter().map(JsonValue::String).collect());
             doc.set("extraPackages", json_arr);
             Ok(())
         },
-    )
+    )?;
+    let prefix = if out.dry_run { "[Simulation Mode] " } else { "" };
+    if removed_count == 0 {
+        out.message = format!("{}No matching declared packages were found to remove.", prefix);
+    } else if cleaned.len() > 3 {
+        out.message = format!("{}Removed {} package(s) from extraPackages.", prefix, removed_count);
+    }
+    Ok(out)
+}
+
+/// Removes every declared package from `strata.extraPackages`.
+pub fn clear_packages(cfg: &AppConfig) -> Result<SaveOutcome, StateError> {
+    let mut prev_count = 0usize;
+    let mut out = mutate_manifest(cfg, "Cleared all declared extraPackages", |doc| {
+        prev_count = list_packages(doc).len();
+        doc.set("extraPackages", JsonValue::Array(Vec::new()));
+        Ok(())
+    })?;
+    if prev_count > 0 {
+        let prefix = if out.dry_run { "[Simulation Mode] " } else { "" };
+        out.message = format!(
+            "{}Cleared {} declared package(s) from extraPackages.",
+            prefix, prev_count
+        );
+    }
+    Ok(out)
+}
+
+/// Sorts and deduplicates `strata.extraPackages` alphabetically in `manifest.json`.
+pub fn sort_packages(cfg: &AppConfig) -> Result<SaveOutcome, StateError> {
+    let mut count = 0usize;
+    let mut out = mutate_manifest(cfg, "Sorted extraPackages alphabetically", |doc| {
+        let mut set = BTreeSet::new();
+        for p in list_packages(doc) {
+            if !p.trim().is_empty() {
+                set.insert(p);
+            }
+        }
+        count = set.len();
+        let json_arr = JsonValue::Array(set.into_iter().map(JsonValue::String).collect());
+        doc.set("extraPackages", json_arr);
+        Ok(())
+    })?;
+    let prefix = if out.dry_run { "[Simulation Mode] " } else { "" };
+    out.message = format!("{}Sorted {} package(s) alphabetically in manifest.json.", prefix, count);
+    Ok(out)
+}
+
+/// Imports package attributes from a `.txt` list, JSON array, or manifest JSON file into `extraPackages`.
+pub fn import_packages_from_file(cfg: &AppConfig, path: &Path) -> Result<SaveOutcome, StateError> {
+    let content = fs::read_to_string(path)
+        .map_err(|e| StateError::Io(format!("failed to read {}: {}", path.display(), e)))?;
+    let pkgs = parse_package_list_file(&content)?;
+    let total = pkgs.len();
+    let mut out = add_packages(cfg, &pkgs)?;
+    let fname = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("package list");
+    out.message = format!("{} (from {}, {} parsed)", out.message, fname, total);
+    Ok(out)
+}
+
+/// Exports declared `strata.extraPackages` to a `.txt` or `.json` file (sorted & deduplicated).
+pub fn export_packages_to_file(cfg: &AppConfig, path: &Path) -> Result<String, String> {
+    let doc = load_or_default_manifest(cfg);
+    let pkgs = list_packages(&doc);
+    let as_json = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("json"));
+    let sorted: BTreeSet<String> = pkgs
+        .iter()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    let count = sorted.len();
+    let content = format_package_list_export(&pkgs, as_json);
+    if cfg.dry_run.value {
+        return Ok(format!(
+            "[Simulation Mode] Would export {} package(s) to {}",
+            count,
+            path.display()
+        ));
+    }
+    fs::write(path, content.as_bytes())
+        .map_err(|e| format!("failed to write {}: {}", path.display(), e))?;
+    Ok(format!(
+        "Exported {} declared package(s) to {}",
+        count,
+        path.display()
+    ))
 }
 
 // ── Selective Persistence ───────────────────────────────────────────────────
@@ -2590,6 +2831,86 @@ mod tests {
             apply_setup_spec(&cfg, &setup),
             Err(StateError::InvalidInput(_))
         ));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_package_list_parsing_sorting_clearing_and_import_export() {
+        assert_eq!(
+            parse_package_input("tmux, jq; htop\n# full comment line\nbat # inline comment\ntmux\n"),
+            vec!["tmux", "jq", "htop", "bat"]
+        );
+
+        let txt_pkgs = parse_package_list_file("# header\ntmux\nkdePackages.okular, bat; jq\n").unwrap();
+        assert_eq!(txt_pkgs, vec!["tmux", "kdePackages.okular", "bat", "jq"]);
+
+        let arr_pkgs = parse_package_list_file(r#"["zoxide", "tmux", "zoxide"]"#).unwrap();
+        assert_eq!(arr_pkgs, vec!["zoxide", "tmux"]);
+
+        let manifest_pkgs = parse_package_list_file(
+            r#"{"schemaVersion":2,"extraPackages":["eza","starship"]}"#,
+        )
+        .unwrap();
+        assert_eq!(manifest_pkgs, vec!["eza", "starship"]);
+
+        assert!(matches!(
+            parse_package_list_file("tmux ../bad-attr"),
+            Err(StateError::InvalidInput(_))
+        ));
+        assert!(matches!(
+            parse_package_list_file("[123]"),
+            Err(StateError::InvalidInput(_))
+        ));
+        assert!(matches!(
+            parse_package_list_file("   \n# only comments\n"),
+            Err(StateError::InvalidInput(_))
+        ));
+
+        let exported_txt = format_package_list_export(&["tmux".into(), "bat".into(), "tmux".into()], false);
+        assert!(exported_txt.starts_with("# StrataOS"));
+        assert_eq!(parse_package_list_file(&exported_txt).unwrap(), vec!["bat", "tmux"]);
+
+        let exported_json = format_package_list_export(&["tmux".into(), "bat".into()], true);
+        assert_eq!(parse_package_list_file(&exported_json).unwrap(), vec!["bat", "tmux"]);
+
+        let (dir, mut cfg) = test_cfg("pkg-workbench");
+        add_packages(&cfg, &["zoxide".into(), "bat".into(), "htop".into()]).unwrap();
+        let dup_res = add_packages(&cfg, &["bat".into()]).unwrap();
+        assert!(dup_res.message.contains("already declared"));
+
+        sort_packages(&cfg).unwrap();
+        let doc = load_manifest(&cfg.manifest_path.value).unwrap();
+        assert_eq!(list_packages(&doc), vec!["bat", "htop", "zoxide"]);
+
+        let export_txt_path = dir.join("pkgs.txt");
+        let exp_msg = export_packages_to_file(&cfg, &export_txt_path).unwrap();
+        assert!(exp_msg.contains("3 declared package(s)"));
+        let export_json_path = dir.join("pkgs.json");
+        export_packages_to_file(&cfg, &export_json_path).unwrap();
+
+        clear_packages(&cfg).unwrap();
+        assert!(list_packages(&load_manifest(&cfg.manifest_path.value).unwrap()).is_empty());
+
+        import_packages_from_file(&cfg, &export_txt_path).unwrap();
+        assert_eq!(
+            list_packages(&load_manifest(&cfg.manifest_path.value).unwrap()),
+            vec!["bat", "htop", "zoxide"]
+        );
+
+        clear_packages(&cfg).unwrap();
+        import_packages_from_file(&cfg, &export_json_path).unwrap();
+        assert_eq!(
+            list_packages(&load_manifest(&cfg.manifest_path.value).unwrap()),
+            vec!["bat", "htop", "zoxide"]
+        );
+
+        // Dry-run export must not write file
+        cfg.dry_run.set(true, crate::config::Origin::Override);
+        let sim_path = dir.join("sim-export.txt");
+        let sim_msg = export_packages_to_file(&cfg, &sim_path).unwrap();
+        assert!(sim_msg.contains("[Simulation Mode]"));
+        assert!(!sim_path.exists());
 
         let _ = fs::remove_dir_all(&dir);
     }

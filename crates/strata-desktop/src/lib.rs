@@ -12,6 +12,7 @@ pub mod doctor;
 pub(crate) mod gtk_ffi;
 pub use gtk_ffi::init_check;
 pub mod lifecycle;
+pub mod packages;
 pub mod snapshot;
 pub mod theme;
 pub mod ui;

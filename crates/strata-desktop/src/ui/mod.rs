@@ -25,11 +25,15 @@ use crate::lifecycle::{
     activate_closure, cancel_closure_preview, get_manifest_diff, get_system_status,
     ClosureBuildPreview, PendingState, ProgressEvent, SystemStatusReport,
 };
-use crate::state::{SaveOutcome, StateError};
+use crate::packages::{
+    build_search_nix_expr, compute_package_sync_for_config, search_nixpkgs,
+    verify_declared_packages, PackageSearchHit, PackageVerifyInfo, VerifyStatus,
+};
+use crate::state::{list_packages, load_or_default_manifest, SaveOutcome, StateError};
 use crate::theme::{current_theme_id, generate_gtk4_app_css, get_theme};
 use crate::VERSION;
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::os::raw::c_void;
 use std::rc::Rc;
 use std::sync::mpsc;
@@ -60,6 +64,15 @@ pub enum AsyncMsg {
     PreflightReady {
         report: PreflightReport,
         status_msg: Option<String>,
+    },
+    PackageSearchReady {
+        seq: u64,
+        query: String,
+        result: Result<Vec<PackageSearchHit>, String>,
+    },
+    PackageVerifyReady {
+        seq: u64,
+        result: Result<Vec<PackageVerifyInfo>, String>,
     },
 }
 
@@ -200,12 +213,90 @@ impl Default for DiagnosticsState {
     }
 }
 
-#[derive(Default)]
 pub struct PackagesState {
-    pub search_entry: Widget,
+    pub summary_box: Widget,
+    pub rebuild_cta_btn: Widget,
+    pub verify_btn: Widget,
     pub add_entry: Widget,
+    pub nix_search_entry: Widget,
+    pub nix_search_btn: Widget,
+    pub nix_search_status_lbl: Widget,
+    pub nix_search_sw: Widget,
+    pub nix_search_results_box: Widget,
+    pub bundle_tabs_box: Widget,
+    pub bundle_meta_lbl: Widget,
+    pub bundle_add_all_btn: Widget,
+    pub bundle_chips_host: Widget,
     pub count_lbl: Widget,
+    pub search_entry: Widget,
+    pub status_filter_btns: Vec<(String, Widget)>,
+    pub sort_btn: Widget,
+    pub select_toggle_btn: Widget,
+    pub remove_selected_btn: Widget,
+    pub prune_builtins_btn: Widget,
+    pub clear_all_btn: Widget,
+    pub issues_banner_box: Widget,
     pub list_box: Widget,
+    pub pending_rm_panel: Widget,
+    pub pending_rm_box: Widget,
+    pub builtin_host: Widget,
+    pub active_category: String,
+    pub status_filter: String,
+    pub sort_asc: bool,
+    pub selected: HashSet<String>,
+    pub verify_cache: HashMap<String, PackageVerifyInfo>,
+    pub verify_seq: u64,
+    pub verify_loading: bool,
+    pub search_seq: u64,
+    pub search_loading: bool,
+    pub last_search_query: String,
+    pub last_search_hits: Vec<PackageSearchHit>,
+    pub last_search_error: Option<String>,
+}
+
+impl Default for PackagesState {
+    fn default() -> Self {
+        Self {
+            summary_box: Widget::NULL,
+            rebuild_cta_btn: Widget::NULL,
+            verify_btn: Widget::NULL,
+            add_entry: Widget::NULL,
+            nix_search_entry: Widget::NULL,
+            nix_search_btn: Widget::NULL,
+            nix_search_status_lbl: Widget::NULL,
+            nix_search_sw: Widget::NULL,
+            nix_search_results_box: Widget::NULL,
+            bundle_tabs_box: Widget::NULL,
+            bundle_meta_lbl: Widget::NULL,
+            bundle_add_all_btn: Widget::NULL,
+            bundle_chips_host: Widget::NULL,
+            count_lbl: Widget::NULL,
+            search_entry: Widget::NULL,
+            status_filter_btns: Vec::new(),
+            sort_btn: Widget::NULL,
+            select_toggle_btn: Widget::NULL,
+            remove_selected_btn: Widget::NULL,
+            prune_builtins_btn: Widget::NULL,
+            clear_all_btn: Widget::NULL,
+            issues_banner_box: Widget::NULL,
+            list_box: Widget::NULL,
+            pending_rm_panel: Widget::NULL,
+            pending_rm_box: Widget::NULL,
+            builtin_host: Widget::NULL,
+            active_category: "cli".into(),
+            status_filter: "all".into(),
+            sort_asc: true,
+            selected: HashSet::new(),
+            verify_cache: HashMap::new(),
+            verify_seq: 0,
+            verify_loading: false,
+            search_seq: 0,
+            search_loading: false,
+            last_search_query: String::new(),
+            last_search_hits: Vec::new(),
+            last_search_error: None,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -865,7 +956,7 @@ fn build_main_window(app: *mut c_void, ctx: &UiContext) {
         (
             "DECLARATIVE STATE",
             &[
-                ("packages", "Packages", "package-x-generic-symbolic", "extraPackages software nix install add remove"),
+                ("packages", "Packages", "package-x-generic-symbolic", "extraPackages software nix install add remove search verify bundle catalog import export"),
                 ("persistence", "Persistence", "folder-symbolic", "persist ephemeral tmpfs bind mount preset"),
                 ("profiles", "Profiles & Features", "view-grid-symbolic", "desktop laptop gaming workstation server sched_ext performance"),
             ],
@@ -1279,6 +1370,7 @@ pub(crate) fn open_command_palette(ctx: &UiContext) {
 
     let quick_actions: Vec<(&'static str, &'static str, &'static str)> = vec![
         ("action:diag", "Run System Health Check", "ACTION · Diagnostics"),
+        ("action:pkg-verify", "Verify Declared Nix Packages", "ACTION · Packages"),
         ("action:sim", "Toggle Simulation (Dry-Run) Mode", "ACTION · Safety"),
         ("action:console", "Toggle Operation Output Console", "ACTION · Console"),
         ("action:refresh", "Refresh Active Workspace", "ACTION · Sync"),
@@ -1341,6 +1433,10 @@ pub(crate) fn open_command_palette(ctx: &UiContext) {
                         "action:diag" => {
                             switch_to_page(&ctx_go, "diagnostics");
                             trigger_async_diagnostics(&ctx_go, false, false, false, None);
+                        }
+                        "action:pkg-verify" => {
+                            switch_to_page(&ctx_go, "packages");
+                            trigger_async_package_verify(&ctx_go);
                         }
                         "action:sim" => {
                             let sw = ctx_go.state.borrow().dry_run_sw;
@@ -1641,6 +1737,18 @@ pub(crate) fn refresh_shell_chrome(ctx: &UiContext) {
             None
         },
     );
+
+    let pkg_doc = load_or_default_manifest(&cfg);
+    let declared_pkgs = list_packages(&pkg_doc);
+    let pkg_sync = compute_package_sync_for_config(&cfg, &pkg_doc);
+    let pkg_badge = if pkg_sync.has_baseline && pkg_sync.pending_count() > 0 {
+        Some((format!("Δ{}", pkg_sync.pending_count()), "warn"))
+    } else if !declared_pkgs.is_empty() {
+        Some((format!("{}", declared_pkgs.len()), ""))
+    } else {
+        None
+    };
+    set_nav_badge(ctx, "packages", pkg_badge);
 }
 
 pub(crate) fn set_nav_badge(ctx: &UiContext, page_id: &str, badge: Option<(String, &str)>) {
@@ -1841,6 +1949,108 @@ pub(crate) fn trigger_async_preflight(ctx: &UiContext, status_msg: Option<&str>)
             report,
             status_msg: msg_owned,
         });
+    });
+}
+
+pub(crate) fn trigger_async_package_search(ctx: &UiContext, query: String) {
+    let trimmed = query.trim().to_string();
+    if let Err(err) = build_search_nix_expr(&trimmed, 30) {
+        {
+            let mut st = ctx.state.borrow_mut();
+            st.packages.last_search_query = trimmed;
+            st.packages.last_search_hits.clear();
+            st.packages.last_search_error = Some(err.clone());
+        }
+        set_status(ctx, false, &err);
+        if ctx.state.borrow().active_page == "packages" {
+            pages_state::refresh_packages(ctx);
+        }
+        return;
+    }
+
+    let (cfg, tx, seq, search_btn, status_lbl) = {
+        let mut st = ctx.state.borrow_mut();
+        st.packages.search_seq = st.packages.search_seq.wrapping_add(1);
+        let seq = st.packages.search_seq;
+        st.packages.search_loading = true;
+        st.packages.last_search_query = trimmed.clone();
+        st.packages.last_search_error = None;
+        label_set_text(
+            st.console_lbl,
+            &format!("Searching locked nixpkgs for '{}'...", trimmed),
+        );
+        (
+            st.cfg.clone(),
+            st.async_tx.clone(),
+            seq,
+            st.packages.nix_search_btn,
+            st.packages.nix_search_status_lbl,
+        )
+    };
+    if !search_btn.is_null() {
+        set_sensitive(search_btn, false);
+    }
+    if !status_lbl.is_null() {
+        label_set_text(
+            status_lbl,
+            &format!("Searching locked nixpkgs for '{}'...", trimmed),
+        );
+    }
+
+    let query_bg = trimmed.clone();
+    std::thread::spawn(move || {
+        let result = search_nixpkgs(&cfg, &query_bg, 30);
+        let _ = tx.send(AsyncMsg::PackageSearchReady {
+            seq,
+            query: query_bg,
+            result,
+        });
+    });
+}
+
+pub(crate) fn trigger_async_package_verify(ctx: &UiContext) {
+    let (cfg, pkgs, already_loading) = {
+        let st = ctx.state.borrow();
+        let doc = load_or_default_manifest(&st.cfg);
+        (
+            st.cfg.clone(),
+            list_packages(&doc),
+            st.packages.verify_loading,
+        )
+    };
+    if already_loading {
+        return;
+    }
+    if pkgs.is_empty() {
+        ctx.state.borrow_mut().packages.verify_cache.clear();
+        set_status(ctx, true, "No declared extraPackages to verify.");
+        if ctx.state.borrow().active_page == "packages" {
+            pages_state::refresh_packages(ctx);
+        }
+        return;
+    }
+
+    let (tx, seq, verify_btn) = {
+        let mut st = ctx.state.borrow_mut();
+        st.packages.verify_seq = st.packages.verify_seq.wrapping_add(1);
+        let seq = st.packages.verify_seq;
+        st.packages.verify_loading = true;
+        label_set_text(
+            st.console_lbl,
+            &format!("Verifying {} declared package attribute(s)...", pkgs.len()),
+        );
+        (st.async_tx.clone(), seq, st.packages.verify_btn)
+    };
+    if !verify_btn.is_null() {
+        set_sensitive(verify_btn, false);
+    }
+    if ctx.state.borrow().active_page == "packages" {
+        pages_state::refresh_packages(ctx);
+    }
+
+    std::thread::spawn(move || {
+        let result = verify_declared_packages(&cfg, &pkgs);
+        let _ = tx.send(AsyncMsg::PackageVerifyReady { seq, result });
     });
 }
 
@@ -2115,6 +2325,127 @@ fn poll_workers(ctx: &UiContext) {
                             report.resource_profile.summary
                         ),
                     );
+                }
+            }
+            AsyncMsg::PackageSearchReady { seq, query, result } => {
+                let (stale, search_btn, active_page, console_lbl) = {
+                    let mut st = ctx.state.borrow_mut();
+                    if st.packages.search_seq != seq {
+                        (true, Widget::NULL, String::new(), Widget::NULL)
+                    } else {
+                        st.packages.search_loading = false;
+                        match &result {
+                            Ok(hits) => {
+                                st.packages.last_search_hits = hits.clone();
+                                st.packages.last_search_error = None;
+                            }
+                            Err(err) => {
+                                st.packages.last_search_hits.clear();
+                                st.packages.last_search_error = Some(err.clone());
+                            }
+                        }
+                        (
+                            false,
+                            st.packages.nix_search_btn,
+                            st.active_page.clone(),
+                            st.console_lbl,
+                        )
+                    }
+                };
+                if stale {
+                    continue;
+                }
+                if !search_btn.is_null() {
+                    set_sensitive(search_btn, true);
+                }
+                match result {
+                    Ok(hits) => {
+                        label_set_text(
+                            console_lbl,
+                            &format!("Nixpkgs search '{}': {} result(s)", query, hits.len()),
+                        );
+                    }
+                    Err(err) => {
+                        set_status(ctx, false, &err);
+                    }
+                }
+                if active_page == "packages" {
+                    pages_state::refresh_packages(ctx);
+                } else {
+                    ctx.state
+                        .borrow_mut()
+                        .dirty_pages
+                        .insert("packages".to_string());
+                }
+            }
+            AsyncMsg::PackageVerifyReady { seq, result } => {
+                let (stale, verify_btn, active_page) = {
+                    let mut st = ctx.state.borrow_mut();
+                    if st.packages.verify_seq != seq {
+                        (true, Widget::NULL, String::new())
+                    } else {
+                        st.packages.verify_loading = false;
+                        if let Ok(ref infos) = result {
+                            st.packages.verify_cache.clear();
+                            for info in infos {
+                                st.packages
+                                    .verify_cache
+                                    .insert(info.attr.clone(), info.clone());
+                            }
+                        }
+                        (false, st.packages.verify_btn, st.active_page.clone())
+                    }
+                };
+                if stale {
+                    continue;
+                }
+                if !verify_btn.is_null() {
+                    set_sensitive(verify_btn, true);
+                }
+                match result {
+                    Ok(infos) => {
+                        let total = infos.len();
+                        let issues = infos.iter().filter(|i| i.status.is_issue()).count();
+                        let unfree = infos
+                            .iter()
+                            .filter(|i| i.status == VerifyStatus::Verified && i.unfree)
+                            .count();
+                        if issues == 0 {
+                            set_status(
+                                ctx,
+                                true,
+                                &format!(
+                                    "Verified all {} declared package attribute(s) against locked nixpkgs{}.",
+                                    total,
+                                    if unfree > 0 {
+                                        format!(" ({} unfree)", unfree)
+                                    } else {
+                                        String::new()
+                                    }
+                                ),
+                            );
+                        } else {
+                            set_status(
+                                ctx,
+                                false,
+                                &format!(
+                                    "Package verification found {} issue(s) across {} attribute(s) — review badges below.",
+                                    issues, total
+                                ),
+                            );
+                        }
+                    }
+                    Err(err) => {
+                        set_status(ctx, false, &err);
+                    }
+                }
+                if active_page == "packages" {
+                    pages_state::refresh_packages(ctx);
+                } else {
+                    ctx.state
+                        .borrow_mut()
+                        .dirty_pages
+                        .insert("packages".to_string());
                 }
             }
         }
