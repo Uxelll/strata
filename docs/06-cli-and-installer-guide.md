@@ -22,7 +22,7 @@ StrataOS separates its native zero-external-crate Rust control plane into three 
 
 All state mutations acquire an exclusive `flock` on `/run/lock/strata.lock`, validate the resulting JSON against the Schema v2 contract before writing, create an atomic `.bak` backup, and write via `sync_all()` + atomic `rename()`:
 
-1. **Overview**: Live OS version, profile, palette, kernel track, persistence tier, current generation, snapshot count, Schema v2 validity badge, one-click template initialization when missing, and a live `manifest.json` vs `manifest.json.bak` diff viewer with backup restoration.
+1. **Overview**: Live OS version, profile, palette, kernel track, persistence tier, current generation, snapshot count, Schema v2 validity badge, one-click template initialization when missing, and a live desired `manifest.json` vs activated NixOS generation (`/run/current-system/etc/strata/activated-manifest.json`, with staged profile and `.bak` fallback) diff viewer with backup restoration.
 2. **System Lifecycle**:
    - **Single-Build Closure Preview & Activation**: Builds once into a temporary link, computes `nix store diff-closures`, presents a scrollable confirmation dialog, and activates (`switch` or `boot`) without redundant rebuilds.
    - **Flake Lockfile Management**: Inspects locked input revisions and ages in days, updates `flake.lock` with 5-backup rotation, and optionally commits to Git and rebuilds.

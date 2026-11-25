@@ -447,6 +447,23 @@ pub(super) fn refresh_themes(ctx: &UiContext) {
 
 // ── 9. Security, OpenSSH & Persistent Passwords ─────────────────────────────
 
+fn has_extra_user_ssh_keys(doc: &crate::json::JsonValue) -> bool {
+    doc.get("extraUsers")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter().any(|u| {
+                u.get("authorizedKeys")
+                    .and_then(|k| k.as_array())
+                    .map(|keys| {
+                        keys.iter()
+                            .any(|k| !k.as_str().unwrap_or("").trim().is_empty())
+                    })
+                    .unwrap_or(false)
+            })
+        })
+        .unwrap_or(false)
+}
+
 pub(super) fn build_page_security(stack: Widget, ctx: &UiContext) {
     let (sw, inner) = page_shell(
         ctx,
@@ -569,24 +586,9 @@ pub(super) fn build_page_security(stack: Widget, ctx: &UiContext) {
             };
             let doc = load_or_default_manifest(&cfg);
             let ss = get_security_status(&doc);
-            let has_extra_keys = doc
-                .get("extraUsers")
-                .and_then(|v| v.as_array())
-                .map(|arr| {
-                    arr.iter().any(|u| {
-                        u.get("authorizedKeys")
-                            .and_then(|k| k.as_array())
-                            .map(|keys| {
-                                keys.iter()
-                                    .any(|k| !k.as_str().unwrap_or("").trim().is_empty())
-                            })
-                            .unwrap_or(false)
-                    })
-                })
-                .unwrap_or(false);
             set_visible(
                 banner,
-                ssh_on && !pw_on && ss.authorized_keys.is_empty() && !has_extra_keys,
+                ssh_on && !pw_on && ss.authorized_keys.is_empty() && !has_extra_user_ssh_keys(&doc),
             );
         }
     };
@@ -690,7 +692,7 @@ pub(super) fn refresh_security(ctx: &UiContext) {
     switch_set(pw_sw, ss.password_authentication);
     set_visible(
         banner,
-        ss.ssh_enable && !ss.password_authentication && ss.authorized_keys.is_empty(),
+        ss.ssh_enable && !ss.password_authentication && ss.authorized_keys.is_empty() && !has_extra_user_ssh_keys(&doc),
     );
 
     if get_editable_text(pw_user_e).trim().is_empty() {

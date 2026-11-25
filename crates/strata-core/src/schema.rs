@@ -6,6 +6,7 @@ use crate::contract::{
     preseed_allowed_keys, profiles, reserved_usernames, schedulers, virt_types,
 };
 use crate::json::JsonValue;
+use std::collections::BTreeSet;
 
 pub const DSCP_MODES: &[&str] = &["ef", "cs5", "cs6"];
 pub const DESKTOP_MOTION_PROFILES: &[&str] = &["standard", "reduced-motion"];
@@ -147,16 +148,23 @@ pub fn is_valid_pci_bus_id(s: &str) -> bool {
 }
 
 pub fn is_valid_ssh_key(s: &str) -> bool {
-    if s.is_empty() || s.contains('\n') || s.contains('\r') {
+    if s.is_empty()
+        || s.contains('\n')
+        || s.contains('\r')
+        || s.as_bytes()
+            .first()
+            .map(|b| b.is_ascii_whitespace())
+            .unwrap_or(true)
+    {
         return false;
     }
-    let mut parts = s.split_whitespace();
-    let Some(key_type) = parts.next() else {
+    let Some((key_type, rest)) = s.split_once(' ') else {
         return false;
     };
-    let Some(blob) = parts.next() else {
-        return false;
-    };
+    let blob = rest
+        .split(|c: char| c == ' ' || c == '\t')
+        .next()
+        .unwrap_or("");
     let valid_type = matches!(
         key_type,
         "ssh-ed25519"
@@ -174,20 +182,25 @@ pub fn is_valid_ssh_key(s: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/' || b == b'=')
 }
 
+fn parse_strict_port(seg: &str) -> Option<u32> {
+    if seg.is_empty() || seg.starts_with('0') || !seg.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let port = seg.parse::<u32>().ok()?;
+    (1..=65535).contains(&port).then_some(port)
+}
+
 pub fn is_valid_port_spec(s: &str) -> bool {
     if let Some((lo_s, hi_s)) = s.split_once('-') {
-        let Ok(lo) = lo_s.parse::<u32>() else {
+        let Some(lo) = parse_strict_port(lo_s) else {
             return false;
         };
-        let Ok(hi) = hi_s.parse::<u32>() else {
+        let Some(hi) = parse_strict_port(hi_s) else {
             return false;
         };
-        (1..=65535).contains(&lo) && (1..=65535).contains(&hi) && lo <= hi
+        lo <= hi
     } else {
-        let Ok(p) = s.parse::<u32>() else {
-            return false;
-        };
-        (1..=65535).contains(&p)
+        parse_strict_port(s).is_some()
     }
 }
 
@@ -604,12 +617,17 @@ pub fn validate_manifest(doc: &JsonValue) -> Result<(), Vec<String>> {
     }
 
     for kf in ["layout", "variant", "options"] {
-        if let Some(s) = doc.get_path(&["keyboard", kf]).and_then(|v| v.as_str()) {
-            if s.contains('"') || s.contains('\'') || s.contains('\\') || s.contains('\n') {
-                errors.push(format!(
-                    "keyboard.{} must not contain quotes, backslashes, or newlines",
-                    kf
-                ));
+        if let Some(val) = doc.get_path(&["keyboard", kf]) {
+            match val.as_str() {
+                Some(s) => {
+                    if s.contains('"') || s.contains('\'') || s.contains('\\') || s.contains('\n') {
+                        errors.push(format!(
+                            "keyboard.{} must not contain quotes, backslashes, or newlines",
+                            kf
+                        ));
+                    }
+                }
+                None => errors.push(format!("keyboard.{} must be a string", kf)),
             }
         }
     }
@@ -641,20 +659,26 @@ pub fn validate_manifest(doc: &JsonValue) -> Result<(), Vec<String>> {
                 if !out_ok {
                     errors.push("desktop.monitors[].output must be a non-empty connector name".into());
                 }
-                if let Some(vrr) = mon.get("vrr").and_then(|v| v.as_str()) {
-                    if !VRR_MODES.contains(&vrr) {
-                        errors.push(format!(
-                            "desktop.monitors[].vrr must be one of: {}",
-                            VRR_MODES.join(", ")
-                        ));
+                if let Some(vrr_val) = mon.get("vrr") {
+                    if !matches!(vrr_val, JsonValue::Null) {
+                        match vrr_val.as_str() {
+                            Some(vrr) if VRR_MODES.contains(&vrr) => {}
+                            _ => errors.push(format!(
+                                "desktop.monitors[].vrr must be one of: {}",
+                                VRR_MODES.join(", ")
+                            )),
+                        }
                     }
                 }
-                if let Some(rot) = mon.get("rotation").and_then(|v| v.as_str()) {
-                    if !ROTATIONS.contains(&rot) {
-                        errors.push(format!(
-                            "desktop.monitors[].rotation must be one of: {}",
-                            ROTATIONS.join(", ")
-                        ));
+                if let Some(rot_val) = mon.get("rotation") {
+                    if !matches!(rot_val, JsonValue::Null) {
+                        match rot_val.as_str() {
+                            Some(rot) if ROTATIONS.contains(&rot) => {}
+                            _ => errors.push(format!(
+                                "desktop.monitors[].rotation must be one of: {}",
+                                ROTATIONS.join(", ")
+                            )),
+                        }
                     }
                 }
             }
@@ -663,11 +687,22 @@ pub fn validate_manifest(doc: &JsonValue) -> Result<(), Vec<String>> {
         }
     }
 
+    let mut seen_users: BTreeSet<String> = BTreeSet::new();
+    if let Some(primary) = doc.get("username").and_then(|v| v.as_str()) {
+        seen_users.insert(primary.to_string());
+    }
     if let Some(users_val) = doc.get("extraUsers") {
         if let Some(arr) = users_val.as_array() {
             for u in arr {
                 match u.get("username").and_then(|v| v.as_str()) {
-                    Some(s) if is_valid_username(s) => {}
+                    Some(s) if is_valid_username(s) => {
+                        if !seen_users.insert(s.to_string()) {
+                            errors.push(format!(
+                                "duplicate username '{}' across username and extraUsers",
+                                s
+                            ));
+                        }
+                    }
                     Some(s) if reserved_usernames().contains(&s) => {
                         errors.push(format!("extraUsers username '{}' is a reserved system account", s));
                     }
@@ -890,5 +925,38 @@ mod tests {
         )
         .unwrap();
         assert_eq!(validate_manifest(&qos_off), Ok(()));
+    }
+
+    #[test]
+    fn test_duplicate_users_strict_ports_ssh_keys_and_scalar_types() {
+        assert!(!is_valid_port_spec("+80"));
+        assert!(!is_valid_port_spec("080"));
+        assert!(!is_valid_port_spec("0"));
+        assert!(!is_valid_port_spec("80-090"));
+        assert!(is_valid_port_spec("80-443"));
+
+        assert!(!is_valid_ssh_key("  ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGb4 user@host"));
+        assert!(!is_valid_ssh_key("ssh-ed25519  AAAAC3NzaC1lZDI1NTE5AAAAIGb4 user@host"));
+        assert!(is_valid_ssh_key("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGb4 user@host"));
+
+        let bad = JsonValue::parse(
+            r#"{
+              "schemaVersion": 2,
+              "hostname": "strata",
+              "username": "alice",
+              "storage": { "disk": "/dev/vda" },
+              "keyboard": { "layout": 42 },
+              "desktop": { "monitors": [{ "output": "DP-1", "vrr": true }] },
+              "extraUsers": [
+                { "username": "alice", "authorizedKeys": ["bad-key"] }
+              ]
+            }"#,
+        )
+        .unwrap();
+        let errs = validate_manifest(&bad).unwrap_err();
+        assert!(errs.iter().any(|e| e.contains("keyboard.layout")));
+        assert!(errs.iter().any(|e| e.contains("monitors[].vrr")));
+        assert!(errs.iter().any(|e| e.contains("duplicate username 'alice'")));
+        assert!(errs.iter().any(|e| e.contains("extraUsers[].authorizedKeys")));
     }
 }

@@ -1,7 +1,7 @@
 //! System Workspaces: 1. Overview & State Pipeline, 2. System Lifecycle, 3. Diagnostics & Drift Auditor.
 
 use super::{
-    add_stack_page, page_shell, responsive_row, run_async_save, section_header_row, set_status,
+    add_stack_page, page_shell, responsive_row, run_async_save, section_header_row,
     spawn_background_task, switch_to_page, trigger_async_diagnostics, two_col_split, UiContext,
     WorkerMsg,
 };
@@ -1028,5 +1028,4 @@ pub(super) fn render_diagnostics_report(ctx: &UiContext, rep: &DiagnosticsReport
             box_append(sugg_box, row);
         }
     }
-    let _ = set_status;
 }

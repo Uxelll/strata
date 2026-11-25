@@ -1334,7 +1334,7 @@ fn copy_if_exists(src: &Path, dst: &Path) {
         if let Some(parent) = dst.parent() {
             let _ = fs::create_dir_all(parent);
         }
-        if dst.exists() {
+        if fs::symlink_metadata(dst).is_ok() {
             let _ = fs::remove_file(dst);
         }
         if fs::copy(src, dst).is_ok() {
@@ -1395,6 +1395,27 @@ mod tests {
 
     #[test]
     fn test_apply_theme_copies_assets_and_persists() {
+        struct EnvGuard {
+            orig_home: Option<String>,
+            orig_themes: Option<String>,
+        }
+        impl Drop for EnvGuard {
+            fn drop(&mut self) {
+                match &self.orig_home {
+                    Some(v) => env::set_var("HOME", v),
+                    None => env::remove_var("HOME"),
+                }
+                match &self.orig_themes {
+                    Some(v) => env::set_var("STRATA_THEMES_DIR", v),
+                    None => env::remove_var("STRATA_THEMES_DIR"),
+                }
+            }
+        }
+        let _env_guard = EnvGuard {
+            orig_home: env::var("HOME").ok(),
+            orig_themes: env::var("STRATA_THEMES_DIR").ok(),
+        };
+
         let dir = env::temp_dir().join(format!("strata-theme-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let mock_themes = dir.join("themes/alabaster-ink");

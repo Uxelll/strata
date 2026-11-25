@@ -214,6 +214,14 @@ pub(super) fn build_page_snapshots(stack: Widget, ctx: &UiContext) {
             )
         };
         let clean_rel = rel.trim().trim_start_matches('/').to_string();
+        if s_name.trim().is_empty() || clean_rel.is_empty() {
+            set_status(
+                &ctx_rs,
+                false,
+                "Select a snapshot and enter a relative path inside /persist before restoring.",
+            );
+            return;
+        }
         let detail = format!(
             "Source:      {}/{}/{}\nDestination: {}/{}\nMethod:      Btrfs CoW reflink copy",
             snapshot_dir(&cfg).display(),
@@ -291,7 +299,7 @@ pub(super) fn refresh_snapshots(ctx: &UiContext) {
     }
 }
 
-// ── 11. Configuration Studio (Guided Setup, Raw Manifest, 4-Layer Config) ───
+// ── 11. Configuration Studio (Guided Setup, Raw Manifest, 3-Layer Config) ───
 
 pub(super) fn build_page_settings_config(stack: Widget, ctx: &UiContext) {
     let (page, inner) = page_shell_fill(
@@ -953,6 +961,7 @@ pub(super) fn build_page_installer(stack: Widget, ctx: &UiContext) {
 
     let ctx_pf = ctx.clone();
     connect_clicked(pf_refresh_btn, move || {
+        ctx_pf.state.borrow_mut().installer.preseed_imported = false;
         trigger_async_preflight(&ctx_pf, Some("Re-scanned system hardware and block devices."));
     });
 
@@ -1000,6 +1009,7 @@ pub(super) fn build_page_installer(stack: Widget, ctx: &UiContext) {
                         st.installer.pw_hash_cache = loaded.password_hash.clone();
                         st.installer.gpus_cache = loaded.gpus.clone();
                         st.installer.prime_cache = loaded.prime.clone();
+                        st.installer.preseed_imported = true;
                         st.installer.form.as_ref().map(|f| {
                             (
                                 f.disk,
@@ -1250,8 +1260,10 @@ pub(super) fn build_page_installer(stack: Widget, ctx: &UiContext) {
 pub(super) fn render_installer_preflight(ctx: &UiContext, pf: &PreflightReport) {
     let (pf_box, disks_box, disk_entry) = {
         let mut st = ctx.state.borrow_mut();
-        st.installer.gpus_cache = pf.gpus.clone();
-        st.installer.prime_cache = pf.prime.clone();
+        if !st.installer.preseed_imported {
+            st.installer.gpus_cache = pf.gpus.clone();
+            st.installer.prime_cache = pf.prime.clone();
+        }
         let d_entry = st
             .installer
             .form

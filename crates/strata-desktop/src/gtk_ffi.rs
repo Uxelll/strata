@@ -253,6 +253,7 @@ extern "C" {
         end: *mut GtkTextIter,
     );
     pub fn gtk_text_buffer_get_insert(buffer: *mut c_void) -> *mut c_void;
+    pub fn gtk_text_buffer_place_cursor(buffer: *mut c_void, where_iter: *const GtkTextIter);
     pub fn gtk_text_buffer_insert(
         buffer: *mut c_void,
         iter: *mut GtkTextIter,
@@ -953,6 +954,9 @@ pub fn text_view_append_chunk_bounded(tv: Widget, chunk: &str, max_lines: i32) {
                 gtk_text_buffer_delete(buf, &mut start, &mut cut);
             }
         }
+        let mut end_iter = GtkTextIter::default();
+        gtk_text_buffer_get_end_iter(buf, &mut end_iter);
+        gtk_text_buffer_place_cursor(buf, &end_iter);
         let mark = gtk_text_buffer_get_insert(buf);
         gtk_text_view_scroll_mark_onscreen(tv, mark);
     }

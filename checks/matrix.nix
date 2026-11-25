@@ -44,6 +44,10 @@ let
     { storage.disk = "/dev/vda"; persistence.user.files = [ ".config" ]; }
     # 12. System directory overlapping built-in system file (/etc/machine-id)
     { storage.disk = "/dev/vda"; persistence.directories = [ "/etc/machine-id" ]; }
+    # 13. Duplicate username across primary username and extraUsers
+    { username = "user"; storage.disk = "/dev/vda"; extraUsers = [ { username = "user"; } ]; }
+    # 14. Leading-zero UDP port spec in QoS (would fail lib.toInt without regex guard)
+    { storage.disk = "/dev/vda"; network.qos = { enable = true; udpPorts = [ "080" ]; }; }
   ];
 
   checkPositive = idx: strata:
@@ -68,5 +72,5 @@ let
 in
 assert lib.all (x: x) assertions;
 pkgs.runCommandLocal "check-strata-matrix" { } ''
-  echo "PASS: 10-profile positive matrix and 12 negative contract assertions verified." > "$out"
+  echo "PASS: 10-profile positive matrix and 14 negative contract assertions verified." > "$out"
 ''

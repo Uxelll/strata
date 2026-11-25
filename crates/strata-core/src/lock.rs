@@ -16,6 +16,7 @@ const LOCK_EX: i32 = 2;
 const LOCK_NB: i32 = 4;
 const LOCK_UN: i32 = 8;
 const W_OK: i32 = 2;
+const O_NOFOLLOW: i32 = 0x20000;
 
 extern "C" {
     fn flock(fd: i32, operation: i32) -> i32;
@@ -262,6 +263,7 @@ impl FileLock {
             .create(true)
             .read(true)
             .write(true)
+            .custom_flags(O_NOFOLLOW)
             .open(path)
             .map_err(|e| format!("failed to open lock file {}: {}", path.display(), e))?;
         let flags = if non_blocking { LOCK_EX | LOCK_NB } else { LOCK_EX };
@@ -290,6 +292,7 @@ impl FileLock {
                 .create(true)
                 .read(true)
                 .write(true)
+                .custom_flags(O_NOFOLLOW)
                 .open(p)
         };
 
@@ -387,11 +390,14 @@ pub fn run_priv_op(op: &str, args: &[&str], stdin_data: Option<&[u8]>) -> Result
         .spawn()
         .map_err(|e| format!("failed to launch privileged helper for '{}': {}", op, e))?;
 
+    let mut write_err: Option<io::Error> = None;
     if let Some(data) = stdin_data {
         if let Some(mut stdin) = child.stdin.take() {
-            stdin
-                .write_all(data)
-                .map_err(|e| format!("failed to write to privileged helper stdin: {}", e))?;
+            if let Err(e) = stdin.write_all(data) {
+                if e.kind() != io::ErrorKind::BrokenPipe {
+                    write_err = Some(e);
+                }
+            }
         }
     }
 
@@ -399,6 +405,9 @@ pub fn run_priv_op(op: &str, args: &[&str], stdin_data: Option<&[u8]>) -> Result
         .wait_with_output()
         .map_err(|e| format!("failed to wait for privileged helper '{}': {}", op, e))?;
     if out.status.success() {
+        if let Some(e) = write_err {
+            return Err(format!("failed to write to privileged helper stdin: {}", e));
+        }
         Ok(String::from_utf8_lossy(&out.stdout).to_string())
     } else {
         let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
@@ -407,6 +416,8 @@ pub fn run_priv_op(op: &str, args: &[&str], stdin_data: Option<&[u8]>) -> Result
             stderr
         } else if !stdout.is_empty() {
             stdout
+        } else if let Some(e) = write_err {
+            format!("exit status {} ({})", out.status, e)
         } else {
             format!("exit status {}", out.status)
         };

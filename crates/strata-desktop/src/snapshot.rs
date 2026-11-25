@@ -23,7 +23,7 @@ pub fn list_snapshots(cfg: &AppConfig) -> Vec<SnapshotItem> {
     let Ok(entries) = fs::read_dir(&dir) else {
         return Vec::new();
     };
-    let mut items: Vec<SnapshotItem> = entries
+    let mut items: Vec<(SystemTime, SnapshotItem)> = entries
         .filter_map(|e| e.ok())
         .filter(|e| {
             e.file_type()
@@ -32,14 +32,21 @@ pub fn list_snapshots(cfg: &AppConfig) -> Vec<SnapshotItem> {
         })
         .filter_map(|e| {
             let name = e.file_name().into_string().ok()?;
-            Some(SnapshotItem {
-                full_path: e.path(),
-                name,
-            })
+            let full_path = e.path();
+            let mtime = fs::symlink_metadata(&full_path)
+                .and_then(|m| m.modified())
+                .unwrap_or(UNIX_EPOCH);
+            Some((
+                mtime,
+                SnapshotItem {
+                    full_path,
+                    name,
+                },
+            ))
         })
         .collect();
-    items.sort_by(|a, b| a.name.cmp(&b.name));
-    items
+    items.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.name.cmp(&b.1.name)));
+    items.into_iter().map(|(_, item)| item).collect()
 }
 
 pub fn create_snapshot(cfg: &AppConfig, label: &str) -> Result<String, String> {
@@ -61,7 +68,7 @@ pub fn create_snapshot(cfg: &AppConfig, label: &str) -> Result<String, String> {
         .map(|d| d.as_secs())
         .unwrap_or(0);
     let name = format!("{}-{}", clean_label, ts);
-    let dest = snapshot_dir(cfg).join(&name);
+    let mut dest = snapshot_dir(cfg).join(&name);
 
     if cfg.dry_run.value {
         return Ok(format!(
@@ -81,6 +88,23 @@ pub fn create_snapshot(cfg: &AppConfig, label: &str) -> Result<String, String> {
     }
 
     ensure_dir_exists(&snapshot_dir(cfg))?;
+    if fs::symlink_metadata(&dest).is_ok() {
+        let snap_dir = snapshot_dir(cfg);
+        let mut chosen = None;
+        for suffix in 1..=99u32 {
+            let cand = snap_dir.join(format!("{}-{}-{}", clean_label, ts, suffix));
+            if fs::symlink_metadata(&cand).is_err() {
+                chosen = Some(cand);
+                break;
+            }
+        }
+        dest = chosen.ok_or_else(|| {
+            format!(
+                "snapshot name collision at {} (wait 1s or choose a different label)",
+                dest.display()
+            )
+        })?;
+    }
     let mut cmd = privileged_command("btrfs");
     cmd.args(["subvolume", "snapshot", "-r", "--"])
         .arg(&cfg.persist_root.value)
@@ -167,6 +191,37 @@ fn ensure_no_symlink_components(base: &Path, rel: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn ensure_subtree_has_no_symlinks(root: &Path) -> Result<(), String> {
+    let meta = match fs::symlink_metadata(root) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => {
+            return Err(format!(
+                "failed to inspect destination '{}' for symlinks: {}",
+                root.display(),
+                e
+            ))
+        }
+    };
+    if meta.file_type().is_symlink() {
+        return Err(format!(
+            "refusing to traverse or overwrite symlink '{}'",
+            root.display()
+        ));
+    }
+    if meta.file_type().is_dir() {
+        let entries = fs::read_dir(root)
+            .map_err(|e| format!("failed to scan directory '{}': {}", root.display(), e))?;
+        for entry in entries {
+            let entry = entry.map_err(|e| {
+                format!("failed to read entry in '{}': {}", root.display(), e)
+            })?;
+            ensure_subtree_has_no_symlinks(&entry.path())?;
+        }
+    }
+    Ok(())
+}
+
 pub fn restore_snapshot_path(
     cfg: &AppConfig,
     snapshot_name: &str,
@@ -198,6 +253,12 @@ pub fn restore_snapshot_path(
         return Err("provide a valid relative path inside /persist (e.g. homes/user/.config)".into());
     }
     let rel = Path::new(clean);
+    if matches!(
+        rel.components().next(),
+        Some(Component::Normal(first)) if first.to_str() == Some(".snapshots")
+    ) {
+        return Err("refusing to restore over '.snapshots' management directory".into());
+    }
     let src = snap_path.join(rel);
     let dst = cfg.persist_root.value.join(rel);
     if cfg.dry_run.value {
@@ -209,7 +270,8 @@ pub fn restore_snapshot_path(
     }
     ensure_no_symlink_components(&snap_path, rel)?;
     ensure_no_symlink_components(&cfg.persist_root.value, rel)?;
-    if !src.exists() {
+    ensure_subtree_has_no_symlinks(&dst)?;
+    if fs::symlink_metadata(&src).is_err() {
         return Err(format!(
             "source path '{}' does not exist inside snapshot '{}'",
             src.display(),
@@ -238,7 +300,7 @@ pub fn restore_snapshot_path(
         Command::new("cp")
     };
     let out = cp_cmd
-        .args(["-a", "-T", "--reflink=auto", "--"])
+        .args(["-a", "-T", "--remove-destination", "--reflink=auto", "--"])
         .arg(&src)
         .arg(&dst)
         .output()
@@ -285,8 +347,50 @@ mod tests {
 
         assert!(restore_snapshot_path(&cfg, ".", "homes/alice/file.txt").is_err());
         assert!(restore_snapshot_path(&cfg, "snap1", "../escape").is_err());
+        assert!(restore_snapshot_path(&cfg, "snap1", ".snapshots").is_err());
+        assert!(restore_snapshot_path(&cfg, "snap1", ".snapshots/snap1").is_err());
         let err = restore_snapshot_path(&cfg, "snap1", "homes/alice/file.txt").unwrap_err();
         assert!(err.contains("symlink"), "expected symlink error, got: {}", err);
+
+        // Nested pre-existing symlink inside destination subtree must also be rejected
+        fs::create_dir_all(snap.join("homes/bob/.config")).unwrap();
+        fs::write(snap.join("homes/bob/.config/app.conf"), "hi").unwrap();
+        fs::create_dir_all(persist.join("homes/bob/.config")).unwrap();
+        std::os::unix::fs::symlink("/etc", persist.join("homes/bob/.config/sub")).unwrap();
+        let nested_err = restore_snapshot_path(&cfg, "snap1", "homes/bob/.config").unwrap_err();
+        assert!(nested_err.contains("symlink"), "expected nested symlink error, got: {}", nested_err);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_snapshots_sort_and_prune_chronologically() {
+        let dir = std::env::temp_dir().join(format!("strata-snap-chrono-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let persist = dir.join("persist");
+        let newer = persist.join(".snapshots/auto-20261125");
+        let older = persist.join(".snapshots/z-old-1");
+        fs::create_dir_all(&newer).unwrap();
+        fs::create_dir_all(&older).unwrap();
+
+        assert!(Command::new("touch").args(["-t", "202501010000"]).arg(&older).status().unwrap().success());
+        assert!(Command::new("touch").args(["-t", "202601010000"]).arg(&newer).status().unwrap().success());
+
+        let overrides = ConfigOverrides {
+            flake_dir: Some(dir.clone()),
+            manifest_path: Some(dir.join("manifest.json")),
+            persist_root: Some(persist.clone()),
+            lock_file: Some(dir.join("strata.lock")),
+            dry_run: Some(true),
+            ..Default::default()
+        };
+        let cfg = AppConfig::resolve_with_env(&overrides, &BTreeMap::new()).unwrap();
+        let listed: Vec<String> = list_snapshots(&cfg).into_iter().map(|s| s.name).collect();
+        assert_eq!(listed, vec!["z-old-1".to_string(), "auto-20261125".to_string()]);
+
+        let pruned = prune_snapshots(&cfg, 1).unwrap();
+        assert!(pruned.contains("z-old-1"), "expected oldest snapshot pruned, got: {}", pruned);
+        assert!(!pruned.contains("auto-20261125"), "must not prune newest snapshot: {}", pruned);
 
         let _ = fs::remove_dir_all(&dir);
     }

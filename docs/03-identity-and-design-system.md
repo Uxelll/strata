@@ -32,7 +32,6 @@
 
 ```mermaid
 flowchart LR
-    Pool["Palette Pool\n(20 Hue Families x 7 Steps\n+ 24 Neutrals)"]
     Themes["7 Semantic Base24 Themes\n(modules/design/themes.nix)"]
     Audit["Automated WCAG 2.1 Auditor\n(scripts/design-audit.py)"]
     Compiler["Pure-Nix Zero-IFD Compiler\n(modules/design/assets.nix)"]
@@ -46,7 +45,6 @@ flowchart LR
         SVG["4K Vector Wallpapers (.svg)"]
     end
 
-    Pool --> Themes
     Themes --> Audit
     Themes --> Compiler
     Compiler --> KDE

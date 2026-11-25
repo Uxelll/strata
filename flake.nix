@@ -169,6 +169,8 @@
           rustc
           cargo
           gcc
+          gtk4
+          glib
           shellcheck
           jq
           mkpasswd

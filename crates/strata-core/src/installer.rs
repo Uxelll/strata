@@ -22,7 +22,7 @@ use crate::schema::{
 use crate::ProgressEvent;
 use std::env;
 use std::fs::{self, File, OpenOptions};
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::unix::fs::{chown, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -170,7 +170,7 @@ impl InstallerWizardState {
     pub fn validate(&self, mounts_content: &str, enforce_live_disk: bool) -> Result<(), Vec<String>> {
         let mut errs = Vec::new();
         let disk = self.disk.trim();
-        if !is_whole_disk_path(disk) {
+        if !is_whole_disk_target(disk) {
             errs.push(format!(
                 "Target disk '{}' must be a whole-disk block device (not a partition or loop device).",
                 disk
@@ -179,6 +179,12 @@ impl InstallerWizardState {
             errs.push(format!(
                 "Safety guard: '{}' backs the running system or live media and cannot be erased.",
                 disk
+            ));
+        }
+        if enforce_live_disk && self.target_root != Path::new("/mnt") {
+            errs.push(format!(
+                "Live Disko installation requires target mount root '/mnt' (got '{}'; custom paths are only for dry-run staging or target repair).",
+                self.target_root.display()
             ));
         }
 
@@ -192,12 +198,13 @@ impl InstallerWizardState {
             errs.push("Username must start with a lowercase letter/underscore and contain only a-z, 0-9, '_', '-'.".into());
         }
 
-        if self.password_hash.trim().is_empty() {
-            if self.password.is_empty() {
-                errs.push("A user login password is required to prevent account lockout.".into());
-            } else if self.password != self.password_confirm {
+        let has_usable_hash = !self.password_hash.trim().is_empty() && self.password_hash.trim() != "!";
+        if !self.password.is_empty() {
+            if self.password != self.password_confirm {
                 errs.push("User login passwords do not match.".into());
             }
+        } else if !has_usable_hash {
+            errs.push("A user login password is required to prevent account lockout.".into());
         }
 
         if self.encryption {
@@ -237,10 +244,10 @@ impl InstallerWizardState {
     }
 
     pub fn to_preseed_doc(&self) -> Result<JsonValue, Vec<String>> {
-        let pw_hash = if !self.password_hash.trim().is_empty() && self.password_hash.trim() != "!" {
-            self.password_hash.trim().to_string()
-        } else if !self.password.is_empty() {
+        let pw_hash = if !self.password.is_empty() {
             hash_password(&self.password).map_err(|e| vec![e])?
+        } else if !self.password_hash.trim().is_empty() && self.password_hash.trim() != "!" {
+            self.password_hash.trim().to_string()
         } else {
             return Err(vec!["User password or passwordHash is required.".into()]);
         };
@@ -361,6 +368,11 @@ impl InstallerWizardState {
             .unwrap_or_default();
         let prime = norm.get_path(&["hardware", "prime"]).cloned();
 
+        let use_login_pw_for_luks = if password.is_empty() && !password_hash.is_empty() {
+            false
+        } else {
+            luks_password.is_empty() || luks_password == password
+        };
         let st = Self {
             disk: norm
                 .get_path(&["storage", "disk"])
@@ -377,7 +389,7 @@ impl InstallerWizardState {
                 .and_then(|v| v.as_str())
                 .unwrap_or("user")
                 .to_string(),
-            use_login_pw_for_luks: luks_password.is_empty() || luks_password == password,
+            use_login_pw_for_luks,
             password_confirm: password.clone(),
             password,
             password_hash,
@@ -477,17 +489,7 @@ pub fn run_preflight(cfg: &AppConfig) -> PreflightReport {
 /// NixOS system tools) and `NIX_CONFIG` enables `nix-command` and `flakes` automatically.
 pub fn ensure_installer_runtime_env() {
     let mut path_parts: Vec<String> = Vec::new();
-    if let Some(baked) = option_env!("STRATA_RUNTIME_PATH") {
-        if !baked.is_empty() {
-            path_parts.push(baked.to_string());
-        }
-    }
-    if let Ok(existing) = env::var("PATH") {
-        if !existing.is_empty() {
-            path_parts.push(existing);
-        }
-    }
-    for extra in [
+    let trusted_dirs = [
         "/run/wrappers/bin",
         "/run/current-system/sw/bin",
         "/nix/var/nix/profiles/default/bin",
@@ -496,9 +498,36 @@ pub fn ensure_installer_runtime_env() {
         "/usr/bin",
         "/sbin",
         "/bin",
-    ] {
-        if !path_parts.iter().any(|p| p.split(':').any(|seg| seg == extra)) {
-            path_parts.push(extra.to_string());
+    ];
+    let append_unique_dir = |parts: &mut Vec<String>, seg: &str| {
+        if !seg.is_empty() && !parts.iter().any(|p| p.split(':').any(|x| x == seg)) {
+            parts.push(seg.to_string());
+        }
+    };
+    if let Some(baked) = option_env!("STRATA_RUNTIME_PATH") {
+        if !baked.is_empty() {
+            path_parts.push(baked.to_string());
+        }
+    }
+    if is_root() {
+        for dir in trusted_dirs {
+            append_unique_dir(&mut path_parts, dir);
+        }
+        if let Ok(existing) = env::var("PATH") {
+            for seg in existing.split(':') {
+                if seg.starts_with('/') {
+                    append_unique_dir(&mut path_parts, seg);
+                }
+            }
+        }
+    } else {
+        if let Ok(existing) = env::var("PATH") {
+            if !existing.is_empty() {
+                path_parts.push(existing);
+            }
+        }
+        for extra in trusted_dirs {
+            append_unique_dir(&mut path_parts, extra);
         }
     }
     env::set_var("PATH", path_parts.join(":"));
@@ -607,6 +636,11 @@ pub fn is_whole_disk_path(disk: &str) -> bool {
     {
         return false;
     }
+    if let Some((_, part)) = name.rsplit_once("-part") {
+        if !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()) {
+            return false;
+        }
+    }
     if (name.starts_with("nvme") || name.starts_with("mmcblk")) && name.contains('p') {
         let after_n = name.rsplit_once('p').map(|(_, s)| s).unwrap_or("");
         if !after_n.is_empty() && after_n.bytes().all(|b| b.is_ascii_digit()) {
@@ -622,6 +656,24 @@ pub fn is_whole_disk_path(disk: &str) -> bool {
         return false;
     }
     true
+}
+
+fn is_whole_disk_resolved(raw: &str, canonical: Option<&str>) -> bool {
+    if !is_whole_disk_path(raw) {
+        return false;
+    }
+    match canonical {
+        Some(canon) => is_whole_disk_path(canon),
+        None => true,
+    }
+}
+
+pub fn is_whole_disk_target(disk: &str) -> bool {
+    if !is_whole_disk_path(disk) {
+        return false;
+    }
+    let canon = fs::canonicalize(disk).ok().map(|p| p.display().to_string());
+    is_whole_disk_resolved(disk, canon.as_deref())
 }
 
 pub fn dev_belongs_to_disk(dev: &str, disk: &str) -> bool {
@@ -676,6 +728,8 @@ fn collect_backing_dev_paths(dev: &str, visited: &mut Vec<String>, out: &mut Vec
 pub fn is_live_or_backing_disk(disk: &str, mounts_content: &str) -> bool {
     let protected_mounts = [
         "/",
+        "/boot",
+        "/persist",
         "/iso",
         "/nix",
         "/nix/store",
@@ -684,6 +738,13 @@ pub fn is_live_or_backing_disk(disk: &str, mounts_content: &str) -> bool {
         "/run/archiso/bootmnt",
         "/Ventoy",
     ];
+    let mut disk_aliases = vec![disk.to_string()];
+    if let Ok(canon) = fs::canonicalize(disk) {
+        let canon_str = canon.display().to_string();
+        if canon_str != disk {
+            disk_aliases.push(canon_str);
+        }
+    }
     for line in mounts_content.lines() {
         let mut parts = line.split_whitespace();
         let Some(dev) = parts.next() else { continue };
@@ -694,7 +755,10 @@ pub fn is_live_or_backing_disk(disk: &str, mounts_content: &str) -> bool {
         let mut candidates = Vec::new();
         let mut visited = Vec::new();
         collect_backing_dev_paths(dev, &mut visited, &mut candidates);
-        if candidates.iter().any(|cand| dev_belongs_to_disk(cand, disk)) {
+        if candidates
+            .iter()
+            .any(|cand| disk_aliases.iter().any(|alias| dev_belongs_to_disk(cand, alias)))
+        {
             return true;
         }
     }
@@ -1369,6 +1433,13 @@ pub fn execute_install_pipeline(
         ));
     }
 
+    if target_root != Path::new("/mnt") {
+        return Err(format!(
+            "Live Disko installation requires target mount root '/mnt' (got '{}').",
+            target_root.display()
+        ));
+    }
+
     validate_preseed(raw_preseed).map_err(|errs| errs.join("\n"))?;
     let clean_manifest = sanitize_manifest_for_target(raw_preseed);
     validate_manifest(&clean_manifest).map_err(|errs| errs.join("\n"))?;
@@ -1378,7 +1449,7 @@ pub fn execute_install_pipeline(
         .and_then(|v| v.as_str())
         .unwrap_or("")
         .to_string();
-    if !is_whole_disk_path(&disk) {
+    if !is_whole_disk_target(&disk) {
         return Err(format!(
             "Target disk '{}' must be a whole-disk block device.",
             disk
@@ -1895,7 +1966,10 @@ fn cleanup_disk_build_dir(build_dir: &Path) {
     if let Ok(entries) = fs::read_dir(build_dir) {
         for entry in entries.flatten() {
             let p = entry.path();
-            if p.is_dir() {
+            let is_real_dir = fs::symlink_metadata(&p)
+                .map(|m| m.file_type().is_dir())
+                .unwrap_or(false);
+            if is_real_dir {
                 let _ = fs::remove_dir_all(&p);
             } else {
                 let _ = fs::remove_file(&p);
@@ -1959,10 +2033,14 @@ fn run_elevated_helper_ipc(
         )
     })?;
 
+    let mut write_err: Option<io::Error> = None;
     if let Some(payload) = stdin_payload {
         if let Some(mut sin) = child.stdin.take() {
-            sin.write_all(payload)
-                .map_err(|e| format!("failed to write install plan to privileged helper: {}", e))?;
+            if let Err(e) = sin.write_all(payload) {
+                if e.kind() != io::ErrorKind::BrokenPipe {
+                    write_err = Some(e);
+                }
+            }
             let _ = sin.flush();
             drop(sin);
         }
@@ -2039,22 +2117,25 @@ fn run_elevated_helper_ipc(
         .wait()
         .map_err(|e| format!("failed waiting for privileged installer helper: {}", e))?;
 
-    if let Some(msg) = ok_result {
-        return Ok(msg);
-    }
     if let Some(err) = err_result {
         return Err(err);
     }
     if status.success() {
-        Ok("Operation completed successfully.".into())
-    } else {
-        let tail = if recent.is_empty() {
-            format!("Privileged installer helper exited with status {}", status)
-        } else {
-            recent.join("\n")
-        };
-        Err(tail)
+        if let Some(e) = write_err {
+            return Err(format!("failed to write install plan to privileged helper: {}", e));
+        }
+        return Ok(ok_result.unwrap_or_else(|| "Operation completed successfully.".into()));
     }
+    let tail = if recent.is_empty() {
+        if let Some(e) = write_err {
+            format!("Privileged installer helper exited with status {} ({})", status, e)
+        } else {
+            format!("Privileged installer helper exited with status {}", status)
+        }
+    } else {
+        recent.join("\n")
+    };
+    Err(tail)
 }
 
 /// Runs the installation pipeline directly when already root (or dry-run), or
@@ -2080,7 +2161,9 @@ pub fn execute_install_with_elevation(
     });
 
     let target_str = target_root.display().to_string();
-    let flake_str = cfg.flake_dir.value.display().to_string();
+    let resolved_flake =
+        fs::canonicalize(&cfg.flake_dir.value).unwrap_or_else(|_| cfg.flake_dir.value.clone());
+    let flake_str = resolved_flake.display().to_string();
     run_elevated_helper_ipc(
         "exec-install",
         &["--target-root", &target_str, "--flake-dir", &flake_str],
@@ -2109,7 +2192,9 @@ pub fn execute_repair_with_elevation(
     });
 
     let target_str = target_root.display().to_string();
-    let flake_str = cfg.flake_dir.value.display().to_string();
+    let resolved_flake =
+        fs::canonicalize(&cfg.flake_dir.value).unwrap_or_else(|_| cfg.flake_dir.value.clone());
+    let flake_str = resolved_flake.display().to_string();
     run_elevated_helper_ipc(
         "exec-repair",
         &["--target-root", &target_str, "--flake-dir", &flake_str],
@@ -2146,23 +2231,94 @@ mod tests {
         assert!(is_whole_disk_path("/dev/vda"));
         assert!(is_whole_disk_path("/dev/sda"));
         assert!(is_whole_disk_path("/dev/nvme0n1"));
+        assert!(is_whole_disk_path("/dev/disk/by-id/ata-Samsung_SSD"));
+        assert!(!is_whole_disk_path("/dev/disk/by-id/ata-Samsung_SSD-part1"));
         assert!(!is_whole_disk_path("/dev/sda1"));
         assert!(!is_whole_disk_path("/dev/nvme0n1p1"));
         assert!(!is_whole_disk_path("/dev/loop0"));
         assert!(!is_whole_disk_path("/dev/zram0"));
+        assert!(!is_whole_disk_resolved("/dev/disk/by-id/ata-Samsung_SSD", Some("/dev/sda1")));
+        assert!(is_whole_disk_resolved("/dev/disk/by-id/ata-Samsung_SSD", Some("/dev/sda")));
 
-        let mounts = "/dev/sda2 / btrfs rw 0 0\n/dev/sdb1 /iso iso9660 ro 0 0\n/dev/nvme0n1p2 /nix/store btrfs ro 0 0\n";
+        let mounts = "/dev/sda2 / btrfs rw 0 0\n/dev/sdb1 /iso iso9660 ro 0 0\n/dev/nvme0n1p2 /nix/store btrfs ro 0 0\n/dev/vdb1 /persist btrfs rw 0 0\n/dev/vdc1 /boot vfat rw 0 0\n";
         assert!(is_live_or_backing_disk("/dev/sda", mounts));
         assert!(!is_live_or_backing_disk("/dev/sdaa", mounts));
         assert!(is_live_or_backing_disk("/dev/sdb", mounts));
         assert!(is_live_or_backing_disk("/dev/nvme0n1", mounts));
         assert!(!is_live_or_backing_disk("/dev/nvme0n10", mounts));
+        assert!(is_live_or_backing_disk("/dev/vdb", mounts));
+        assert!(is_live_or_backing_disk("/dev/vdc", mounts));
         assert!(!is_live_or_backing_disk("/dev/vda", mounts));
+
+        // Symlinked disk alias resolving to a protected mount device must be blocked
+        let sym_dir = env::temp_dir().join(format!("strata-disk-sym-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&sym_dir);
+        fs::create_dir_all(&sym_dir).unwrap();
+        let sym_disk = sym_dir.join("by-id-live-alias");
+        std::os::unix::fs::symlink("/dev/null", &sym_disk).unwrap();
+        assert!(is_live_or_backing_disk(
+            &sym_disk.display().to_string(),
+            "/dev/null /persist btrfs rw 0 0\n"
+        ));
+        let _ = fs::remove_dir_all(&sym_dir);
 
         assert!(dev_belongs_to_disk("/dev/sda2", "/dev/sda"));
         assert!(!dev_belongs_to_disk("/dev/sdaa1", "/dev/sda"));
         assert!(dev_belongs_to_disk("/dev/nvme0n1p2", "/dev/nvme0n1"));
         assert!(!dev_belongs_to_disk("/dev/nvme0n10p1", "/dev/nvme0n1"));
+    }
+
+    #[test]
+    fn test_preseed_encryption_import_password_override_and_target_root() {
+        let dir = env::temp_dir().join(format!("strata-preseed-luks-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let cfg = AppConfig::resolve_with_env(&ConfigOverrides::default(), &BTreeMap::new()).unwrap();
+        let mut wiz = InstallerWizardState::new_detected(&cfg);
+        wiz.disk = "/dev/vda".into();
+        wiz.encryption = true;
+        wiz.use_login_pw_for_luks = true;
+        wiz.password = "login-pass-1".into();
+        wiz.password_confirm = "login-pass-1".into();
+
+        let exported = dir.join("exported.json");
+        wiz.export_preseed_file(&exported).unwrap();
+
+        let (mut imported, _) = InstallerWizardState::from_preseed_file(&exported).unwrap();
+        assert!(imported.encryption);
+        assert!(!imported.password_hash.is_empty());
+        assert!(!imported.use_login_pw_for_luks);
+        assert!(imported.validate("", false).is_err(), "empty LUKS passphrase must fail");
+
+        // Providing a dedicated LUKS passphrase makes imported state valid
+        imported.luks_password = "luks-only-pass".into();
+        imported.luks_password_confirm = "luks-only-pass".into();
+        assert!(imported.validate("", false).is_ok());
+
+        // Overriding password when cached password_hash is present must re-hash and check confirm
+        let old_hash = imported.password_hash.clone();
+        imported.password = "new-login-pass".into();
+        imported.password_confirm = "mismatch".into();
+        assert!(imported.validate("", false).is_err());
+        imported.password_confirm = "new-login-pass".into();
+        assert!(imported.validate("", false).is_ok());
+        let doc = imported.to_preseed_doc().unwrap();
+        assert_ne!(doc.get("passwordHash").and_then(|v| v.as_str()).unwrap(), old_hash);
+
+        // Locked "!" hash with empty password must be rejected
+        imported.password.clear();
+        imported.password_confirm.clear();
+        imported.password_hash = "!".into();
+        assert!(imported.validate("", false).is_err());
+
+        // Non-/mnt target_root fails live validation but succeeds dry-run staging validation
+        let mut custom_root = wiz.clone();
+        custom_root.target_root = PathBuf::from("/mnt/custom");
+        assert!(custom_root.validate("", false).is_ok());
+        assert!(custom_root.validate("", true).is_err());
+
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

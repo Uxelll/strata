@@ -104,6 +104,12 @@ let
     (builtins.elem "strata-stateless-prep.service" (findMount wsCfg "/etc/machine-id").after)
     (!(builtins.elem "strata-stateless-prep.service" (findMount wsCfg "/etc/machine-id").requires))
     (builtins.elem "systemd-tmpfiles-resetup.service" (findMount wsCfg "/etc/custom-token").after)
+    (builtins.elem "systemd-tmpfiles-setup.service" (findMount wsCfg "/etc/custom-token").wants)
+    (!(builtins.elem "systemd-tmpfiles-setup.service" (findMount wsCfg "/etc/custom-token").requires))
+    (builtins.elem "systemd-tmpfiles-setup.service" (findMount wsCfg "/home/alice/Documents").wants)
+    (!(builtins.elem "systemd-tmpfiles-setup.service" (findMount wsCfg "/home/alice/Documents").requires))
+    (builtins.elem "systemd-tmpfiles-setup.service" (findMount wsCfg "/home/alice/.npmrc").wants)
+    (!(builtins.elem "systemd-tmpfiles-setup.service" (findMount wsCfg "/home/alice/.npmrc").requires))
 
     # 15. User directory lists are deduplicated in both resolved state and exported persistence.json
     ((builtins.length wsCfg.strata.stateless.resolvedUserDirectories) == (builtins.length (lib.unique wsCfg.strata.stateless.resolvedUserDirectories)))

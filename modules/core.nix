@@ -65,6 +65,11 @@ let
   );
 
   allDeclaredUsernames = [ cfg.username ] ++ map (u: u.username) cfg.extraUsers;
+  uniqueExtraUsers = builtins.foldl' (acc: u:
+    if u.username == cfg.username || builtins.any (x: x.username == u.username) acc
+    then acc
+    else acc ++ [ u ]
+  ) [ ] cfg.extraUsers;
   collidingUsers = builtins.filter
     (u: builtins.elem u contract.username.reserved || builtins.elem u systemAccountNames)
     allDeclaredUsernames;
@@ -89,6 +94,10 @@ in
       {
         assertion = collidingUsers == [ ];
         message = "strata.username / strata.extraUsers cannot use reserved or system account names: ${lib.concatStringsSep ", " collidingUsers}.";
+      }
+      {
+        assertion = builtins.length allDeclaredUsernames == builtins.length (lib.unique allDeclaredUsernames);
+        message = "Duplicate usernames declared across strata.username and strata.extraUsers.";
       }
       {
         assertion =
@@ -260,7 +269,7 @@ in
           ++ lib.optional cfg.features.printing "lp";
         openssh.authorizedKeys.keys = u.authorizedKeys;
       };
-    }) cfg.extraUsers);
+    }) uniqueExtraUsers);
 
     # ── Feature Subsystems ──────────────────────────────────────────────────
     programs.zsh.enable = true;

@@ -1234,21 +1234,19 @@ pub fn update_flake_lock(
         }
         (committed_flag, do_rebuild)
     } else {
-        let _lock = FileLock::acquire(&cfg.lock_file.value, true)?;
-        if lock_path.exists() {
-            if needs_priv {
-                let dir_str = cfg.flake_dir.value.display().to_string();
-                run_priv_op("backup-flake-lock", &["--flake-dir", &dir_str, "--keep", "5"], None)?;
-            } else {
-                backup_flake_lock_direct(&cfg.flake_dir.value, 5)?;
-            }
+        if needs_priv {
+            return Err(format!(
+                "Flake directory '{}' is not writable and is outside canonical system flake paths (/persist/etc/nixos, /etc/nixos); fix permissions or point STRATA_FLAKE_DIR to a writable checkout.",
+                cfg.flake_dir.value.display()
+            ));
         }
 
-        let mut cmd = if needs_priv {
-            privileged_command("nix")
-        } else {
-            Command::new("nix")
-        };
+        let _lock = FileLock::acquire(&cfg.lock_file.value, true)?;
+        if lock_path.exists() {
+            backup_flake_lock_direct(&cfg.flake_dir.value, 5)?;
+        }
+
+        let mut cmd = Command::new("nix");
         cmd.args(["flake", "update", "--flake"])
             .arg(&cfg.flake_dir.value);
         run_streaming_command(&mut cmd, "Flake Update", 10, 75, on_progress)
@@ -1256,28 +1254,25 @@ pub fn update_flake_lock(
 
         let mut committed_flag = false;
         if do_commit {
-            let mut add_cmd = if needs_priv {
-                privileged_command("git")
-            } else {
-                Command::new("git")
-            };
-            let add_ok = add_cmd
+            let add_ok = Command::new("git")
                 .arg("-C")
                 .arg(&cfg.flake_dir.value)
-                .args(["add", "flake.lock"])
+                .args(["add", "--", "flake.lock"])
                 .status()
                 .map(|s| s.success())
                 .unwrap_or(false);
             let commit_ok = if add_ok {
-                let mut commit_cmd = if needs_priv {
-                    privileged_command("git")
-                } else {
-                    Command::new("git")
-                };
-                commit_cmd
+                Command::new("git")
                     .arg("-C")
                     .arg(&cfg.flake_dir.value)
-                    .args(["commit", "-m", "chore(flake): update flake.lock"])
+                    .args([
+                        "commit",
+                        "--only",
+                        "-m",
+                        "chore(flake): update flake.lock",
+                        "--",
+                        "flake.lock",
+                    ])
                     .status()
                     .map(|s| s.success())
                     .unwrap_or(false)

@@ -270,6 +270,7 @@ pub struct InstallerState {
     pub pw_hash_cache: String,
     pub gpus_cache: Vec<String>,
     pub prime_cache: Option<JsonValue>,
+    pub preseed_imported: bool,
     pub loading: bool,
 }
 

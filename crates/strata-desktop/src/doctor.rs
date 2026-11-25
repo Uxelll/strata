@@ -104,8 +104,11 @@ pub fn run_diagnostics(
             if let Ok(entries) = fs::read_dir(&secrets_dir) {
                 for entry in entries.flatten() {
                     let ep = entry.path();
-                    if ep.is_file() {
-                        let mode = fs::metadata(&ep)
+                    let is_real_file = fs::symlink_metadata(&ep)
+                        .map(|m| m.file_type().is_file())
+                        .unwrap_or(false);
+                    if is_real_file {
+                        let mode = fs::symlink_metadata(&ep)
                             .map(|m| m.permissions().mode() & 0o777)
                             .unwrap_or(0);
                         if mode != 0o600 && ensure_permissions(&ep, 0o600).is_ok() {

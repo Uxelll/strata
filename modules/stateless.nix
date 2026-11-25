@@ -233,7 +233,8 @@ let
       before = [ "systemd-user-sessions.service" "multi-user.target" ];
       unitConfig.DefaultDependencies = false;
       after = [ "persist.mount" "local-fs.target" "systemd-tmpfiles-setup.service" "systemd-tmpfiles-resetup.service" ];
-      requires = [ "persist.mount" "systemd-tmpfiles-setup.service" ];
+      requires = [ "persist.mount" ];
+      wants = [ "systemd-tmpfiles-setup.service" ];
     };
 
   mkUserDirMount = ud: {
@@ -245,7 +246,8 @@ let
     before = [ "systemd-user-sessions.service" "multi-user.target" ];
     unitConfig.DefaultDependencies = false;
     after = [ "persist.mount" "local-fs.target" "systemd-tmpfiles-setup.service" "systemd-tmpfiles-resetup.service" ];
-    requires = [ "persist.mount" "systemd-tmpfiles-setup.service" ];
+    requires = [ "persist.mount" ];
+    wants = [ "systemd-tmpfiles-setup.service" ];
   };
 
   mkUserFileMount = uf: {
@@ -257,7 +259,8 @@ let
     before = [ "systemd-user-sessions.service" "multi-user.target" ];
     unitConfig.DefaultDependencies = false;
     after = [ "persist.mount" "local-fs.target" "systemd-tmpfiles-setup.service" "systemd-tmpfiles-resetup.service" ];
-    requires = [ "persist.mount" "systemd-tmpfiles-setup.service" ];
+    requires = [ "persist.mount" ];
+    wants = [ "systemd-tmpfiles-setup.service" ];
   };
 
   # Generate tmpfiles rules ensuring backing directories/files and intermediate

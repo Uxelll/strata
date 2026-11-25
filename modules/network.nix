@@ -13,8 +13,8 @@ let
 
   validPortSpec = spec:
     let
-      mSingle = builtins.match "^([0-9]+)$" spec;
-      mRange = builtins.match "^([0-9]+)-([0-9]+)$" spec;
+      mSingle = builtins.match "^([1-9][0-9]*)$" spec;
+      mRange = builtins.match "^([1-9][0-9]*)-([1-9][0-9]*)$" spec;
       inBounds = n: n >= 1 && n <= 65535;
     in
     if mSingle != null then

@@ -1346,15 +1346,14 @@ pub fn extract_setup_spec(doc: &JsonValue) -> SystemSetupSpec {
             .and_then(|v| v.as_i64())
             .unwrap_or(6),
         qos_udp_ports: {
-            let p = extract_string_list(doc, &["network", "qos", "udpPorts"]);
-            if p.is_empty() {
+            if doc.get_path(&["network", "qos", "udpPorts"]).is_some() {
+                extract_string_list(doc, &["network", "qos", "udpPorts"])
+            } else {
                 vec![
                     "27015-27050".to_string(),
                     "3478".to_string(),
                     "4379-4380".to_string(),
                 ]
-            } else {
-                p
             }
         },
         perf_tuning: doc
@@ -1416,6 +1415,11 @@ pub fn apply_setup_spec(cfg: &AppConfig, spec: &SystemSetupSpec) -> Result<SaveO
             spec.perf_scheduler
         )));
     }
+    if spec.tmpfs_root_size.trim().is_empty() || spec.tmpfs_tmp_size.trim().is_empty() {
+        return Err(StateError::InvalidInput(
+            "tmpfsRootSize and tmpfsTmpSize must not be empty".into(),
+        ));
+    }
     if !(10..=200).contains(&spec.zram_percent) {
         return Err(StateError::InvalidInput(
             "zramPercent must be between 10 and 200".into(),
@@ -1429,6 +1433,16 @@ pub fn apply_setup_spec(cfg: &AppConfig, spec: &SystemSetupSpec) -> Result<SaveO
     if !(1..=64).contains(&spec.shader_cache_max_gib) {
         return Err(StateError::InvalidInput(
             "shaderCacheMaxGiB must be between 1 and 64".into(),
+        ));
+    }
+    if spec.sqm_upload_mbit < 1 {
+        return Err(StateError::InvalidInput(
+            "SQM upload bandwidth must be >= 1 Mbit/s".into(),
+        ));
+    }
+    if spec.sqm_download_mbit < 0 {
+        return Err(StateError::InvalidInput(
+            "SQM download bandwidth must be >= 0 Mbit/s".into(),
         ));
     }
     if !(0..=7).contains(&spec.qos_priority) {
@@ -1548,11 +1562,11 @@ pub fn apply_setup_spec(cfg: &AppConfig, spec: &SystemSetupSpec) -> Result<SaveO
             doc.set_path(&["network", "sqm", "enable"], JsonValue::Bool(spec.sqm_enable));
             doc.set_path(
                 &["network", "sqm", "uploadMbit"],
-                JsonValue::Number(spec.sqm_upload_mbit.max(1) as f64),
+                JsonValue::Number(spec.sqm_upload_mbit as f64),
             );
             doc.set_path(
                 &["network", "sqm", "downloadMbit"],
-                JsonValue::Number(spec.sqm_download_mbit.max(0) as f64),
+                JsonValue::Number(spec.sqm_download_mbit as f64),
             );
             doc.set_path(
                 &["network", "sqm", "rtt"],
@@ -1814,6 +1828,44 @@ mod tests {
         )
         .unwrap();
         assert!(extract_setup_spec(&desktop_doc).perf_tuning);
+    }
+
+    #[test]
+    fn test_setup_spec_preserves_empty_udp_ports_and_validates_sqm_and_tmpfs() {
+        let doc = JsonValue::parse(
+            r#"{
+  "schemaVersion": 2,
+  "storage": { "disk": "/dev/vda" },
+  "network": { "qos": { "enable": false, "udpPorts": [] } }
+}"#,
+        )
+        .unwrap();
+        let spec = extract_setup_spec(&doc);
+        assert!(spec.qos_udp_ports.is_empty());
+
+        let (dir, cfg) = test_cfg("setup-bounds");
+        let mut bad_up = spec.clone();
+        bad_up.sqm_upload_mbit = 0;
+        assert!(matches!(
+            apply_setup_spec(&cfg, &bad_up),
+            Err(StateError::InvalidInput(_))
+        ));
+
+        let mut bad_down = spec.clone();
+        bad_down.sqm_download_mbit = -5;
+        assert!(matches!(
+            apply_setup_spec(&cfg, &bad_down),
+            Err(StateError::InvalidInput(_))
+        ));
+
+        let mut bad_tmpfs = spec;
+        bad_tmpfs.tmpfs_root_size = "   ".into();
+        assert!(matches!(
+            apply_setup_spec(&cfg, &bad_tmpfs),
+            Err(StateError::InvalidInput(_))
+        ));
+
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

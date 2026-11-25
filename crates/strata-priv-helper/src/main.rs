@@ -238,21 +238,65 @@ fn validate_priv_flake_dir(raw: &str) -> Result<PathBuf, String> {
 }
 
 fn validate_priv_installer_flake_dir(raw: &str) -> Result<PathBuf, String> {
-    let p = validate_clean_abs_path(raw)?;
-    if !p.join("flake.nix").is_file() {
+    if raw.is_empty() || raw.contains('\0') || raw.contains('\n') || raw.contains('\r') {
+        return Err("path contains invalid control characters".into());
+    }
+    let p = Path::new(raw);
+    if !p.is_absolute() {
+        return Err(format!("path '{}' must be absolute", raw));
+    }
+    if !p
+        .components()
+        .all(|c| matches!(c, Component::RootDir | Component::Normal(_)))
+    {
         return Err(format!(
-            "refusing installer flake directory '{}': flake.nix not found",
-            p.display()
+            "path '{}' must be normalized without '.' or '..' components",
+            raw
         ));
     }
-    Ok(p)
+    // NixOS LiveCD bundles `/etc/strata/flake -> /etc/static/strata/flake -> /nix/store/...`,
+    // so resolve the directory symlink first, then verify the canonical target contains a real `flake.nix`.
+    let canon = fs::canonicalize(p).map_err(|e| {
+        format!(
+            "refusing installer flake directory '{}': failed to resolve directory ({})",
+            p.display(),
+            e
+        )
+    })?;
+    let dir_meta = fs::symlink_metadata(&canon).map_err(|e| {
+        format!(
+            "refusing installer flake directory '{}': {}",
+            canon.display(),
+            e
+        )
+    })?;
+    if !dir_meta.file_type().is_dir() {
+        return Err(format!(
+            "refusing installer flake directory '{}': resolved path is not a directory",
+            canon.display()
+        ));
+    }
+    let flake_nix = canon.join("flake.nix");
+    let flake_meta = fs::symlink_metadata(&flake_nix).map_err(|_| {
+        format!(
+            "refusing installer flake directory '{}': flake.nix not found",
+            canon.display()
+        )
+    })?;
+    if !flake_meta.file_type().is_file() {
+        return Err(format!(
+            "refusing installer flake directory '{}': flake.nix must be a regular file",
+            canon.display()
+        ));
+    }
+    Ok(canon)
 }
 
 fn validate_priv_target_root(raw: &str) -> Result<PathBuf, String> {
     let p = validate_clean_abs_path(raw)?;
-    if p == Path::new("/") || p == Path::new("/nix") || p == Path::new("/persist") {
+    if !p.starts_with("/mnt") {
         return Err(format!(
-            "refusing target root '{}': cannot target live system root directories",
+            "refusing target root '{}': target mount root must be /mnt or beneath /mnt",
             p.display()
         ));
     }
@@ -359,6 +403,12 @@ fn validate_priv_rel_persist_path(raw: &str) -> Result<PathBuf, String> {
             raw
         ));
     }
+    if matches!(
+        rel.components().next(),
+        Some(Component::Normal(first)) if first.to_str() == Some(".snapshots")
+    ) {
+        return Err("refusing to restore over '.snapshots' management directory".into());
+    }
     Ok(rel.to_path_buf())
 }
 
@@ -376,6 +426,37 @@ fn ensure_no_symlink_components(base: &Path, rel: &Path) -> Result<(), String> {
                     cur.display()
                 ));
             }
+        }
+    }
+    Ok(())
+}
+
+fn ensure_subtree_has_no_symlinks(root: &Path) -> Result<(), String> {
+    let meta = match fs::symlink_metadata(root) {
+        Ok(m) => m,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => {
+            return Err(format!(
+                "failed to inspect destination '{}' for symlinks: {}",
+                root.display(),
+                e
+            ))
+        }
+    };
+    if meta.file_type().is_symlink() {
+        return Err(format!(
+            "refusing to traverse or overwrite symlink '{}'",
+            root.display()
+        ));
+    }
+    if meta.file_type().is_dir() {
+        let entries = fs::read_dir(root)
+            .map_err(|e| format!("failed to scan directory '{}': {}", root.display(), e))?;
+        for entry in entries {
+            let entry = entry.map_err(|e| {
+                format!("failed to read entry in '{}': {}", root.display(), e)
+            })?;
+            ensure_subtree_has_no_symlinks(&entry.path())?;
         }
     }
     Ok(())
@@ -435,7 +516,7 @@ fn validate_priv_manifest_payload(buf: &[u8]) -> Result<(), String> {
         .map_err(|errs| format!("manifest payload failed Schema v2 validation: {}", errs.join("; ")))
 }
 
-fn validate_priv_secret_payload(buf: &[u8]) -> Result<(), String> {
+fn validate_priv_secret_payload(buf: &[u8]) -> Result<String, String> {
     let raw = std::str::from_utf8(buf)
         .map_err(|_| "secret payload must be valid UTF-8".to_string())?;
     let trimmed = raw.trim();
@@ -446,7 +527,7 @@ fn validate_priv_secret_payload(buf: &[u8]) -> Result<(), String> {
         || trimmed.starts_with("$2y$")
         || trimmed.starts_with("$2a$");
     let valid_chars = trimmed.bytes().all(|b| {
-        b.is_ascii_alphanumeric() || matches!(b, b'$' | b'.' | b'/' | b'_' | b'-' | b'+')
+        b.is_ascii_alphanumeric() || matches!(b, b'$' | b'.' | b'/' | b'_' | b'-' | b'+' | b'=')
     });
     let field_count = trimmed.split('$').filter(|s| !s.is_empty()).count();
     if !valid_prefix
@@ -457,7 +538,7 @@ fn validate_priv_secret_payload(buf: &[u8]) -> Result<(), String> {
     {
         return Err("secret payload must be a valid single-line crypt password hash".into());
     }
-    Ok(())
+    Ok(format!("{}\n", trimmed))
 }
 
 fn read_bounded_stdin(limit: u64, label: &str) -> Result<Vec<u8>, String> {
@@ -542,8 +623,8 @@ pub fn handle_priv_op(op: &str, args: &[String]) -> Result<(), String> {
                 .ok_or_else(|| "write-secret requires --path <path>".to_string())?;
             let path = validate_priv_secret_path(path_raw)?;
             let buf = read_bounded_stdin(MAX_PRIV_SECRET_BYTES, "secret")?;
-            validate_priv_secret_payload(&buf)?;
-            write_secret_file_direct(&path, &buf)
+            let normalized = validate_priv_secret_payload(&buf)?;
+            write_secret_file_direct(&path, normalized.as_bytes())
                 .map_err(|e| format!("failed to write {}: {}", path.display(), e))
         }
         "mkdir" => {
@@ -598,11 +679,15 @@ pub fn handle_priv_op(op: &str, args: &[String]) -> Result<(), String> {
                 .get("--flake-dir")
                 .ok_or_else(|| "backup-flake-lock requires --flake-dir <dir>".to_string())?;
             let flake_dir = validate_priv_flake_dir(dir_raw)?;
-            let keep = flags
-                .get("--keep")
-                .and_then(|s| s.parse::<usize>().ok())
-                .unwrap_or(5)
-                .clamp(1, 50);
+            let keep: usize = match flags.get("--keep") {
+                Some(raw) => raw
+                    .parse::<usize>()
+                    .map_err(|_| format!("invalid --keep count '{}'", raw))?,
+                None => 5,
+            };
+            if !(1..=50).contains(&keep) {
+                return Err(format!("--keep must be between 1 and 50 (got {})", keep));
+            }
             let _lock = FileLock::acquire_strict(Path::new(CANONICAL_LOCK_PATH), true)?;
             backup_flake_lock_direct(&flake_dir, keep)
         }
@@ -719,22 +804,63 @@ pub fn handle_priv_op(op: &str, args: &[String]) -> Result<(), String> {
             upd_cmd.args(["flake", "update", "--flake"]).arg(&flake_dir);
             run_checked_command(&mut upd_cmd, "nix flake update")?;
 
-            if do_commit {
-                let mut add_cmd = Command::new("git");
-                let add_ok = add_cmd
-                    .arg("-C")
+            if do_commit && flake_dir.join(".git").exists() {
+                let safe_cfg = format!("safe.directory={}", flake_dir.display());
+                let st_out = Command::new("git")
+                    .args(["-c", &safe_cfg, "-C"])
                     .arg(&flake_dir)
-                    .args(["add", "flake.lock"])
-                    .status()
-                    .map(|s| s.success())
-                    .unwrap_or(false);
-                if add_ok {
+                    .args(["status", "--porcelain", "--", "flake.lock"])
+                    .output()
+                    .map_err(|e| format!("failed to inspect git status for flake.lock: {}", e))?;
+                if !st_out.status.success() {
+                    return Err(format!(
+                        "git status --porcelain -- flake.lock failed: {}",
+                        String::from_utf8_lossy(&st_out.stderr).trim()
+                    ));
+                }
+                if !st_out.stdout.is_empty() {
+                    let mut add_cmd = Command::new("git");
+                    add_cmd
+                        .args(["-c", &safe_cfg, "-C"])
+                        .arg(&flake_dir)
+                        .args(["add", "--", "flake.lock"]);
+                    run_checked_command(&mut add_cmd, "git add flake.lock")?;
+
+                    let has_name = Command::new("git")
+                        .args(["-c", &safe_cfg, "-C"])
+                        .arg(&flake_dir)
+                        .args(["config", "--get", "user.name"])
+                        .output()
+                        .map(|o| o.status.success() && !o.stdout.is_empty())
+                        .unwrap_or(false);
+                    let has_email = Command::new("git")
+                        .args(["-c", &safe_cfg, "-C"])
+                        .arg(&flake_dir)
+                        .args(["config", "--get", "user.email"])
+                        .output()
+                        .map(|o| o.status.success() && !o.stdout.is_empty())
+                        .unwrap_or(false);
+
                     let mut commit_cmd = Command::new("git");
-                    let _ = commit_cmd
+                    commit_cmd.args(["-c", &safe_cfg]);
+                    if !has_name {
+                        commit_cmd.args(["-c", "user.name=StrataOS"]);
+                    }
+                    if !has_email {
+                        commit_cmd.args(["-c", "user.email=strata@localhost"]);
+                    }
+                    commit_cmd
                         .arg("-C")
                         .arg(&flake_dir)
-                        .args(["commit", "-m", "chore(flake): update flake.lock"])
-                        .status();
+                        .args([
+                            "commit",
+                            "--only",
+                            "-m",
+                            "chore(flake): update flake.lock",
+                            "--",
+                            "flake.lock",
+                        ]);
+                    run_checked_command(&mut commit_cmd, "git commit flake.lock")?;
                 }
             }
 
@@ -752,12 +878,29 @@ pub fn handle_priv_op(op: &str, args: &[String]) -> Result<(), String> {
                 flags.get("--label").unwrap_or("manual"),
                 "snapshot label",
             )?;
+            let _lock = FileLock::acquire_strict(Path::new(CANONICAL_LOCK_PATH), true)?;
             let snap_dir = ensure_snapshots_dir_priv()?;
             let ts = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map(|d| d.as_secs())
                 .unwrap_or(0);
-            let dest = snap_dir.join(format!("{}-{}", label, ts));
+            let mut dest = snap_dir.join(format!("{}-{}", label, ts));
+            if fs::symlink_metadata(&dest).is_ok() {
+                let mut chosen = None;
+                for suffix in 1..=99u32 {
+                    let cand = snap_dir.join(format!("{}-{}-{}", label, ts, suffix));
+                    if fs::symlink_metadata(&cand).is_err() {
+                        chosen = Some(cand);
+                        break;
+                    }
+                }
+                dest = chosen.ok_or_else(|| {
+                    format!(
+                        "snapshot name collision at {} (wait 1s or choose a different label)",
+                        dest.display()
+                    )
+                })?;
+            }
             let mut cmd = Command::new("btrfs");
             cmd.args(["subvolume", "snapshot", "-r", "--", "/persist"])
                 .arg(&dest);
@@ -773,19 +916,27 @@ pub fn handle_priv_op(op: &str, args: &[String]) -> Result<(), String> {
             let keep: usize = keep_str
                 .parse()
                 .map_err(|_| format!("invalid --keep count '{}'", keep_str))?;
+            let _lock = FileLock::acquire_strict(Path::new(CANONICAL_LOCK_PATH), true)?;
             let snap_dir = ensure_snapshots_dir_priv()?;
             let entries = fs::read_dir(&snap_dir)
                 .map_err(|e| format!("failed to list {}: {}", snap_dir.display(), e))?;
-            let mut snaps: Vec<(String, PathBuf)> = entries
+            let mut snaps: Vec<(SystemTime, String, PathBuf)> = entries
                 .filter_map(|e| e.ok())
                 .filter(|e| {
                     e.file_type()
                         .map(|t| t.is_dir() && !t.is_symlink())
                         .unwrap_or(false)
                 })
-                .filter_map(|e| Some((e.file_name().into_string().ok()?, e.path())))
+                .filter_map(|e| {
+                    let path = e.path();
+                    let name = e.file_name().into_string().ok()?;
+                    let mtime = fs::symlink_metadata(&path)
+                        .and_then(|m| m.modified())
+                        .unwrap_or(UNIX_EPOCH);
+                    Some((mtime, name, path))
+                })
                 .collect();
-            snaps.sort_by(|a, b| a.0.cmp(&b.0));
+            snaps.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
             if snaps.len() <= keep {
                 println!(
                     "Snapshot count ({}) is already within retention limit ({}).",
@@ -795,7 +946,7 @@ pub fn handle_priv_op(op: &str, args: &[String]) -> Result<(), String> {
                 return Ok(());
             }
             let mut deleted = Vec::new();
-            for (name, path) in &snaps[..snaps.len() - keep] {
+            for (_, name, path) in &snaps[..snaps.len() - keep] {
                 let mut cmd = Command::new("btrfs");
                 cmd.args(["subvolume", "delete", "--"]).arg(path);
                 run_checked_command(&mut cmd, &format!("btrfs subvolume delete {}", name))?;
@@ -818,6 +969,7 @@ pub fn handle_priv_op(op: &str, args: &[String]) -> Result<(), String> {
                 .ok_or_else(|| "snapshot-restore requires --rel-path <path>".to_string())?;
             let name = validate_priv_snapshot_token(name_raw, "snapshot name")?;
             let rel = validate_priv_rel_persist_path(rel_raw)?;
+            let _lock = FileLock::acquire_strict(Path::new(CANONICAL_LOCK_PATH), true)?;
             let persist_root = Path::new("/persist");
             let snap_path = ensure_snapshots_dir_priv()?.join(&name);
             let snap_is_dir = fs::symlink_metadata(&snap_path)
@@ -830,23 +982,24 @@ pub fn handle_priv_op(op: &str, args: &[String]) -> Result<(), String> {
             ensure_no_symlink_components(persist_root, &rel)?;
             let src = snap_path.join(&rel);
             let dst = persist_root.join(&rel);
-            if !src.exists() {
+            if fs::symlink_metadata(&src).is_err() {
                 return Err(format!(
                     "source path '{}' does not exist inside snapshot '{}'",
                     src.display(),
                     name
                 ));
             }
+            ensure_subtree_has_no_symlinks(&dst)?;
             if let Some(parent) = dst.parent() {
                 fs::create_dir_all(parent).map_err(|e| {
                     format!("failed to create parent directory {}: {}", parent.display(), e)
                 })?;
             }
             let mut cmd = Command::new("cp");
-            cmd.args(["-a", "-T", "--reflink=auto", "--"])
+            cmd.args(["-a", "-T", "--remove-destination", "--reflink=auto", "--"])
                 .arg(&src)
                 .arg(&dst);
-            run_checked_command(&mut cmd, "cp -a -T --reflink=auto")?;
+            run_checked_command(&mut cmd, "cp -a -T --remove-destination --reflink=auto")?;
             println!("Restored {} from snapshot '{}'", dst.display(), name);
             Ok(())
         }
@@ -860,6 +1013,13 @@ pub fn handle_priv_op(op: &str, args: &[String]) -> Result<(), String> {
                 .ok_or_else(|| format!("{} requires --target-root <path>", op))?;
             let flake_dir = validate_priv_installer_flake_dir(flake_raw)?;
             let target_root = validate_priv_target_root(target_raw)?;
+            if op == "exec-install" && target_root != Path::new("/mnt") {
+                return Err(format!(
+                    "live Disko installation requires target root '/mnt' (got '{}')",
+                    target_root.display()
+                ));
+            }
+            let _lock = FileLock::acquire_strict(Path::new(CANONICAL_LOCK_PATH), true)?;
             let cfg = AppConfig::resolve(&ConfigOverrides {
                 flake_dir: Some(flake_dir),
                 ..Default::default()
@@ -946,7 +1106,14 @@ mod tests {
 
         assert!(validate_priv_manifest_payload(b"not json").is_err());
         assert!(validate_priv_manifest_payload(b"{\"username\":\"root\"}").is_err());
-        assert!(validate_priv_secret_payload(b"$y$j9T$salt$hash\n").is_ok());
+        assert_eq!(
+            validate_priv_secret_payload(b"$y$j9T$salt$hash\n").unwrap(),
+            "$y$j9T$salt$hash\n"
+        );
+        assert_eq!(
+            validate_priv_secret_payload(b"  $6$rounds=500000$saltsalt$0123456789abcdef\n").unwrap(),
+            "$6$rounds=500000$saltsalt$0123456789abcdef\n"
+        );
         assert!(validate_priv_secret_payload(b"$y$j9T$strataSalt$0123456789abcdef\n").is_err());
         assert!(validate_priv_secret_payload(b"plaintext-not-hash\n").is_err());
         assert!(validate_priv_secret_payload(b"$y$line1\n$y$line2\n").is_err());
@@ -997,11 +1164,49 @@ mod tests {
         assert!(validate_priv_snapshot_token("../evil", "label").is_err());
         assert!(validate_priv_rel_persist_path("homes/alice/.config").is_ok());
         assert!(validate_priv_rel_persist_path("../etc/shadow").is_err());
+        assert!(validate_priv_rel_persist_path(".snapshots").is_err());
+        assert!(validate_priv_rel_persist_path(".snapshots/snap1").is_err());
 
         assert!(validate_priv_target_root("/mnt").is_ok());
+        assert!(validate_priv_target_root("/mnt/target").is_ok());
         assert!(validate_priv_target_root("/").is_err());
+        assert!(validate_priv_target_root("/etc").is_err());
+        assert!(validate_priv_target_root("/usr").is_err());
+        assert!(validate_priv_target_root("/var").is_err());
+        assert!(validate_priv_target_root("/home").is_err());
+        assert!(validate_priv_target_root("/boot").is_err());
+        assert!(validate_priv_target_root("/mnt2").is_err());
         assert!(validate_priv_target_root("/nix").is_err());
         assert!(validate_priv_target_root("/persist").is_err());
+    }
+
+    #[test]
+    fn test_installer_flake_dir_symlink_and_subtree_symlink_guards() {
+        let dir = env::temp_dir().join(format!("strata-priv-helper-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let real_flake = dir.join("store-flake");
+        let link_flake = dir.join("etc-strata-flake");
+        let bad_flake_dir = dir.join("symlinked-flake-nix");
+        fs::create_dir_all(&real_flake).unwrap();
+        fs::create_dir_all(&bad_flake_dir).unwrap();
+        fs::write(real_flake.join("flake.nix"), "{ }\n").unwrap();
+        std::os::unix::fs::symlink(&real_flake, &link_flake).unwrap();
+        std::os::unix::fs::symlink(real_flake.join("flake.nix"), bad_flake_dir.join("flake.nix")).unwrap();
+
+        let resolved = validate_priv_installer_flake_dir(&link_flake.display().to_string()).unwrap();
+        assert_eq!(resolved, fs::canonicalize(&real_flake).unwrap());
+        assert!(validate_priv_installer_flake_dir(&bad_flake_dir.display().to_string()).is_err());
+        assert!(validate_priv_installer_flake_dir("relative/flake").is_err());
+        assert!(validate_priv_installer_flake_dir(&format!("{}/../store-flake", link_flake.display())).is_err());
+
+        let dst_tree = dir.join("dst-tree/nested");
+        fs::create_dir_all(&dst_tree).unwrap();
+        fs::write(dst_tree.join("ok.txt"), "ok").unwrap();
+        assert!(ensure_subtree_has_no_symlinks(&dir.join("dst-tree")).is_ok());
+        std::os::unix::fs::symlink("/etc/passwd", dst_tree.join("evil-link")).unwrap();
+        assert!(ensure_subtree_has_no_symlinks(&dir.join("dst-tree")).is_err());
+
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
