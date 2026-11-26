@@ -1,0 +1,288 @@
+//! Live Control Center Telemetry Collector.
+//!
+//! Aggregates real host memory/swap, CPU load & uptime, mount capacity (`/`, `/persist`, `/nix`),
+//! systemd service health & failed unit checks, Nix profile inventory, and flake input freshness
+//! off the GTK main thread for the System Overview Dashboard.
+
+use crate::config::AppConfig;
+use crate::contract::features;
+use crate::hardware::{
+    detect_drm_outputs, detect_pci_gpu_devices, read_cpu_info, read_memory_telemetry,
+    read_mount_usage, read_network_interfaces, read_system_load_telemetry, CpuInfo, GpuDeviceInfo,
+    LiveDisplayOutput, MemoryTelemetry, MountUsage, NetworkIfaceInfo, SystemLoadTelemetry,
+};
+use crate::lifecycle::check_flake_inputs;
+use crate::nix_profiles::{discover_nix_profiles, ProfileFormat};
+use crate::state::{list_features, list_packages, load_or_default_manifest};
+use std::path::Path;
+use std::process::Command;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ServiceHealthItem {
+    pub unit: &'static str,
+    pub label: &'static str,
+    pub state: String,
+    pub active: bool,
+    pub expected: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct OverviewTelemetry {
+    pub memory: MemoryTelemetry,
+    pub load: SystemLoadTelemetry,
+    pub cpu: CpuInfo,
+    pub gpus: Vec<GpuDeviceInfo>,
+    pub displays: Vec<LiveDisplayOutput>,
+    pub network_ifaces: Vec<NetworkIfaceInfo>,
+    pub root_usage: Option<MountUsage>,
+    pub persist_usage: Option<MountUsage>,
+    pub nix_usage: Option<MountUsage>,
+    pub services: Vec<ServiceHealthItem>,
+    pub failed_units: Vec<String>,
+    pub nix_profiles_count: usize,
+    pub nix_profile_packages_count: usize,
+    pub active_nix_profile: String,
+    pub declared_packages_count: usize,
+    pub enabled_features_count: usize,
+    pub total_features_count: usize,
+    pub flake_oldest_days: Option<u64>,
+    pub warnings: Vec<String>,
+}
+
+pub fn parse_systemctl_is_active(
+    units: &[(&'static str, &'static str, bool)],
+    stdout: &str,
+) -> Vec<ServiceHealthItem> {
+    let lines: Vec<&str> = stdout.lines().collect();
+    units
+        .iter()
+        .enumerate()
+        .map(|(idx, (unit, label, expected))| {
+            let state = lines
+                .get(idx)
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+                .unwrap_or("unknown")
+                .to_string();
+            let active = state == "active";
+            ServiceHealthItem {
+                unit,
+                label,
+                state,
+                active,
+                expected: *expected,
+            }
+        })
+        .collect()
+}
+
+pub fn parse_failed_units(stdout: &str) -> Vec<String> {
+    stdout
+        .lines()
+        .filter_map(|line| {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                return None;
+            }
+            // Strip optional bullet character `●` if present
+            let clean = trimmed.trim_start_matches('●').trim();
+            clean.split_whitespace().next().map(|s| s.to_string())
+        })
+        .collect()
+}
+
+pub fn collect_overview_telemetry(cfg: &AppConfig) -> OverviewTelemetry {
+    let doc = load_or_default_manifest(cfg);
+    let memory = read_memory_telemetry();
+    let load = read_system_load_telemetry();
+    let cpu = read_cpu_info();
+    let gpus = detect_pci_gpu_devices();
+    let displays = detect_drm_outputs();
+    let network_ifaces = read_network_interfaces();
+    let root_usage = read_mount_usage(Path::new("/"));
+    let persist_usage = read_mount_usage(&cfg.persist_root.value);
+    let nix_usage = read_mount_usage(Path::new("/nix"));
+
+    let declared_packages_count = list_packages(&doc).len();
+    let feat_list = list_features(&doc);
+    let enabled_features_count = feat_list.iter().filter(|f| f.enabled).count();
+    let total_features_count = features().len();
+
+    let profiles = discover_nix_profiles();
+    let nix_profiles_count = profiles.len();
+    let (active_nix_profile, nix_profile_packages_count) = profiles
+        .iter()
+        .find(|p| p.is_active)
+        .or_else(|| profiles.first())
+        .map(|p| (p.name.clone(), p.package_count))
+        .unwrap_or_else(|| ("none".into(), 0));
+
+    let flake_oldest_days = check_flake_inputs(cfg)
+        .ok()
+        .and_then(|inputs| inputs.into_iter().map(|i| i.age_days).max());
+
+    let ssh_on = doc
+        .get_path(&["security", "ssh", "enable"])
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let tailscale_on = doc
+        .get_path(&["network", "tailscale"])
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let virt_on = doc
+        .get_path(&["features", "virtualization"])
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let bt_on = doc
+        .get_path(&["features", "bluetooth"])
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+    let print_on = doc
+        .get_path(&["features", "printing"])
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let rec_on = doc
+        .get_path(&["recovery", "enable"])
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+    let dot_on = doc
+        .get_path(&["network", "dnsOverTls"])
+        .and_then(|v| v.as_str())
+        .unwrap_or("opportunistic")
+        != "off";
+    let sched = doc
+        .get_path(&["performance", "scheduler"])
+        .and_then(|v| v.as_str())
+        .unwrap_or("auto");
+    let scx_expected = doc
+        .get_path(&["performance", "tuning"])
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true)
+        && sched != "none";
+
+    let monitored: Vec<(&'static str, &'static str, bool)> = vec![
+        ("nix-daemon.service", "Nix Daemon", true),
+        ("NetworkManager.service", "NetworkManager", true),
+        ("systemd-resolved.service", "DNS Resolver", dot_on),
+        ("systemd-oomd.service", "PSI OOM Guard", true),
+        ("scx_loader.service", "sched_ext BPF", scx_expected),
+        ("sshd.service", "OpenSSH", ssh_on),
+        ("tailscaled.service", "Tailscale VPN", tailscale_on),
+        ("libvirtd.service", "Libvirt KVM", virt_on),
+        ("bluetooth.service", "Bluetooth", bt_on),
+        ("cups.service", "CUPS Printing", print_on),
+        ("strata-persist-snapshot.timer", "Btrfs Snapshots", rec_on),
+    ];
+
+    let unit_names: Vec<&str> = monitored.iter().map(|(u, _, _)| *u).collect();
+    let services = match Command::new("systemctl")
+        .arg("is-active")
+        .args(&unit_names)
+        .output()
+    {
+        Ok(out) => {
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            if stdout.lines().count() >= monitored.len() {
+                parse_systemctl_is_active(&monitored, &stdout)
+            } else {
+                Vec::new()
+            }
+        }
+        Err(_) => Vec::new(),
+    };
+
+    let failed_units = match Command::new("systemctl")
+        .args(["--failed", "--no-legend", "--plain"])
+        .output()
+    {
+        Ok(out) if out.status.success() => {
+            parse_failed_units(&String::from_utf8_lossy(&out.stdout))
+        }
+        _ => Vec::new(),
+    };
+
+    let mut warnings = Vec::new();
+    if !failed_units.is_empty() {
+        warnings.push(format!(
+            "{} failed systemd unit(s): {}",
+            failed_units.len(),
+            failed_units.join(", ")
+        ));
+    }
+    for m in [&root_usage, &persist_usage, &nix_usage].into_iter().flatten() {
+        if m.used_percent >= 85 {
+            warnings.push(format!(
+                "Mount {} is {}% full ({:.1} GiB free)",
+                m.mount_point, m.used_percent, m.avail_gib
+            ));
+        }
+    }
+    let broken_profs: Vec<&str> = profiles
+        .iter()
+        .filter(|p| p.format == ProfileFormat::Broken)
+        .map(|p| p.name.as_str())
+        .collect();
+    if !broken_profs.is_empty() {
+        warnings.push(format!(
+            "Broken Nix profile(s): {}",
+            broken_profs.join(", ")
+        ));
+    }
+    if !network_ifaces.is_empty() && network_ifaces.iter().all(|n| n.operstate != "up") {
+        warnings.push("No active non-loopback network interface is currently UP.".into());
+    }
+    if let Some(days) = flake_oldest_days {
+        if days >= 60 {
+            warnings.push(format!(
+                "Flake lock input is {} days old — consider updating in Lifecycle.",
+                days
+            ));
+        }
+    }
+
+    OverviewTelemetry {
+        memory,
+        load,
+        cpu,
+        gpus,
+        displays,
+        network_ifaces,
+        root_usage,
+        persist_usage,
+        nix_usage,
+        services,
+        failed_units,
+        nix_profiles_count,
+        nix_profile_packages_count,
+        active_nix_profile,
+        declared_packages_count,
+        enabled_features_count,
+        total_features_count,
+        flake_oldest_days,
+        warnings,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_systemctl_parsers() {
+        let units = [
+            ("nix-daemon.service", "Nix Daemon", true),
+            ("sshd.service", "OpenSSH", false),
+            ("scx_loader.service", "sched_ext BPF", true),
+        ];
+        let parsed = parse_systemctl_is_active(&units, "active\ninactive\nfailed\n");
+        assert_eq!(parsed.len(), 3);
+        assert!(parsed[0].active && parsed[0].expected);
+        assert!(!parsed[1].active && !parsed[1].expected);
+        assert!(!parsed[2].active && parsed[2].expected);
+        assert_eq!(parsed[2].state, "failed");
+
+        let failed = parse_failed_units("  strata-foo.service loaded failed failed Foo\n● bar.service loaded failed failed Bar\n");
+        assert_eq!(failed, vec!["strata-foo.service", "bar.service"]);
+        assert!(parse_failed_units("\n  \n").is_empty());
+    }
+}

@@ -1,7 +1,7 @@
-//! `strata-desktop` — StrataOS Native GTK 4 Control Center & System Installer Binary.
+//! `strata-desktop` — StrataOS Native GPUI Control Center & System Installer Binary.
 //!
-//! Unprivileged GUI entry point. Scoped root file operations are strictly isolated in
-//! the standalone zero-GUI `strata-priv-helper` binary.
+//! Unprivileged GPU-accelerated GUI entry point. Scoped root operations remain
+//! strictly isolated in the standalone zero-GUI `strata-priv-helper` binary.
 
 use std::env;
 use strata_desktop::config::{AppConfig, ConfigOverrides};
@@ -9,7 +9,7 @@ use strata_desktop::doctor::run_diagnostics;
 use strata_desktop::init_check;
 use strata_desktop::installer::{ensure_installer_runtime_env, run_preflight};
 use strata_desktop::lifecycle::get_system_status;
-use strata_desktop::theme::{generate_gtk4_app_css, get_theme, theme_catalogue};
+use strata_desktop::theme::{get_theme, theme_catalogue, tokens_for_theme};
 use strata_desktop::ui::run_app;
 use strata_desktop::VERSION;
 
@@ -29,8 +29,8 @@ fn main() {
         let preflight = run_preflight(&cfg);
         let diag = run_diagnostics(&cfg, false, false);
         for t in theme_catalogue() {
-            let css = generate_gtk4_app_css(get_theme(&t.id));
-            assert!(!css.is_empty());
+            let tokens = tokens_for_theme(get_theme(&t.id));
+            assert!(tokens.bg.a > 0.0 && tokens.fg.a > 0.0 && tokens.primary.a > 0.0);
         }
         println!(
             "strata-desktop {} self-test OK (host={}, checks={}, disks={}, guard={})",
@@ -45,7 +45,7 @@ fn main() {
 
     if !init_check() {
         eprintln!(
-            "strata-desktop {}: unable to connect to a Wayland or X11 display server (ensure WAYLAND_DISPLAY or DISPLAY is set).",
+            "strata-desktop {}: unable to detect a Wayland or X11 display server (ensure WAYLAND_DISPLAY or DISPLAY is set).",
             VERSION
         );
         std::process::exit(1);

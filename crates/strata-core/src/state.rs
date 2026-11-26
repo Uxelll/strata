@@ -10,8 +10,8 @@ use crate::json::JsonValue;
 use crate::lock::{is_permission_denied, is_root, is_writable_path, run_priv_op, sha256_hex, FileLock};
 use crate::schema::{
     is_valid_pkg_attr, is_valid_port_spec, is_valid_rtt, is_valid_ssh_key,
-    is_valid_system_persist_path, is_valid_user_persist_path, normalize_to_v2, validate_manifest,
-    DESKTOP_MOTION_PROFILES, DSCP_MODES, ROTATIONS, VRR_MODES,
+    is_valid_system_persist_path, is_valid_user_persist_path, is_valid_username, normalize_to_v2,
+    validate_manifest, DESKTOP_MOTION_PROFILES, DSCP_MODES, ROTATIONS, VRR_MODES,
 };
 use std::collections::BTreeSet;
 use std::fmt;
@@ -665,17 +665,6 @@ pub struct PersistenceStatus {
     pub user_files: Vec<String>,
 }
 
-fn extract_string_list(doc: &JsonValue, path: &[&str]) -> Vec<String> {
-    doc.get_path(path)
-        .and_then(|v| v.as_array())
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|x| x.as_str().map(|s| s.to_string()))
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
 pub fn get_persistence_status(cfg: &AppConfig, doc: &JsonValue) -> PersistenceStatus {
     let preset = doc
         .get_path(&["persistence", "preset"])
@@ -685,10 +674,10 @@ pub fn get_persistence_status(cfg: &AppConfig, doc: &JsonValue) -> PersistenceSt
     PersistenceStatus {
         preset,
         persist_root: cfg.persist_root.value.display().to_string(),
-        system_directories: extract_string_list(doc, &["persistence", "directories"]),
-        system_files: extract_string_list(doc, &["persistence", "files"]),
-        user_directories: extract_string_list(doc, &["persistence", "user", "directories"]),
-        user_files: extract_string_list(doc, &["persistence", "user", "files"]),
+        system_directories: doc.get_string_list(&["persistence", "directories"]),
+        system_files: doc.get_string_list(&["persistence", "files"]),
+        user_directories: doc.get_string_list(&["persistence", "user", "directories"]),
+        user_files: doc.get_string_list(&["persistence", "user", "files"]),
     }
 }
 
@@ -827,7 +816,8 @@ pub fn add_persist_path(
         path
     );
     mutate_manifest(cfg, &summary, |doc| {
-        if extract_string_list(doc, &opposite_key_path)
+        if doc
+            .get_string_list(&opposite_key_path)
             .iter()
             .any(|x| x == path)
         {
@@ -881,7 +871,7 @@ pub fn add_persist_path(
             }
         }
 
-        let mut list = extract_string_list(doc, &key_path);
+        let mut list = doc.get_string_list(&key_path);
         if !list.iter().any(|x| x == path) {
             list.push(path.to_string());
         }
@@ -911,7 +901,7 @@ pub fn remove_persist_path(
         cfg,
         &format!("Removed persistent path '{}'", path),
         |doc| {
-            let mut list = extract_string_list(doc, &key_path);
+            let mut list = doc.get_string_list(&key_path);
             list.retain(|x| x != path);
             doc.set_path(
                 &key_path,
@@ -928,7 +918,23 @@ pub fn remove_persist_path(
 pub struct FeatureStatus {
     pub name: &'static str,
     pub enabled: bool,
+    pub default_enabled: bool,
+    pub is_override: bool,
+    pub category: &'static str,
     pub description: &'static str,
+    pub packages: &'static [&'static str],
+    pub services: &'static [&'static str],
+    pub persisted_paths: &'static [&'static str],
+    pub notes: &'static str,
+    pub requires_desktop: bool,
+}
+
+pub fn feature_default_for_profile(feat: &str, profile: &str) -> bool {
+    match feat {
+        "gaming" => profile == "gaming",
+        "flatpak" | "bluetooth" | "shell" => true,
+        _ => false,
+    }
 }
 
 pub fn list_features(doc: &JsonValue) -> Vec<FeatureStatus> {
@@ -939,31 +945,115 @@ pub fn list_features(doc: &JsonValue) -> Vec<FeatureStatus> {
     features()
         .iter()
         .map(|&feat| {
-            let default_val = match feat {
-                "gaming" => profile == "gaming",
-                "flatpak" | "bluetooth" | "shell" => true,
-                _ => false,
-            };
-            let enabled = doc
-                .get_path(&["features", feat])
-                .and_then(|v| v.as_bool())
-                .unwrap_or(default_val);
-            let description = match feat {
-                "gaming" => "Steam, Proton/Wine ntsync module, 32-bit drivers, and gaming sysctls",
-                "containers" => "Podman rootless/rootful container engine with Docker CLI compatibility",
-                "virtualization" => "KVM/QEMU/libvirtd hypervisor with swtpm and virt-manager",
-                "flatpak" => "Flatpak sandboxed desktop application store and XDG desktop portals",
-                "printing" => "CUPS printing daemon with Gutenprint drivers and persistent spools",
-                "scanning" => "SANE + AirScan document scanning subsystem and Skanpage",
-                "bluetooth" => "BlueZ Bluetooth stack with WirePlumber codecs and paired persistence",
-                "shell" => "Curated Zsh & Bash environment ergonomics and aliases",
-                "nixLd" => "programs.nix-ld dynamic linker shim for unpatched Linux ELF binaries",
-                _ => "",
-            };
+            let default_enabled = feature_default_for_profile(feat, profile);
+            let explicit = doc.get_path(&["features", feat]).and_then(|v| v.as_bool());
+            let enabled = explicit.unwrap_or(default_enabled);
+            let is_override = explicit.is_some_and(|v| v != default_enabled);
+            let (category, description, packages, services, persisted_paths, notes, requires_desktop) =
+                match feat {
+                    "gaming" => (
+                        "Desktop & Media",
+                        "Steam, Proton/Wine ntsync module, 32-bit drivers, and gaming sysctls",
+                        &["steam", "gamescope"][..],
+                        &["gamemode (recommended)"][..],
+                        &["~/.local/share/Steam"][..],
+                        "Enables ntsync kernel module, vm.max_map_count=2147483642, and Remote Play firewall ports.",
+                        true,
+                    ),
+                    "containers" => (
+                        "Dev & Compute",
+                        "Podman rootless/rootful container engine with Docker CLI compatibility",
+                        &["podman"][..],
+                        &["podman.socket"][..],
+                        &["/var/lib/containers", "/var/lib/docker"][..],
+                        "Adds primary & extra users to the podman group with DNS-enabled default network.",
+                        false,
+                    ),
+                    "virtualization" => (
+                        "Dev & Compute",
+                        "KVM/QEMU/libvirtd hypervisor with swtpm and virt-manager",
+                        &["qemu_kvm", "virt-manager"][..],
+                        &["libvirtd"][..],
+                        &["/var/lib/libvirt"][..],
+                        "Grants libvirtd & kvm group access; enables SPICE USB redirection when desktop is active.",
+                        false,
+                    ),
+                    "flatpak" => (
+                        "Desktop & Media",
+                        "Flatpak sandboxed desktop application store and XDG desktop portals",
+                        &["flatpak"][..],
+                        &["xdg-desktop-portal"][..],
+                        &["/var/lib/flatpak"][..],
+                        "Requires desktop UI (KDE Plasma 6) for graphical portal integration.",
+                        true,
+                    ),
+                    "printing" => (
+                        "Hardware & Peripherals",
+                        "CUPS printing daemon with Gutenprint drivers and persistent spools",
+                        &["cups", "gutenprint"][..],
+                        &["cups"][..],
+                        &["/var/lib/cups", "/var/spool/cups"][..],
+                        "Adds user to lp group and enables Avahi mDNS discovery by default.",
+                        false,
+                    ),
+                    "scanning" => (
+                        "Hardware & Peripherals",
+                        "SANE + AirScan document scanning subsystem and Skanpage",
+                        &["sane-airscan", "kdePackages.skanpage"][..],
+                        &["saned", "udev-rules"][..],
+                        &[][..],
+                        "Adds user to scanner & lp groups and enables Avahi mDNS discovery by default.",
+                        false,
+                    ),
+                    "bluetooth" => (
+                        "Hardware & Peripherals",
+                        "BlueZ Bluetooth stack with WirePlumber codecs and paired persistence",
+                        &["bluez"][..],
+                        &["bluetooth"][..],
+                        &["/var/lib/bluetooth"][..],
+                        "Enables Bluetooth audio codecs (AAC/LDAC/aptX) via PipeWire on desktop profiles.",
+                        false,
+                    ),
+                    "shell" => (
+                        "Dev & Compute",
+                        "Curated Zsh & Bash environment ergonomics and aliases",
+                        &["zsh"][..],
+                        &[][..],
+                        &["~/.zshrc", "~/.zsh_history"][..],
+                        "Configures interactive aliases (ll, la, strata-app) in environment.shellAliases.",
+                        false,
+                    ),
+                    "nixLd" => (
+                        "Dev & Compute",
+                        "programs.nix-ld dynamic linker shim for unpatched Linux ELF binaries",
+                        &["nix-ld"][..],
+                        &[][..],
+                        &[][..],
+                        "Provides glibc/zlib/zstd/openssl/libGL runtime libraries for prebuilt third-party binaries.",
+                        false,
+                    ),
+                    _ => (
+                        "Other",
+                        "",
+                        &[][..],
+                        &[][..],
+                        &[][..],
+                        "",
+                        false,
+                    ),
+                };
             FeatureStatus {
                 name: feat,
                 enabled,
+                default_enabled,
+                is_override,
+                category,
                 description,
+                packages,
+                services,
+                persisted_paths,
+                notes,
+                requires_desktop,
             }
         })
         .collect()
@@ -992,6 +1082,25 @@ pub fn set_feature(cfg: &AppConfig, name: &str, enable: bool) -> Result<SaveOutc
     )
 }
 
+pub fn reset_feature_overrides(cfg: &AppConfig) -> Result<SaveOutcome, StateError> {
+    mutate_manifest(
+        cfg,
+        "Reset all subsystem features to active profile defaults",
+        |doc| {
+            let profile = doc
+                .get("profile")
+                .and_then(|v| v.as_str())
+                .unwrap_or("desktop")
+                .to_string();
+            for &feat in features() {
+                let def = feature_default_for_profile(feat, &profile);
+                doc.set_path(&["features", feat], JsonValue::Bool(def));
+            }
+            Ok(())
+        },
+    )
+}
+
 // ── Profiles ────────────────────────────────────────────────────────────────
 
 #[derive(Clone, Debug)]
@@ -1001,6 +1110,97 @@ pub struct ProfileDetail {
     pub scheduler: &'static str,
     pub summary: &'static str,
     pub active: bool,
+    pub desktop_enabled: bool,
+    pub power_policy: &'static str,
+    pub default_audio: &'static str,
+    pub default_mac_rand: bool,
+    pub default_thermald: bool,
+    pub default_irqbalance: bool,
+    pub default_nix_iso: bool,
+    pub default_gaming: bool,
+    pub default_tuning: bool,
+    pub recommended_persistence: &'static str,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProfileComparisonItem {
+    pub setting: &'static str,
+    pub current: String,
+    pub target: String,
+    pub changed: bool,
+}
+
+pub fn profile_detail_for(id: &str, active_id: &str) -> ProfileDetail {
+    let (title, scheduler, summary, recommended_persistence) = match id {
+        "desktop" => (
+            "Desktop",
+            "scx_bpfland (Auto)",
+            "Low-latency interactive desktop with performance power governor.",
+            "workstation",
+        ),
+        "laptop" => (
+            "Laptop",
+            "scx_lavd (PowerSave)",
+            "Adaptive AC/battery switching, balanced thermals, and Wi-Fi power saving.",
+            "workstation",
+        ),
+        "gaming" => (
+            "Gaming",
+            "scx_cake (Auto)",
+            "Frame-paced gaming, Steam/Gamescope, ntsync, and high vm.max_map_count.",
+            "workstation",
+        ),
+        "workstation" => (
+            "Workstation",
+            "scx_bpfland (Auto)",
+            "High-throughput compute, containers, and developer persistence.",
+            "developer",
+        ),
+        "server" => (
+            "Server (Headless)",
+            "Kernel EEVDF",
+            "Headless server footprint without KDE Plasma 6 desktop overhead.",
+            "minimal",
+        ),
+        "powersave" => (
+            "Powersave",
+            "Kernel EEVDF",
+            "Maximum battery longevity and power-saver policy.",
+            "minimal",
+        ),
+        _ => ("Custom", "auto", "", "workstation"),
+    };
+    let leaked_id: &'static str = profiles()
+        .iter()
+        .copied()
+        .find(|&p| p == id)
+        .unwrap_or("desktop");
+    let power_policy = match id {
+        "powersave" => "power-saver",
+        "laptop" | "server" => "balanced",
+        _ => "performance",
+    };
+    ProfileDetail {
+        id: leaked_id,
+        title,
+        scheduler,
+        summary,
+        active: id == active_id,
+        desktop_enabled: id != "server",
+        power_policy,
+        default_audio: if id == "gaming" || id == "workstation" {
+            "low-latency"
+        } else {
+            "balanced"
+        },
+        default_mac_rand: id == "laptop" || id == "powersave",
+        default_thermald: id == "laptop" || id == "powersave",
+        default_irqbalance: id == "workstation" || id == "server",
+        default_nix_iso: id != "server",
+        default_gaming: id == "gaming",
+        default_tuning: id != "powersave",
+        recommended_persistence,
+    }
 }
 
 pub fn list_profiles(doc: &JsonValue) -> Vec<ProfileDetail> {
@@ -1010,49 +1210,149 @@ pub fn list_profiles(doc: &JsonValue) -> Vec<ProfileDetail> {
         .unwrap_or("desktop");
     profiles()
         .iter()
-        .map(|&id| {
-            let (title, scheduler, summary) = match id {
-                "desktop" => (
-                    "Desktop",
-                    "scx_bpfland (Auto)",
-                    "Low-latency interactive desktop with performance power governor.",
-                ),
-                "laptop" => (
-                    "Laptop",
-                    "scx_lavd (PowerSave)",
-                    "Adaptive AC/battery switching, balanced thermals, and Wi-Fi power saving.",
-                ),
-                "gaming" => (
-                    "Gaming",
-                    "scx_cake (Auto)",
-                    "Frame-paced gaming, Steam/Gamescope, ntsync, and high vm.max_map_count.",
-                ),
-                "workstation" => (
-                    "Workstation",
-                    "scx_bpfland (Auto)",
-                    "High-throughput compute, containers, and developer persistence.",
-                ),
-                "server" => (
-                    "Server (Headless)",
-                    "Kernel EEVDF",
-                    "Headless server footprint without KDE Plasma 6 desktop overhead.",
-                ),
-                "powersave" => (
-                    "Powersave",
-                    "Kernel EEVDF",
-                    "Maximum battery longevity and power-saver policy.",
-                ),
-                _ => (id, "auto", ""),
-            };
-            ProfileDetail {
-                id,
-                title,
-                scheduler,
-                summary,
-                active: id == active,
-            }
+        .map(|&id| profile_detail_for(id, active))
+        .collect()
+}
+
+pub fn compare_profiles(doc: &JsonValue, target_profile: &str) -> Vec<ProfileComparisonItem> {
+    let current_id = doc
+        .get("profile")
+        .and_then(|v| v.as_str())
+        .unwrap_or("desktop");
+    let cur = profile_detail_for(current_id, current_id);
+    let tgt = profile_detail_for(target_profile, current_id);
+    let yn = |b: bool| if b { "Enabled" } else { "Disabled" }.to_string();
+
+    let rows = [
+        ("Hardware Profile", cur.title.to_string(), tgt.title.to_string()),
+        (
+            "Desktop Environment",
+            if cur.desktop_enabled { "KDE Plasma 6 Wayland".into() } else { "Headless (No GUI)".into() },
+            if tgt.desktop_enabled { "KDE Plasma 6 Wayland".into() } else { "Headless (No GUI)".into() },
+        ),
+        ("sched_ext Scheduler", cur.scheduler.to_string(), tgt.scheduler.to_string()),
+        ("Performance Tuning", yn(cur.default_tuning), yn(tgt.default_tuning)),
+        ("Power Profile", cur.power_policy.to_string(), tgt.power_policy.to_string()),
+        ("PipeWire Audio", cur.default_audio.to_string(), tgt.default_audio.to_string()),
+        ("Nix Daemon Isolation", yn(cur.default_nix_iso), yn(tgt.default_nix_iso)),
+        ("Wi-Fi MAC Randomization", yn(cur.default_mac_rand), yn(tgt.default_mac_rand)),
+        ("Intel Thermald", yn(cur.default_thermald), yn(tgt.default_thermald)),
+        ("IRQ Balance", yn(cur.default_irqbalance), yn(tgt.default_irqbalance)),
+        ("Default Gaming Feature", yn(cur.default_gaming), yn(tgt.default_gaming)),
+        ("Recommended Persistence", cur.recommended_persistence.to_string(), tgt.recommended_persistence.to_string()),
+    ];
+
+    rows.into_iter()
+        .map(|(setting, current, target)| ProfileComparisonItem {
+            changed: current != target,
+            setting,
+            current,
+            target,
         })
         .collect()
+}
+
+pub fn export_profile_bundle_json(doc: &JsonValue) -> String {
+    let mut bundle = JsonValue::Object(Vec::new());
+    bundle.set("schemaVersion", JsonValue::Number(2.0));
+    let profile = doc
+        .get("profile")
+        .and_then(|v| v.as_str())
+        .unwrap_or("desktop");
+    bundle.set("profile", JsonValue::String(profile.to_string()));
+    if let Some(f) = doc.get("features") {
+        bundle.set("features", f.clone());
+    }
+    if let Some(p) = doc.get("performance") {
+        bundle.set("performance", p.clone());
+    }
+    format!("{}\n", bundle.to_string_pretty())
+}
+
+pub fn export_profile_bundle_to_file(cfg: &AppConfig, path: &Path) -> Result<String, String> {
+    let doc = load_or_default_manifest(cfg);
+    let content = export_profile_bundle_json(&doc);
+    if cfg.dry_run.value {
+        return Ok(format!(
+            "[Simulation Mode] Would export profile & feature preset to {}",
+            path.display()
+        ));
+    }
+    fs::write(path, content.as_bytes())
+        .map_err(|e| format!("failed to write {}: {}", path.display(), e))?;
+    Ok(format!("Exported profile & feature preset to {}", path.display()))
+}
+
+pub fn import_profile_bundle_from_file(
+    cfg: &AppConfig,
+    path: &Path,
+) -> Result<SaveOutcome, StateError> {
+    let raw = fs::read_to_string(path)
+        .map_err(|e| StateError::Io(format!("failed to read {}: {}", path.display(), e)))?;
+    let imported = JsonValue::parse(&raw)
+        .map_err(|e| StateError::InvalidInput(format!("Invalid preset JSON: {}", e)))?;
+    if !imported.is_object() {
+        return Err(StateError::InvalidInput("Preset root must be a JSON object.".into()));
+    }
+    if let Some(p) = imported.get("profile") {
+        let Some(ps) = p.as_str() else {
+            return Err(StateError::InvalidInput("preset.profile must be a string.".into()));
+        };
+        if !profiles().contains(&ps) {
+            return Err(StateError::InvalidInput(format!(
+                "invalid profile '{}'. Expected one of: {}",
+                ps,
+                profiles().join(", ")
+            )));
+        }
+    }
+    if let Some(feat_obj) = imported.get("features") {
+        let Some(entries) = feat_obj.as_object() else {
+            return Err(StateError::InvalidInput("preset.features must be an object.".into()));
+        };
+        for (k, v) in entries {
+            if !features().contains(&k.as_str()) {
+                return Err(StateError::InvalidInput(format!("unknown feature '{}' in preset", k)));
+            }
+            if v.as_bool().is_none() {
+                return Err(StateError::InvalidInput(format!("features.{} must be boolean", k)));
+            }
+        }
+    }
+    if imported.get("profile").is_none()
+        && imported.get("features").is_none()
+        && imported.get("performance").is_none()
+    {
+        return Err(StateError::InvalidInput(
+            "Preset must contain at least one of: profile, features, performance.".into(),
+        ));
+    }
+
+    mutate_manifest(
+        cfg,
+        &format!("Imported profile & feature preset from {}", path.display()),
+        |doc| {
+            if let Some(ps) = imported.get("profile").and_then(|v| v.as_str()) {
+                doc.set("profile", JsonValue::String(ps.to_string()));
+            }
+            if let Some(entries) = imported.get("features").and_then(|v| v.as_object()) {
+                for (k, v) in entries {
+                    if let Some(b) = v.as_bool() {
+                        doc.set_path(&["features", k], JsonValue::Bool(b));
+                    }
+                }
+            }
+            if let Some(perf) = imported.get("performance") {
+                if !perf.is_object() {
+                    return Err(StateError::InvalidInput(
+                        "preset.performance must be a JSON object.".into(),
+                    ));
+                }
+                doc.set("performance", perf.clone());
+            }
+            Ok(())
+        },
+    )
 }
 
 pub fn set_profile(cfg: &AppConfig, target: &str) -> Result<SaveOutcome, StateError> {
@@ -1215,8 +1515,8 @@ pub fn get_security_status(doc: &JsonValue) -> SecurityStatus {
         .get_path(&["security", "firewall"])
         .and_then(|v| v.as_bool())
         .unwrap_or(true);
-    let allowed_tcp_ports = extract_string_list(doc, &["security", "allowedTcpPorts"]);
-    let allowed_udp_ports = extract_string_list(doc, &["security", "allowedUdpPorts"]);
+    let allowed_tcp_ports = doc.get_string_list(&["security", "allowedTcpPorts"]);
+    let allowed_udp_ports = doc.get_string_list(&["security", "allowedUdpPorts"]);
     let apparmor = doc
         .get_path(&["security", "apparmor"])
         .and_then(|v| v.as_bool())
@@ -1241,7 +1541,7 @@ pub fn get_security_status(doc: &JsonValue) -> SecurityStatus {
         .get_path(&["security", "ssh", "passwordAuthentication"])
         .and_then(|v| v.as_bool())
         .unwrap_or(true);
-    let authorized_keys = extract_string_list(doc, &["security", "ssh", "authorizedKeys"]);
+    let authorized_keys = doc.get_string_list(&["security", "ssh", "authorizedKeys"]);
     SecurityStatus {
         hardening,
         firewall,
@@ -1381,7 +1681,7 @@ pub fn add_ssh_key(cfg: &AppConfig, raw_key: &str) -> Result<SaveOutcome, StateE
         ));
     }
     mutate_manifest(cfg, "Added SSH authorized public key", |doc| {
-        let mut keys = extract_string_list(doc, &["security", "ssh", "authorizedKeys"]);
+        let mut keys = doc.get_string_list(&["security", "ssh", "authorizedKeys"]);
         if !keys.iter().any(|k| k == key) {
             keys.push(key.to_string());
         }
@@ -1401,7 +1701,8 @@ pub fn remove_ssh_key(cfg: &AppConfig, pattern: &str) -> Result<SaveOutcome, Sta
         ));
     }
     mutate_manifest(cfg, "Removed SSH authorized public key", |doc| {
-        let keys: Vec<String> = extract_string_list(doc, &["security", "ssh", "authorizedKeys"])
+        let keys: Vec<String> = doc
+            .get_string_list(&["security", "ssh", "authorizedKeys"])
             .into_iter()
             .filter(|k| k != pat && !k.contains(pat))
             .collect();
@@ -1950,7 +2251,7 @@ pub fn extract_setup_spec(doc: &JsonValue) -> SystemSetupSpec {
             .get_path(&["hardware", "nvidiaOpen"])
             .and_then(|v| v.as_bool())
             .unwrap_or(true),
-        gpus: extract_string_list(doc, &["hardware", "gpu"]),
+        gpus: doc.get_string_list(&["hardware", "gpu"]),
         prime_intel: opt_str(&["hardware", "prime", "intelBusId"]),
         prime_amd: opt_str(&["hardware", "prime", "amdgpuBusId"]),
         prime_nvidia: opt_str(&["hardware", "prime", "nvidiaBusId"]),
@@ -2021,7 +2322,7 @@ pub fn extract_setup_spec(doc: &JsonValue) -> SystemSetupSpec {
             .unwrap_or(6),
         qos_udp_ports: {
             if doc.get_path(&["network", "qos", "udpPorts"]).is_some() {
-                extract_string_list(doc, &["network", "qos", "udpPorts"])
+                doc.get_string_list(&["network", "qos", "udpPorts"])
             } else {
                 vec![
                     "27015-27050".to_string(),
@@ -2368,6 +2669,124 @@ pub fn apply_setup_spec(cfg: &AppConfig, spec: &SystemSetupSpec) -> Result<SaveO
             Ok(())
         },
     )
+}
+
+// ── Declarative Additional Local Users (`extraUsers`) ───────────────────────
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExtraUserEntry {
+    pub username: String,
+    pub wheel: bool,
+    pub authorized_keys: Vec<String>,
+}
+
+pub fn list_extra_users(doc: &JsonValue) -> Vec<ExtraUserEntry> {
+    doc.get("extraUsers")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|u| {
+                    let username = u.get("username").and_then(|v| v.as_str())?.to_string();
+                    let wheel = u.get("wheel").and_then(|v| v.as_bool()).unwrap_or(false);
+                    let authorized_keys = u.get_string_list(&["authorizedKeys"]);
+                    Some(ExtraUserEntry {
+                        username,
+                        wheel,
+                        authorized_keys,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+pub fn upsert_extra_user(
+    cfg: &AppConfig,
+    raw_username: &str,
+    wheel: bool,
+) -> Result<SaveOutcome, StateError> {
+    let user = raw_username.trim();
+    if !is_valid_username(user) {
+        return Err(StateError::InvalidInput(format!(
+            "invalid or reserved username '{}' (must match ^[a-z_][a-z0-9_-]{{0,30}}$ and not be reserved)",
+            user
+        )));
+    }
+    mutate_manifest(
+        cfg,
+        &format!("Configured extra user '{}' (wheel={})", user, wheel),
+        |doc| {
+            let primary = doc
+                .get("username")
+                .and_then(|v| v.as_str())
+                .unwrap_or("user");
+            if primary == user {
+                return Err(StateError::InvalidInput(format!(
+                    "'{}' is already the primary user account",
+                    user
+                )));
+            }
+            let mut users: Vec<JsonValue> = doc
+                .get("extraUsers")
+                .and_then(|v| v.as_array())
+                .cloned()
+                .unwrap_or_default();
+            let mut updated = false;
+            for entry in &mut users {
+                if entry.get("username").and_then(|v| v.as_str()) == Some(user) {
+                    entry.set("wheel", JsonValue::Bool(wheel));
+                    updated = true;
+                }
+            }
+            if !updated {
+                users.push(JsonValue::Object(vec![
+                    ("username".into(), JsonValue::String(user.to_string())),
+                    ("wheel".into(), JsonValue::Bool(wheel)),
+                    ("authorizedKeys".into(), JsonValue::Array(Vec::new())),
+                ]));
+            }
+            doc.set("extraUsers", JsonValue::Array(users));
+            Ok(())
+        },
+    )
+}
+
+pub fn remove_extra_user(cfg: &AppConfig, raw_username: &str) -> Result<SaveOutcome, StateError> {
+    let user = raw_username.trim();
+    if user.is_empty() {
+        return Err(StateError::InvalidInput("Specify a username to remove.".into()));
+    }
+    mutate_manifest(cfg, &format!("Removed extra user '{}'", user), |doc| {
+        let mut users: Vec<JsonValue> = doc
+            .get("extraUsers")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+        let before = users.len();
+        users.retain(|u| u.get("username").and_then(|v| v.as_str()) != Some(user));
+        if users.len() == before {
+            return Err(StateError::InvalidInput(format!(
+                "Extra user '{}' was not found in manifest.json",
+                user
+            )));
+        }
+        doc.set("extraUsers", JsonValue::Array(users));
+        Ok(())
+    })
+}
+
+pub fn export_manifest_to_file(cfg: &AppConfig, dest: &Path) -> Result<String, String> {
+    let doc = load_or_default_manifest(cfg);
+    let content = format!("{}\n", doc.to_string_pretty());
+    if cfg.dry_run.value {
+        return Ok(format!(
+            "[Simulation Mode] Would export manifest.json to {}",
+            dest.display()
+        ));
+    }
+    fs::write(dest, content.as_bytes())
+        .map_err(|e| format!("failed to write {}: {}", dest.display(), e))?;
+    Ok(format!("Exported Schema v2 manifest to {}", dest.display()))
 }
 
 pub fn import_manifest_from_file(
@@ -2911,6 +3330,63 @@ mod tests {
         let sim_msg = export_packages_to_file(&cfg, &sim_path).unwrap();
         assert!(sim_msg.contains("[Simulation Mode]"));
         assert!(!sim_path.exists());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_profile_comparison_bundles_extra_users_and_manifest_export() {
+        let (dir, mut cfg) = test_cfg("profiles-users");
+        let doc = load_manifest(&cfg.manifest_path.value).unwrap();
+
+        // Profile comparison & feature overrides
+        let cmp = compare_profiles(&doc, "server");
+        assert!(cmp.iter().any(|c| c.setting == "Desktop Environment" && c.changed));
+        assert!(cmp.iter().any(|c| c.setting == "sched_ext Scheduler" && c.changed));
+
+        set_feature(&cfg, "containers", true).unwrap();
+        let fl = list_features(&load_manifest(&cfg.manifest_path.value).unwrap());
+        let cont = fl.iter().find(|f| f.name == "containers").unwrap();
+        assert!(cont.enabled && cont.is_override && !cont.default_enabled);
+
+        reset_feature_overrides(&cfg).unwrap();
+        let fl2 = list_features(&load_manifest(&cfg.manifest_path.value).unwrap());
+        let cont2 = fl2.iter().find(|f| f.name == "containers").unwrap();
+        assert!(!cont2.enabled && !cont2.is_override);
+
+        // Bundle export & import
+        set_profile(&cfg, "workstation").unwrap();
+        set_feature(&cfg, "nixLd", true).unwrap();
+        let bundle_path = dir.join("preset.json");
+        export_profile_bundle_to_file(&cfg, &bundle_path).unwrap();
+        set_profile(&cfg, "desktop").unwrap();
+        set_feature(&cfg, "nixLd", false).unwrap();
+        import_profile_bundle_from_file(&cfg, &bundle_path).unwrap();
+        let restored = load_manifest(&cfg.manifest_path.value).unwrap();
+        assert_eq!(restored.get("profile").and_then(|v| v.as_str()), Some("workstation"));
+        assert_eq!(restored.get_path(&["features", "nixLd"]).and_then(|v| v.as_bool()), Some(true));
+
+        // extraUsers CRUD + primary collision guard
+        upsert_extra_user(&cfg, "bob", true).unwrap();
+        let users = list_extra_users(&load_manifest(&cfg.manifest_path.value).unwrap());
+        assert_eq!(users.len(), 1);
+        assert_eq!(users[0].username, "bob");
+        assert!(users[0].wheel);
+        assert!(upsert_extra_user(&cfg, "user", false).is_err());
+        assert!(upsert_extra_user(&cfg, "root", false).is_err());
+        upsert_extra_user(&cfg, "bob", false).unwrap();
+        assert!(!list_extra_users(&load_manifest(&cfg.manifest_path.value).unwrap())[0].wheel);
+        remove_extra_user(&cfg, "bob").unwrap();
+        assert!(list_extra_users(&load_manifest(&cfg.manifest_path.value).unwrap()).is_empty());
+
+        // Manifest export respects dry-run
+        let exp_path = dir.join("manifest-export.json");
+        export_manifest_to_file(&cfg, &exp_path).unwrap();
+        assert!(exp_path.exists());
+        cfg.dry_run.set(true, crate::config::Origin::Override);
+        let sim_exp = dir.join("manifest-sim.json");
+        export_manifest_to_file(&cfg, &sim_exp).unwrap();
+        assert!(!sim_exp.exists());
 
         let _ = fs::remove_dir_all(&dir);
     }

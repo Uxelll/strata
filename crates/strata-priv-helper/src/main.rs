@@ -23,7 +23,10 @@ use strata_core::installer::{
     IPC_ERR_PREFIX, IPC_OK_PREFIX, IPC_PROGRESS_PREFIX,
 };
 use strata_core::json::JsonValue;
-use strata_core::lock::{backup_flake_lock_direct, is_root, sha256_hex, write_secret_file_direct, FileLock};
+use strata_core::lock::{
+    backup_flake_lock_direct, ensure_no_symlink_components, ensure_subtree_has_no_symlinks,
+    is_root, sha256_hex, write_secret_file_direct, FileLock,
+};
 use strata_core::schema::{is_valid_username, validate_manifest};
 use strata_core::state::atomic_write_manifest_file;
 use strata_core::ProgressEvent;
@@ -410,56 +413,6 @@ fn validate_priv_rel_persist_path(raw: &str) -> Result<PathBuf, String> {
         return Err("refusing to restore over '.snapshots' management directory".into());
     }
     Ok(rel.to_path_buf())
-}
-
-fn ensure_no_symlink_components(base: &Path, rel: &Path) -> Result<(), String> {
-    let mut cur = base.to_path_buf();
-    for comp in rel.components() {
-        let Component::Normal(seg) = comp else {
-            return Err("path must contain only normal path segments".into());
-        };
-        cur.push(seg);
-        if let Ok(meta) = fs::symlink_metadata(&cur) {
-            if meta.file_type().is_symlink() {
-                return Err(format!(
-                    "refusing to traverse or overwrite symlink '{}'",
-                    cur.display()
-                ));
-            }
-        }
-    }
-    Ok(())
-}
-
-fn ensure_subtree_has_no_symlinks(root: &Path) -> Result<(), String> {
-    let meta = match fs::symlink_metadata(root) {
-        Ok(m) => m,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => {
-            return Err(format!(
-                "failed to inspect destination '{}' for symlinks: {}",
-                root.display(),
-                e
-            ))
-        }
-    };
-    if meta.file_type().is_symlink() {
-        return Err(format!(
-            "refusing to traverse or overwrite symlink '{}'",
-            root.display()
-        ));
-    }
-    if meta.file_type().is_dir() {
-        let entries = fs::read_dir(root)
-            .map_err(|e| format!("failed to scan directory '{}': {}", root.display(), e))?;
-        for entry in entries {
-            let entry = entry.map_err(|e| {
-                format!("failed to read entry in '{}': {}", root.display(), e)
-            })?;
-            ensure_subtree_has_no_symlinks(&entry.path())?;
-        }
-    }
-    Ok(())
 }
 
 fn lookup_group_gid(group_name: &str) -> Option<u32> {

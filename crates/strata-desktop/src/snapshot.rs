@@ -2,7 +2,10 @@
 //! Manages read-only point-in-time Btrfs snapshots of `/persist`.
 
 use crate::config::AppConfig;
-use crate::lock::{ensure_dir_exists, is_root, is_writable_path, privileged_command, run_priv_op};
+use crate::lock::{
+    ensure_dir_exists, ensure_no_symlink_components, ensure_subtree_has_no_symlinks,
+    format_unix_timestamp_utc, is_root, is_writable_path, privileged_command, run_priv_op,
+};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
@@ -12,6 +15,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub struct SnapshotItem {
     pub name: String,
     pub full_path: PathBuf,
+    pub created_utc: String,
 }
 
 pub fn snapshot_dir(cfg: &AppConfig) -> PathBuf {
@@ -36,11 +40,13 @@ pub fn list_snapshots(cfg: &AppConfig) -> Vec<SnapshotItem> {
             let mtime = fs::symlink_metadata(&full_path)
                 .and_then(|m| m.modified())
                 .unwrap_or(UNIX_EPOCH);
+            let secs = mtime.duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
             Some((
                 mtime,
                 SnapshotItem {
                     full_path,
                     name,
+                    created_utc: format_unix_timestamp_utc(secs),
                 },
             ))
         })
@@ -170,56 +176,6 @@ pub fn prune_snapshots(cfg: &AppConfig, keep: usize) -> Result<String, String> {
         deleted.len(),
         deleted.join(", ")
     ))
-}
-
-fn ensure_no_symlink_components(base: &Path, rel: &Path) -> Result<(), String> {
-    let mut cur = base.to_path_buf();
-    for comp in rel.components() {
-        let Component::Normal(seg) = comp else {
-            return Err("path must contain only normal path segments".into());
-        };
-        cur.push(seg);
-        if let Ok(meta) = fs::symlink_metadata(&cur) {
-            if meta.file_type().is_symlink() {
-                return Err(format!(
-                    "refusing to traverse or overwrite symlink '{}'",
-                    cur.display()
-                ));
-            }
-        }
-    }
-    Ok(())
-}
-
-fn ensure_subtree_has_no_symlinks(root: &Path) -> Result<(), String> {
-    let meta = match fs::symlink_metadata(root) {
-        Ok(m) => m,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => {
-            return Err(format!(
-                "failed to inspect destination '{}' for symlinks: {}",
-                root.display(),
-                e
-            ))
-        }
-    };
-    if meta.file_type().is_symlink() {
-        return Err(format!(
-            "refusing to traverse or overwrite symlink '{}'",
-            root.display()
-        ));
-    }
-    if meta.file_type().is_dir() {
-        let entries = fs::read_dir(root)
-            .map_err(|e| format!("failed to scan directory '{}': {}", root.display(), e))?;
-        for entry in entries {
-            let entry = entry.map_err(|e| {
-                format!("failed to read entry in '{}': {}", root.display(), e)
-            })?;
-            ensure_subtree_has_no_symlinks(&entry.path())?;
-        }
-    }
-    Ok(())
 }
 
 pub fn restore_snapshot_path(

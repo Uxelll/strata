@@ -2,18 +2,18 @@
 
 **A Next-Generation Stateless, Reproducible, High-Performance Linux Distribution Engineered From First Principles.**
 
-StrataOS is a clean-sheet operating system built on a pure, Zero-IFD NixOS foundation (`2` locked flake inputs: `nixpkgs` and `disko`) paired with a **native GTK 4 compiled Rust desktop control center & installer (`strata-desktop`)**, a **first-principles ephemeral-root persistence synthesizer**, **hardware-aware `sched_ext` BPF CPU scheduling**, and a **7-palette WCAG 2.1 AA/AAA verified dual-polarity design system**.
+StrataOS is a clean-sheet operating system built on a pure, Zero-IFD NixOS foundation (`2` locked flake inputs: `nixpkgs` and `disko`) paired with a **GPU-accelerated native GPUI (`gpui 0.2.2`) Rust desktop control center & installer (`strata-desktop`)**, a **first-principles ephemeral-root persistence synthesizer**, **hardware-aware `sched_ext` BPF CPU scheduling**, and a **7-palette WCAG 2.1 AA/AAA verified dual-polarity design system**.
 
 ---
 
 ## Core Architectural Pillars
 
-1. **Privilege-Separated Native GTK 4 Rust Stack ([`crates/`](crates/))**:
-   - Split cleanly along Unix & security boundaries with **zero external crates.io dependencies**:
-     - `strata-core`: zero-GUI JSON, Nix-generated Schema v2 contract, atomic I/O, SHA-256 compare-and-swap locking, and runtime env config.
-     - `strata-priv-helper`: minimal root Polkit helper depending **only** on `strata-core` (verified zero GTK/GLib linkage via `ldd`).
-     - `strata-desktop`: unprivileged native GTK 4 Control Center & Guided System Installer linking directly against `GTK 4` and `GLib/GIO` from the Nix store.
-   - Replaces terminal commands with **12 graphical workspaces**: Overview & Diff, System Lifecycle (Single-Build Closure Preview & Activation, Flake Updates, Generations & Rollback, Store GC), Declarative Packages, Selective Persistence (`/persist`), Profiles & Features, WCAG 2.1 AAA Themes, Display & Monitors, Security & OpenSSH + `0600` Passwords, Btrfs Snapshots, Diagnostics & Drift Auditor (backed by `/etc/strata/persistence.json`), System Setup / Raw Manifest Studio / Runtime Environment, and the Guided Graphical System Installer.
+1. **Privilege-Separated Native GPUI Rust Stack ([`crates/`](crates/))**:
+   - Split cleanly along Unix & security boundaries:
+     - `strata-core`: zero-GUI, zero-external-crate core providing JSON parsing, Nix-generated Schema v2 contract, atomic I/O, SHA-256 compare-and-swap locking, zero-subprocess `statvfs`/PCI hardware telemetry, and runtime env config.
+     - `strata-priv-helper`: minimal zero-crate root Polkit helper depending **only** on `strata-core` (verified zero GUI/display/GTK/Vulkan linkage via `ldd`).
+     - `strata-desktop`: unprivileged GPU-accelerated native GPUI (`gpui 0.2.2` over Wayland/X11 & Vulkan/Blade) Control Center & Guided System Installer packaged hermetically with `rustPlatform.buildRustPackage` and zero GTK/GLib linkage (verified via `ldd`).
+   - Replaces terminal commands with **13 graphical workspaces**: Overview & Live Telemetry (manifest diff, kernel memory/load/mount meters, systemd service health & operation history), System Lifecycle (Single-Build Closure Preview & Activation, Flake Updates, Generations & Closure Diff/Rollback, Store GC), Diagnostics & Drift Auditor (backed by `/etc/strata/persistence.json`, failed systemd units & Nix profile audits), Declarative Packages (nixpkgs search, metadata/dependency inspector & Nix profile overlap), First-Class Nix Profiles (V2/V3 JSON & legacy profile management, generations, closure diffs, upgrades, rollbacks & `extraPackages` promotion), Selective Persistence (`/persist`), Profiles & Features (comparison, dependency view, override tracking & JSON export/import), WCAG 2.1 AAA Themes, Display & Monitors (with live `/sys/class/drm` connector scan), Security & OpenSSH (`extraUsers` + `0600` Passwords), Btrfs Snapshots, Configuration Studio, and the Guided Graphical System Installer.
    - Protected by advisory `flock` locking + SHA-256 compare-and-swap on privileged writes, Schema v2 validation before write, atomic `.bak` backups, and graphical confirmation dialogs for destructive operations.
 2. **True Stateless Ephemeral Root ([`modules/stateless.nix`](modules/stateless.nix), [`modules/storage.nix`](modules/storage.nix))**:
    - `/` and `/tmp` are mounted as volatile `tmpfs` instances wiped clean on every reboot.
@@ -59,19 +59,23 @@ StrataOS is a clean-sheet operating system built on a pure, Zero-IFD NixOS found
 │   └── design/
 │       ├── themes.nix              # 7 self-contained semantic Base24 palettes (5 dark + 2 daylight)
 │       └── assets.nix              # Pure-Nix compiler & shared themes pack for KDE, GTK, Kitty, btop, Neovim, SVG
-├── crates/                         # Zero-crate Rust workspace split by responsibility & privilege boundary
-│   ├── strata-core/                # Zero-GUI core: JSON, contract, config, CAS locking, state, hardware & installer
-│   ├── strata-priv-helper/         # Minimal root Polkit helper (zero GTK/GLib linkage, verified via ldd)
-│   └── strata-desktop/             # Unprivileged native GTK 4 Control Center & Guided System Installer
+├── crates/                         # Privilege-separated Rust workspace (strata-core & priv-helper remain zero-crate)
+│   ├── strata-core/                # Zero-GUI core: JSON, contract, config, CAS locking, zero-subprocess statvfs/PCI telemetry (`hardware.rs`) & modular installer (`installer/{mod,disks,pipeline,ipc}.rs`)
+│   ├── strata-priv-helper/         # Minimal root Polkit helper (zero GUI/display linkage, verified via ldd)
+│   ├── xattr-compat/               # Minimal local patch for transitive `xattr 0.2.3` Linux `ENOATTR -> ENODATA` build compatibility with modern `libc`
+│   └── strata-desktop/             # Unprivileged native GPUI (`gpui 0.2.2`) Control Center & 6-step Guided System Installer (zero GTK/GLib linkage)
 │       └── src/
-│           ├── lib.rs              # Library root (re-exports strata_core)
-│           ├── lifecycle.rs        # Single-build closure preview, rebuild, update, rollback, clean, passwd
+│           ├── lib.rs              # Library root (re-exports strata_core + display env init_check)
+│           ├── lifecycle.rs        # Single-build closure preview, rebuild, update, diff, rollback, clean, passwd
+│           ├── nix_profiles.rs     # First-class Nix profile, generation, package, diff, conflict & recovery manager
+│           ├── packages.rs         # Locked nixpkgs search, attribute verification, inspect & curated bundles
+│           ├── history.rs          # Bounded 0600 Control Center operation audit log
+│           ├── telemetry.rs        # Live kernel memory, load, statvfs mount capacity, CPU/GPU/network, systemd & warning telemetry
 │           ├── snapshot.rs         # Read-only Btrfs snapshot manager (/persist/.snapshots)
-│           ├── doctor.rs           # System health diagnostics & /etc/strata/persistence.json drift auditor
-│           ├── theme.rs            # Multi-toolkit & live GTK 4 CSS driven by Nix-generated themes.json
-│           ├── gtk_ffi.rs          # Type-safe Widget handle & zero-dead-code GTK 4/GLib C FFI bindings
-│           ├── ui/                 # Modular 12-workspace GTK 4 Control Center & Installer UI
-│           └── main.rs             # Unprivileged GUI entry point (`strata-desktop`)
+│           ├── doctor.rs           # System health, Nix store/symlink & /etc/strata/persistence.json drift auditor
+│           ├── theme.rs            # Typed GPUI `DesignTokens` + multi-toolkit asset sync driven by Nix-generated themes.json
+│           ├── ui/                 # Modular GPUI 13-workspace Control Center (`page_*.rs`), reusable primitives (`design_system.rs`, `text_input.rs`) & 6-step Guided Installer (`page_installer.rs`)
+│           └── main.rs             # Unprivileged GPUI entry point (`strata-desktop`)
 ├── checks/                         # 9 hermetic Nix verification derivations
 ├── tests/                          # NixOS VM stateless lifecycle test suite
 ├── scripts/                        # WCAG auditor and benchmark automation
@@ -98,9 +102,9 @@ nix --extra-experimental-features 'nix-command flakes' run .#install
 
 **What this does automatically:**
 - Enables `nix-command` and `flakes` automatically on stock NixOS LiveCDs.
-- Builds **`strata-desktop`** (which bundles `disko`, `mkpasswd`, partitioning utilities, and wrapped GTK 4/Adwaita/SVG icons) and opens directly into the **System Installer** workspace (`STRATA_INSTALLER_MODE=1`).
-- Keeps the GTK 4 GUI unprivileged in your native GNOME/KDE Wayland session while automatically elevating only the headless partitioning & `nixos-install` backend via passwordless `sudo` (on NixOS LiveCD) or `pkexec`.
-- Prevents LiveCD & UI freezes by reclaiming build-time compiler cache (`rustc`/`gcc`) from RAM-backed `/nix/.rw-store`, enabling temporary compressed `zram` swap when absent, redirecting `nixos-install` scratch & cache onto disk-backed `/mnt/nix/var/nix/builds`, throttling Nix parallelism (`--max-jobs`, `--cores`, `max-substitution-jobs`) according to host RAM, and executing all blocking operations off the GTK 4 main thread.
+- Builds **`strata-desktop`** (which bundles `disko`, `mkpasswd`, partitioning utilities, GPUI Vulkan/Wayland/X11 runtime libraries, and SVG icons) and opens directly into the **System Installer** workspace (`STRATA_INSTALLER_MODE=1`).
+- Keeps the GPUI GUI unprivileged in your native Wayland/X11 session while automatically elevating only the headless partitioning & `nixos-install` backend via passwordless `sudo` (on NixOS LiveCD) or `pkexec`.
+- Prevents LiveCD & UI freezes and accelerates installs via cached `$LINK_DIR/strata-desktop` reuse, conditional LiveCD store GC (only when `/nix` or `/nix/.rw-store` free space `< 2048 MiB`), single-pass pure-Rust flake staging, direct `diskoScript` builds, concurrent non-destructive target preparation, automatic compressed `zram` swap, disk-backed `/mnt/nix/var/nix/builds`, RAM-tiered Nix parallelism with eval-cache enabled, and background-threaded execution off the GPUI UI thread.
 
 ### 2. Post-Install Control Center & Developer Verification
 
@@ -111,7 +115,7 @@ nix --extra-experimental-features 'nix-command flakes' run .#install
 # Inspect all flake outputs (100% Zero-IFD)
 nix --extra-experimental-features 'nix-command flakes' flake show --no-write-lock-file
 
-# Build the zero-GUI helper, native GTK 4 desktop application, themes pack, and 4K wallpapers
+# Build the zero-GUI helper, native GPUI desktop application, themes pack, and 4K wallpapers
 nix --extra-experimental-features 'nix-command flakes' build .#strata-priv-helper .#strata-desktop .#strata-themes-pack .#strata-wallpapers
 
 # Run all 9 automated NixOS architectural, WCAG contrast, and desktop app checks

@@ -48,7 +48,7 @@ pkgs.runCommandCC "check-strata-app" {
   echo ":: 1. Running ShellCheck on StrataOS shell scripts..."
   shellcheck ${installSh} ${benchSh}
 
-  echo ":: 2. Compiling & executing Rust tests across strata-core, strata-priv-helper, and strata-desktop..."
+  echo ":: 2. Compiling & executing Rust tests across strata-core and strata-priv-helper (strata-desktop runs in buildRustPackage doCheck)..."
   mkdir -p work/crates
   cp -r ${cratesSrc}/* work/crates/
 
@@ -64,21 +64,23 @@ pkgs.runCommandCC "check-strata-app" {
     work/crates/strata-priv-helper/src/main.rs -o work/priv_helper_tests
   ./work/priv_helper_tests
 
-  rustc --edition 2021 -D warnings --test --crate-name=strata_desktop \
-    -L ${pkgs.gtk4}/lib -L ${pkgs.glib.out}/lib \
-    -Clink-arg=-Wl,-rpath,${pkgs.gtk4}/lib:${pkgs.glib.out}/lib \
-    --extern strata_core=work/libstrata_core.rlib \
-    work/crates/strata-desktop/src/lib.rs -o work/desktop_tests
-  ./work/desktop_tests
-
-  echo ":: 3. Verifying privilege boundary (strata-priv-helper must have ZERO GTK/GLib linkage)..."
+  echo ":: 3. Verifying privilege boundary & zero GTK/GLib linkage in strata-desktop and strata-priv-helper..."
   test -x "${strataDesktop}/bin/strata-desktop"
   test -x "${strataPrivHelper}/bin/strata-priv-helper"
   test ! -e "${strataDesktop}/bin/strata-priv-helper"
   test ! -e "${strataDesktop}/share/polkit-1/actions/org.strataos.desktop.policy"
-  LDD_OUT="$(ldd "${strataPrivHelper}/bin/strata-priv-helper")"
-  if echo "$LDD_OUT" | grep -E 'libgtk|libglib|libgio|libgobject'; then
-    echo "FAIL: strata-priv-helper unexpectedly links GUI libraries!" >&2
+
+  HELPER_LDD="$(ldd "${strataPrivHelper}/bin/strata-priv-helper")"
+  if echo "$HELPER_LDD" | grep -E 'libgtk|libglib|libgio|libgobject|libwayland|libxcb|libX11|libvulkan'; then
+    echo "FAIL: strata-priv-helper unexpectedly links GUI/display libraries!" >&2
+    exit 1
+  fi
+
+  DESKTOP_BIN="${strataDesktop}/bin/.strata-desktop-wrapped"
+  test -x "$DESKTOP_BIN"
+  DESKTOP_LDD="$(ldd "$DESKTOP_BIN")"
+  if echo "$DESKTOP_LDD" | grep -E 'libgtk-4|libgtk-3|libglib-2\.0|libgio-2\.0|libgobject-2\.0'; then
+    echo "FAIL: GPUI strata-desktop unexpectedly links GTK/GLib libraries!" >&2
     exit 1
   fi
 

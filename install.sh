@@ -53,14 +53,19 @@ fi
 MEM_KB="$(awk '/^MemTotal:/ { print $2; exit }' /proc/meminfo 2>/dev/null || echo 8388608)"
 MEM_GIB="$(( (MEM_KB + 524288) / 1048576 ))"
 CPU_COUNT="$(nproc 2>/dev/null || echo 2)"
-if [[ "$MEM_GIB" -le 8 ]]; then
+if [[ "$MEM_GIB" -le 4 ]]; then
+  SAFE_JOBS="${STRATA_MAX_JOBS:-1}"
   SAFE_CORES="$(( CPU_COUNT < 2 ? CPU_COUNT : 2 ))"
   SAFE_SUBS="4"
+elif [[ "$MEM_GIB" -le 8 ]]; then
+  SAFE_JOBS="${STRATA_MAX_JOBS:-1}"
+  SAFE_CORES="$(( CPU_COUNT < 3 ? CPU_COUNT : 3 ))"
+  SAFE_SUBS="8"
 else
-  SAFE_CORES="$(( CPU_COUNT < 4 ? CPU_COUNT : 4 ))"
-  SAFE_SUBS="6"
+  SAFE_JOBS="${STRATA_MAX_JOBS:-2}"
+  SAFE_CORES="$(( CPU_COUNT < 6 ? CPU_COUNT : 6 ))"
+  SAFE_SUBS="16"
 fi
-SAFE_JOBS="${STRATA_MAX_JOBS:-1}"
 SAFE_CORES="${STRATA_BUILD_CORES:-$SAFE_CORES}"
 
 IS_LIVE_CD=0
@@ -74,13 +79,17 @@ INSTALL_BIN=""
 BUILT_LOCALLY=0
 if command -v strata-desktop >/dev/null 2>&1; then
   INSTALL_BIN="$(command -v strata-desktop)"
+elif [[ -x "$LINK_DIR/strata-desktop/bin/strata-desktop" ]]; then
+  INSTALL_BIN="$LINK_DIR/strata-desktop/bin/strata-desktop"
 else
-  echo ":: Preparing StrataOS 2.0 Installer (${MEM_GIB} GiB RAM; max-jobs=${SAFE_JOBS}, cores=${SAFE_CORES})..." >&2
+  echo ":: Preparing StrataOS 2.0 Installer (${MEM_GIB} GiB RAM; max-jobs=${SAFE_JOBS}, cores=${SAFE_CORES}, subs=${SAFE_SUBS})..." >&2
   OUT_PATH="$(
     nix --extra-experimental-features "nix-command flakes" build \
       --max-jobs "$SAFE_JOBS" \
       --cores "$SAFE_CORES" \
       --option max-substitution-jobs "$SAFE_SUBS" \
+      --option eval-cache true \
+      --option warn-dirty false \
       --out-link "$LINK_DIR/strata-desktop" \
       --print-out-paths \
       "path:$REPO_DIR#strata-desktop" | head -n 1
@@ -89,11 +98,17 @@ else
   BUILT_LOCALLY=1
 fi
 
-# On RAM-backed LiveCDs, reclaim unreferenced build-time compilers (rustc/gcc)
-# while keeping the `$LINK_DIR/strata-desktop` GC root intact.
+# On RAM-backed LiveCDs, reclaim unreferenced build-time compilers only when store headroom is low.
 if [[ "$BUILT_LOCALLY" -eq 1 && "$IS_LIVE_CD" -eq 1 && "${STRATA_SKIP_LIVE_GC:-0}" != "1" ]]; then
-  echo ":: Reclaiming build-time compiler cache from LiveCD RAM..." >&2
-  nix-store --gc >/dev/null 2>&1 || true
+  FREE_TARGET="/nix"
+  if [[ -d /nix/.rw-store ]]; then
+    FREE_TARGET="/nix/.rw-store"
+  fi
+  AVAIL_MIB="$(df -Pm "$FREE_TARGET" 2>/dev/null | awk 'NR==2 { print $4 }' || echo 4096)"
+  if [[ "$AVAIL_MIB" -lt 2048 ]]; then
+    echo ":: Low LiveCD store headroom (${AVAIL_MIB} MiB free); reclaiming build-time cache..." >&2
+    nix-store --gc >/dev/null 2>&1 || true
+  fi
 fi
 
 exec "$INSTALL_BIN" "$@"

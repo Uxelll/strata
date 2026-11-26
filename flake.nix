@@ -169,8 +169,19 @@
           rustc
           cargo
           gcc
-          gtk4
-          glib
+          pkg-config
+          cmake
+          vulkan-loader
+          libxkbcommon
+          wayland
+          libxcb
+          libx11
+          libxext
+          libxi
+          fontconfig
+          freetype
+          libglvnd
+          openssl
           shellcheck
           jq
           mkpasswd
@@ -179,6 +190,19 @@
           just
           disko.packages.${system}.disko
         ];
+        LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath (with pkgs; [
+          vulkan-loader
+          libxkbcommon
+          wayland
+          libxcb
+          libx11
+          libxext
+          libxi
+          fontconfig
+          freetype
+          libglvnd
+          openssl
+        ]);
         STRATA_CONTRACT_JSON = "${pkgs.writeText "strata-contract.json" (builtins.toJSON strataLib.contract)}";
         STRATA_THEMES_JSON = "${pkgs.writeText "strata-themes.json" strataLib.assets.themesJson}";
         STRATA_MANIFEST_EXAMPLE_JSON = "${./manifest.example.json}";

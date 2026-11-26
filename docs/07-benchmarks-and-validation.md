@@ -2,9 +2,12 @@
 
 ## 1. Native Desktop Application Architecture & Performance
 
-`strata-desktop` and `strata-priv-helper` compile offline with `rustc --edition 2021 -C opt-level=2 -D warnings` with zero external crates.io dependencies (`strata-desktop` links directly against `GTK 4` and `GLib/GIO` shared libraries in the Nix store, while `strata-priv-helper` has zero GUI linkage).
+`strata-core` and `strata-priv-helper` compile offline with standalone `rustc --edition 2021 -C opt-level=2 -D warnings` with zero external crates.io dependencies (`strata-priv-helper` is `1.3M` and verified free of GUI/Wayland/X11/Vulkan/GTK linkage via `ldd`), while unprivileged `strata-desktop` compiles hermetically via `rustPlatform.buildRustPackage` against `gpui 0.2.2` (`28M` wrapped binary, zero `libgtk`/`libglib`/`libgio`/`libgobject` linkage verified via `ldd`).
 
-- **Self-Test & Controller Startup (`STRATA_SELF_TEST=1`)**: Loads configuration across all 3 layers, inspects system status, enumerates block devices and hardware preflight metrics, executes full system diagnostics, and generates all 7 GTK 4 palette CSS stylesheets in milliseconds.
+- **Self-Test & Controller Startup (`STRATA_SELF_TEST=1`)**: Loads configuration across all 3 layers, inspects system status, enumerates block devices and hardware preflight metrics via zero-subprocess `statvfs` & single-pass PCI probing, checks Wayland/X11/headless display readiness, executes **19** system diagnostics checks (including Nix store/root usage, broken symlinks, and Nix profile health), and validates `DesignTokens` across all 7 palettes in **`17 ms` average wall-clock time** (`88 ms` over 5 runs), compared to **`31 ms` average** (`157 ms` over 5 runs) on the previous GTK 4 implementation.
+- **Live Display Smoke Benchmarks (`STRATA_AUTO_CLOSE_MS=200`)**:
+  - Wayland (`WAYLAND_DISPLAY=wayland-1`): cold Vulkan pipeline startup `1840 ms`, warm Control Center startup `1105 ms`, warm Guided Installer startup `747 ms` (`exit 0`, vs `1442 ms` baseline on GTK 4).
+  - X11 (`DISPLAY=:0`, `WAYLAND_DISPLAY=""`): `884 ms` (`exit 0`).
 - **Automated Benchmark Recipe**: Run `just bench` (`scripts/bench.sh`) using `hyperfine` to measure `STRATA_SELF_TEST=1 strata-desktop` wall-clock latency against `jq` baselines.
 
 ---
@@ -15,7 +18,7 @@
 | :--- | :--- | :--- |
 | **Locked Flake Inputs (`flake.lock`)** | **`2`** (`nixpkgs`, `disko`) | Minimal supply-chain surface and deterministic lockfile maintenance |
 | **`nix flake show` IFD Status** | **100% Clean (Zero IFD)** across all checks, configs, and packages | Fast, deterministic evaluation without realizing derivations during eval |
-| **Desktop Control Center Workspaces** | **`12` Workspaces** | Full transactional control over lifecycle, packages, persistence, themes, displays, security, snapshots, diagnostics, setup, and installation |
+| **Desktop Control Center Workspaces** | **`13` Workspaces** (including first-class **Nix Profiles** & 6-Step **System Installer**) | Full transactional control over lifecycle, Nix profiles, packages, persistence, themes, displays, security, snapshots, diagnostics, setup, and installation |
 | **WCAG 2.1 Verified Palettes** | **`7` Dual-Polarity** (5 Dark + 2 Daylight, AAA body text `15.41:1 – 17.06:1`) | Accessible in both dark studios and high-ambient-light environments |
 
 ---
@@ -34,4 +37,4 @@ All 9 automated check derivations in [`checks/default.nix`](../checks/default.ni
 | `desktop` | [`checks/desktop.nix`](../checks/desktop.nix) | KDE Plasma 6 Wayland, PipeWire latency profiles & BT codecs, KDE Connect, Night Light `kwinrc` seed, Thunderbolt, battery charge limits, `virtualization`/`scanning`/`nixLd` features, and expanded `activated-manifest.json`. |
 | `design-system` | [`checks/design-system.nix`](../checks/design-system.nix) | Executes [`scripts/design-audit.py`](../scripts/design-audit.py) verifying WCAG 2.1 AAA/AA contrast across all 7 themes, plus verifies all 42 compiled toolkit files. |
 | `matrix` | [`checks/matrix.nix`](../checks/matrix.nix) | Evaluates **10 positive hardware/feature configurations** and **18 negative contract configurations** (verifying eval-time rejection of reserved users, bad disks, duplicate usernames, TPM2 without encryption, strict DoT on system DNS, invalid firewall/QoS ports, etc.). |
-| `app` | [`checks/app.nix`](../checks/app.nix) | Runs `shellcheck` on all scripts, compiles and executes all **Rust unit & integration tests** across all 3 crates (`strata-core`, `strata-priv-helper`, `strata-desktop`), verifies zero GTK/GLib linkage on standalone `strata-priv-helper`, verifies `STRATA_SELF_TEST=1 strata-desktop`, and validates `.desktop` files, SVG icons, and Polkit policy. |
+| `app` | [`checks/app.nix`](../checks/app.nix) | Runs `shellcheck` on all scripts (`install.sh`, `scripts/bench.sh`), executes **68 Rust unit & integration tests** (`38` in `strata-core`, `4` in `strata-priv-helper`, plus `26` in `strata-desktop` via `buildRustPackage` `doCheck`), verifies zero GUI/display linkage on standalone `strata-priv-helper` and zero GTK/GLib linkage on GPUI `.strata-desktop-wrapped`, verifies `STRATA_SELF_TEST=1 strata-desktop`, and validates `.desktop` files, SVG icons, and Polkit policy. |

@@ -34,13 +34,31 @@ let
       pkgs.coreutils
     ];
 
-  gtkGuiDeps = [
-    pkgs.gtk4
-    pkgs.glib
-    pkgs.librsvg
-    pkgs.adwaita-icon-theme
-    pkgs.hicolor-icon-theme
-    pkgs.gsettings-desktop-schemas
+  workspaceSrc = lib.cleanSourceWith {
+    src = ../.;
+    filter = path: _type:
+      let
+        rel = lib.removePrefix (toString ../. + "/") (toString path);
+      in
+      rel == "Cargo.toml"
+      || rel == "Cargo.lock"
+      || rel == "manifest.example.json"
+      || rel == "crates"
+      || lib.hasPrefix "crates/" rel;
+  };
+
+  gpuiRuntimeLibs = [
+    pkgs.vulkan-loader
+    pkgs.libxkbcommon
+    pkgs.wayland
+    pkgs.libxcb
+    pkgs.libx11
+    pkgs.libxext
+    pkgs.libxi
+    pkgs.fontconfig
+    pkgs.freetype
+    pkgs.libglvnd
+    pkgs.openssl
   ];
 
   # Standalone Zero-GUI Polkit Privileged Operations Helper (`strata-priv-helper`).
@@ -113,20 +131,32 @@ POLICY
     };
   };
 
-  # Unprivileged Native GTK 4 Desktop Control Center & Graphical Installer (`strata-desktop`).
-  # Compiled with `-C opt-level=2 -C codegen-units=1` to keep peak LLVM memory bounded on LiveCDs.
-  strata-desktop = pkgs.stdenv.mkDerivation {
+  # Unprivileged Native GPUI Desktop Control Center & Graphical Installer (`strata-desktop`).
+  # Compiled hermetically via `buildRustPackage` with zero GTK/GLib dependencies.
+  strata-desktop = pkgs.rustPlatform.buildRustPackage {
     pname = "strata-desktop";
     version = "2.0.0";
-    dontUnpack = true;
-    dontWrapGApps = true;
+    src = workspaceSrc;
+
+    cargoLock = {
+      lockFile = ../Cargo.lock;
+    };
+
+    cargoBuildFlags = [ "-p" "strata-desktop" ];
+    cargoTestFlags = [ "-p" "strata-desktop" ];
 
     nativeBuildInputs = [
-      pkgs.rustc
-      pkgs.wrapGAppsHook4
+      pkgs.pkg-config
+      pkgs.cmake
+      pkgs.makeWrapper
       pkgs.coreutils
     ];
-    buildInputs = gtkGuiDeps;
+    nativeCheckInputs = [
+      pkgs.mkpasswd
+      pkgs.util-linux
+      pkgs.coreutils
+    ];
+    buildInputs = gpuiRuntimeLibs;
 
     STRATA_MKPASSWD_BIN = "${pkgs.mkpasswd}/bin/mkpasswd";
     STRATA_RUNTIME_PATH = lib.makeBinPath installerRuntimeDeps;
@@ -135,37 +165,8 @@ POLICY
     STRATA_THEMES_JSON = "${themesJson}";
     STRATA_MANIFEST_EXAMPLE_JSON = "${manifestExample}";
 
-    buildPhase = ''
-      runHook preBuild
-      mkdir -p work/crates
-      cp -r ${cratesSrc}/* work/crates/
-
-      # 1. Zero-GUI Core Library (`strata_core`)
-      rustc --edition 2021 --crate-type=rlib --crate-name=strata_core \
-        -C opt-level=2 -C codegen-units=1 -D warnings \
-        work/crates/strata-core/src/lib.rs -o work/libstrata_core.rlib
-
-      # 2. Native GTK 4 Desktop Control Center & Installer (`strata-desktop`)
-      rustc --edition 2021 --crate-type=rlib --crate-name=strata_desktop \
-        -C opt-level=2 -C codegen-units=1 -D warnings \
-        -L ${pkgs.gtk4}/lib -L ${pkgs.glib.out}/lib \
-        --extern strata_core=work/libstrata_core.rlib \
-        work/crates/strata-desktop/src/lib.rs -o work/libstrata_desktop.rlib
-
-      rustc --edition 2021 -C opt-level=2 -C codegen-units=1 -D warnings \
-        -L dependency=work \
-        -L ${pkgs.gtk4}/lib -L ${pkgs.glib.out}/lib \
-        -Clink-arg=-Wl,-rpath,${pkgs.gtk4}/lib:${pkgs.glib.out}/lib \
-        --extern strata_core=work/libstrata_core.rlib \
-        --extern strata_desktop=work/libstrata_desktop.rlib \
-        work/crates/strata-desktop/src/main.rs -o strata-desktop
-      runHook postBuild
-    '';
-
-    installPhase = ''
-      runHook preInstall
-      mkdir -p "$out/bin" "$out/share/applications" "$out/share/icons/hicolor/scalable/apps"
-      install -m 0755 strata-desktop "$out/bin/strata-desktop"
+    postInstall = ''
+      mkdir -p "$out/share/applications" "$out/share/icons/hicolor/scalable/apps"
 
       cat > "$out/share/applications/strata-desktop.desktop" <<'DESKTOP'
 [Desktop Entry]
@@ -185,7 +186,7 @@ DESKTOP
 Type=Application
 Name=Install StrataOS
 GenericName=System Installer
-Comment=Native GTK 4 Guided & Preseed Installer for StrataOS 2.0
+Comment=Native GPUI Guided & Preseed Installer for StrataOS 2.0
 Exec=env STRATA_INSTALLER_MODE=1 strata-desktop
 Icon=strata-installer
 Terminal=false
@@ -210,12 +211,13 @@ SVG
   <path d="M64 70v32m0 0l-14-14m14 14l14-14" stroke="#f1f5f9" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
 </svg>
 SVG
-      runHook postInstall
     '';
 
     postFixup = ''
-      gappsWrapperArgs+=(--prefix XDG_DATA_DIRS : "$out/share" --prefix PATH : "${strata-priv-helper}/bin")
-      wrapGApp "$out/bin/strata-desktop"
+      wrapProgram "$out/bin/strata-desktop" \
+        --prefix LD_LIBRARY_PATH : "${lib.makeLibraryPath gpuiRuntimeLibs}" \
+        --prefix XDG_DATA_DIRS : "$out/share" \
+        --prefix PATH : "${strata-priv-helper}/bin"
     '';
 
     passthru = {
@@ -223,7 +225,7 @@ SVG
     };
 
     meta = {
-      description = "StrataOS Native GTK 4 Desktop Control Center and System Installer";
+      description = "StrataOS Native GPUI Desktop Control Center and System Installer";
       mainProgram = "strata-desktop";
       license = lib.licenses.mit;
       platforms = lib.platforms.linux;

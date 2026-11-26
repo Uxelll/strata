@@ -1,0 +1,1322 @@
+//! Fast Flake Staging, Disko Execution, Zram/Disk-Scratch Orchestration, Password Hashing,
+//! Buffered Progress Streaming, Target Repair & Stage Timing Instrumentation.
+
+use crate::config::AppConfig;
+use crate::hardware::{
+    compute_nix_resource_profile, detect_cpu_count, read_memory_telemetry, NixResourceProfile,
+};
+use crate::installer::disks::{is_live_or_backing_disk, is_whole_disk_path, is_whole_disk_target};
+use crate::json::JsonValue;
+use crate::lock::{is_root, write_secret_file_direct};
+use crate::schema::{normalize_to_v2, validate_manifest, validate_preseed};
+use crate::ProgressEvent;
+use std::collections::VecDeque;
+use std::env;
+use std::fs::{self, File, OpenOptions};
+use std::io::{BufRead, BufReader, BufWriter, Read, Write};
+use std::os::unix::fs::{chown, OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+pub const INSTALL_LOG_PATH: &str = "/tmp/strata-install.log";
+const O_NOFOLLOW: i32 = 0x20000;
+
+struct LuksKeyGuard {
+    path: PathBuf,
+    len: usize,
+}
+
+impl Drop for LuksKeyGuard {
+    fn drop(&mut self) {
+        if let Ok(meta) = fs::symlink_metadata(&self.path) {
+            if !meta.file_type().is_symlink() {
+                let wipe_len = self.len.max(64);
+                if let Ok(mut f) = OpenOptions::new()
+                    .write(true)
+                    .custom_flags(O_NOFOLLOW)
+                    .open(&self.path)
+                {
+                    let _ = f.write_all(&vec![0u8; wipe_len]);
+                    let _ = f.sync_all();
+                }
+                let _ = fs::remove_file(&self.path);
+            }
+        }
+    }
+}
+
+struct TempDirGuard {
+    path: PathBuf,
+}
+
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        if self.path.exists() {
+            let _ = fs::remove_dir_all(&self.path);
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StageTiming {
+    pub stage: String,
+    pub elapsed_ms: u64,
+}
+
+pub fn format_stage_timings(timings: &[StageTiming]) -> String {
+    timings
+        .iter()
+        .map(|t| {
+            let secs = (t.elapsed_ms as f64) / 1000.0;
+            format!("{} {:.1}s", t.stage, secs)
+        })
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
+pub fn hash_password(plaintext: &str) -> Result<String, String> {
+    if plaintext.is_empty() {
+        return Err("password must not be empty".to_string());
+    }
+
+    let mut candidates = Vec::new();
+    if let Some(baked) = option_env!("STRATA_MKPASSWD_BIN") {
+        if !baked.is_empty() {
+            candidates.push(baked.to_string());
+        }
+    }
+    candidates.push("mkpasswd".to_string());
+
+    for bin in candidates {
+        if let Ok(mut child) = Command::new(&bin)
+            .args(["-m", "yescrypt", "-s"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+        {
+            if let Some(mut sin) = child.stdin.take() {
+                let _ = sin.write_all(format!("{}\n", plaintext).as_bytes());
+                let _ = sin.flush();
+                drop(sin);
+            }
+            if let Ok(out) = child.wait_with_output() {
+                if out.status.success() {
+                    let h = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                    if h.starts_with("$y$") || h.starts_with('$') {
+                        return Ok(h);
+                    }
+                }
+            }
+        }
+    }
+
+    if let Ok(mut child) = Command::new("openssl")
+        .args(["passwd", "-6", "-stdin"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+    {
+        if let Some(mut sin) = child.stdin.take() {
+            let _ = sin.write_all(format!("{}\n", plaintext).as_bytes());
+            let _ = sin.flush();
+            drop(sin);
+        }
+        if let Ok(out) = child.wait_with_output() {
+            if out.status.success() {
+                let h = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                if h.starts_with("$6$") {
+                    return Ok(h);
+                }
+            }
+        }
+    }
+
+    Err("neither `mkpasswd` (yescrypt) nor `openssl passwd` is available to hash the password; refusing to create a weak or unauthenticated credential".to_string())
+}
+
+pub fn generate_machine_id() -> String {
+    if let Ok(uuid) = fs::read_to_string("/proc/sys/kernel/random/uuid") {
+        let hex: String = uuid
+            .trim()
+            .chars()
+            .filter(|c| c.is_ascii_hexdigit())
+            .map(|c| c.to_ascii_lowercase())
+            .collect();
+        if hex.len() == 32 {
+            return hex;
+        }
+    }
+    if let Ok(mut f) = File::open("/dev/urandom") {
+        let mut buf = [0u8; 16];
+        if f.read_exact(&mut buf).is_ok() {
+            let mut out = String::with_capacity(32);
+            for b in &buf {
+                out.push_str(&format!("{:02x}", b));
+            }
+            return out;
+        }
+    }
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(1);
+    format!("{:032x}", nanos)
+}
+
+pub fn is_valid_machine_id_content(s: &str) -> bool {
+    let trimmed = s.trim();
+    trimmed.len() == 32 && trimmed.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+pub fn ensure_target_machine_id(target_root: &Path) -> Result<String, String> {
+    let persist_etc = target_root.join("persist/etc");
+    let root_etc = target_root.join("etc");
+    fs::create_dir_all(&persist_etc)
+        .map_err(|e| format!("failed to create {}: {}", persist_etc.display(), e))?;
+    fs::create_dir_all(&root_etc)
+        .map_err(|e| format!("failed to create {}: {}", root_etc.display(), e))?;
+
+    let persist_mid_path = persist_etc.join("machine-id");
+    let root_mid_path = root_etc.join("machine-id");
+
+    let existing_persist = fs::read_to_string(&persist_mid_path).unwrap_or_default();
+    let existing_root = fs::read_to_string(&root_mid_path).unwrap_or_default();
+
+    let machine_id = if is_valid_machine_id_content(&existing_persist) {
+        existing_persist.trim().to_ascii_lowercase()
+    } else if is_valid_machine_id_content(&existing_root) {
+        existing_root.trim().to_ascii_lowercase()
+    } else {
+        generate_machine_id()
+    };
+
+    let content = format!("{}\n", machine_id);
+    fs::write(&persist_mid_path, &content)
+        .map_err(|e| format!("failed to write {}: {}", persist_mid_path.display(), e))?;
+    let _ = fs::set_permissions(&persist_mid_path, fs::Permissions::from_mode(0o444));
+
+    fs::write(&root_mid_path, &content)
+        .map_err(|e| format!("failed to write {}: {}", root_mid_path.display(), e))?;
+    let _ = fs::set_permissions(&root_mid_path, fs::Permissions::from_mode(0o444));
+
+    if is_root() {
+        let _ = chown(&persist_mid_path, Some(0), Some(0));
+        let _ = chown(&root_mid_path, Some(0), Some(0));
+    }
+
+    Ok(machine_id)
+}
+
+fn should_skip_flake_entry(name: &str) -> bool {
+    name == ".git"
+        || name == "target"
+        || name == ".direnv"
+        || name == "result"
+        || name.starts_with("result-")
+}
+
+fn copy_flake_tree_recursive(
+    src_root_canon: &Path,
+    src_dir: &Path,
+    dst_dir: &Path,
+    running_as_root: bool,
+) -> Result<(), String> {
+    fs::create_dir_all(dst_dir)
+        .map_err(|e| format!("failed to create {}: {}", dst_dir.display(), e))?;
+    let _ = fs::set_permissions(dst_dir, fs::Permissions::from_mode(0o755));
+    if running_as_root {
+        let _ = chown(dst_dir, Some(0), Some(0));
+    }
+
+    let entries = fs::read_dir(src_dir)
+        .map_err(|e| format!("failed to list {}: {}", src_dir.display(), e))?;
+
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("directory entry error in {}: {}", src_dir.display(), e))?;
+        let fname = entry.file_name();
+        let fname_str = fname.to_string_lossy();
+        if should_skip_flake_entry(&fname_str) {
+            continue;
+        }
+        let src_path = entry.path();
+        let dst_path = dst_dir.join(&fname);
+        let meta = fs::symlink_metadata(&src_path)
+            .map_err(|e| format!("failed to stat {}: {}", src_path.display(), e))?;
+
+        if meta.file_type().is_symlink() {
+            let resolved = fs::canonicalize(&src_path).map_err(|e| {
+                format!(
+                    "refusing broken symlink '{}' while staging flake: {}",
+                    src_path.display(),
+                    e
+                )
+            })?;
+            if !resolved.starts_with(src_root_canon) {
+                return Err(format!(
+                    "refusing symlink escape '{}' -> '{}' outside flake root",
+                    src_path.display(),
+                    resolved.display()
+                ));
+            }
+            if resolved.is_dir() {
+                copy_flake_tree_recursive(src_root_canon, &resolved, &dst_path, running_as_root)?;
+            } else {
+                fs::copy(&resolved, &dst_path).map_err(|e| {
+                    format!(
+                        "failed to copy resolved file {} -> {}: {}",
+                        resolved.display(),
+                        dst_path.display(),
+                        e
+                    )
+                })?;
+                let mode = if fs::metadata(&resolved)
+                    .map(|m| (m.permissions().mode() & 0o111) != 0)
+                    .unwrap_or(false)
+                {
+                    0o755
+                } else {
+                    0o644
+                };
+                let _ = fs::set_permissions(&dst_path, fs::Permissions::from_mode(mode));
+                if running_as_root {
+                    let _ = chown(&dst_path, Some(0), Some(0));
+                }
+            }
+        } else if meta.file_type().is_dir() {
+            copy_flake_tree_recursive(src_root_canon, &src_path, &dst_path, running_as_root)?;
+        } else if meta.file_type().is_file() {
+            fs::copy(&src_path, &dst_path).map_err(|e| {
+                format!(
+                    "failed to copy {} -> {}: {}",
+                    src_path.display(),
+                    dst_path.display(),
+                    e
+                )
+            })?;
+            let mode = if (meta.permissions().mode() & 0o111) != 0 {
+                0o755
+            } else {
+                0o644
+            };
+            let _ = fs::set_permissions(&dst_path, fs::Permissions::from_mode(mode));
+            if running_as_root {
+                let _ = chown(&dst_path, Some(0), Some(0));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Pure-Rust single-pass flake staging: skips `.git`/`target`/build symlinks upfront, enforces
+/// writable `0644`/`0755` permissions and root ownership inline, and writes `manifest.json`
+/// without spawning `cp`, `chmod`, `chown`, or `rm` subprocesses.
+pub fn stage_clean_flake_copy(
+    src_flake: &Path,
+    dst_dir: &Path,
+    manifest_doc: &JsonValue,
+) -> Result<(), String> {
+    if !src_flake.join("flake.nix").exists() {
+        return Err(format!(
+            "source directory '{}' does not contain a StrataOS flake.nix",
+            src_flake.display()
+        ));
+    }
+    let src_canon = fs::canonicalize(src_flake)
+        .map_err(|e| format!("failed to canonicalize {}: {}", src_flake.display(), e))?;
+    let running_as_root = is_root();
+    copy_flake_tree_recursive(&src_canon, &src_canon, dst_dir, running_as_root)?;
+
+    let mf_file = dst_dir.join("manifest.json");
+    fs::write(&mf_file, format!("{}\n", manifest_doc.to_string_pretty()))
+        .map_err(|e| format!("failed to write {}: {}", mf_file.display(), e))?;
+    let _ = fs::set_permissions(&mf_file, fs::Permissions::from_mode(0o644));
+    if running_as_root {
+        let _ = chown(&mf_file, Some(0), Some(0));
+    }
+    Ok(())
+}
+
+pub fn sanitize_manifest_for_target(preseed_or_v2: &JsonValue) -> JsonValue {
+    let mut clean = normalize_to_v2(preseed_or_v2);
+    clean.remove("password");
+    clean.remove("passwordHash");
+    clean.remove("luksPassword");
+    clean.remove("confirmDisk");
+    if let Some(storage) = clean.get_mut("storage") {
+        storage.remove("luksKeyFile");
+    }
+    clean.remove("luksKeyFile");
+    clean
+}
+
+fn resolve_password_hash(raw_doc: &JsonValue) -> Result<String, String> {
+    if let Some(h) = raw_doc.get("passwordHash").and_then(|v| v.as_str()) {
+        let trimmed = h.trim();
+        if !trimmed.is_empty() && trimmed != "!" {
+            return Ok(trimmed.to_string());
+        }
+    }
+    if let Some(pw) = raw_doc.get("password").and_then(|v| v.as_str()) {
+        if !pw.is_empty() {
+            return hash_password(pw);
+        }
+    }
+    Ok("!".to_string())
+}
+
+struct BufferedInstallLogger {
+    writer: Option<BufWriter<File>>,
+}
+
+impl BufferedInstallLogger {
+    fn open() -> Self {
+        let file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .mode(0o640)
+            .custom_flags(O_NOFOLLOW)
+            .open(INSTALL_LOG_PATH)
+            .ok();
+        Self {
+            writer: file.map(BufWriter::new),
+        }
+    }
+
+    fn write_line(&mut self, line: &str) {
+        if let Some(w) = self.writer.as_mut() {
+            let _ = writeln!(w, "{}", line);
+        }
+    }
+
+    fn flush(&mut self) {
+        if let Some(w) = self.writer.as_mut() {
+            let _ = w.flush();
+        }
+    }
+}
+
+fn append_install_log(line: &str) {
+    let mut logger = BufferedInstallLogger::open();
+    logger.write_line(line);
+    logger.flush();
+}
+
+fn run_logged_command_with_progress(
+    cmd: &mut Command,
+    phase_label: &str,
+    base_pct: usize,
+    max_pct: usize,
+    on_progress: &mut dyn FnMut(ProgressEvent),
+) -> Result<(), (i32, Vec<String>)> {
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut logger = BufferedInstallLogger::open();
+    let mut child = cmd.spawn().map_err(|e| {
+        let msg = format!("failed to spawn {}: {}", phase_label, e);
+        logger.write_line(&msg);
+        logger.flush();
+        (1, vec![msg])
+    })?;
+
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let (tx, rx) = std::sync::mpsc::channel::<String>();
+
+    if let Some(out) = stdout {
+        let tx_out = tx.clone();
+        std::thread::spawn(move || {
+            let reader = BufReader::new(out);
+            for l in reader.lines().map_while(Result::ok) {
+                let _ = tx_out.send(l);
+            }
+        });
+    }
+    if let Some(err) = stderr {
+        let tx_err = tx.clone();
+        std::thread::spawn(move || {
+            let reader = BufReader::new(err);
+            for l in reader.lines().map_while(Result::ok) {
+                let _ = tx_err.send(l);
+            }
+        });
+    }
+    drop(tx);
+
+    let mut recent_lines: VecDeque<String> = VecDeque::with_capacity(64);
+    let mut line_count: usize = 0;
+    let mut copied_count: usize = 0;
+    let mut built_count: usize = 0;
+    let start = Instant::now();
+
+    for line in rx {
+        line_count += 1;
+        logger.write_line(&line);
+        if recent_lines.len() >= 60 {
+            recent_lines.pop_front();
+        }
+        recent_lines.push_back(line.clone());
+
+        let trimmed = line.trim();
+        let milestone = if let Some(rest) = trimmed.strip_prefix("copying path '") {
+            copied_count += 1;
+            let pkg = rest
+                .split('\'')
+                .next()
+                .and_then(|s| s.rsplit('/').next())
+                .unwrap_or("store path");
+            Some(format!("Copying {} ({} paths copied)", pkg, copied_count))
+        } else if let Some(rest) = trimmed.strip_prefix("building '") {
+            built_count += 1;
+            let drv = rest
+                .split('\'')
+                .next()
+                .and_then(|s| s.rsplit('/').next())
+                .unwrap_or("derivation");
+            Some(format!("Building {} ({} built)", drv, built_count))
+        } else if trimmed.starts_with("downloading '") || trimmed.starts_with("fetching ") {
+            Some(format!("Fetching binary substitutes ({}s elapsed)", start.elapsed().as_secs()))
+        } else if trimmed.contains("installing the boot loader") || trimmed.contains("systemd-boot") {
+            logger.flush();
+            Some("Installing systemd-boot EFI bootloader entries".to_string())
+        } else if trimmed.contains("setting up /etc") {
+            logger.flush();
+            Some("Activating stateless /etc & /persist layout".to_string())
+        } else if trimmed.contains("Formatting") || trimmed.contains("mkfs.") || trimmed.contains("btrfs") {
+            logger.flush();
+            Some("Formatting GPT partitions & Btrfs subvolumes".to_string())
+        } else {
+            None
+        };
+
+        let span = max_pct.saturating_sub(base_pct);
+        let pct = base_pct + ((line_count.min(4000) * span) / 4000).min(span);
+        let detail = milestone.unwrap_or_else(|| {
+            format!(
+                "{} lines · {} copied · {}s elapsed",
+                line_count,
+                copied_count,
+                start.elapsed().as_secs()
+            )
+        });
+        on_progress(ProgressEvent {
+            percent: pct,
+            phase: phase_label.to_string(),
+            detail,
+            log_line: Some(line),
+        });
+    }
+
+    let status = child.wait().map_err(|e| {
+        let msg = format!("failed waiting for {}: {}", phase_label, e);
+        logger.write_line(&msg);
+        logger.flush();
+        (1, recent_lines.iter().cloned().collect::<Vec<_>>())
+    })?;
+    logger.flush();
+
+    if status.success() {
+        on_progress(ProgressEvent {
+            percent: max_pct,
+            phase: phase_label.to_string(),
+            detail: format!("Completed in {:.1}s", start.elapsed().as_secs_f64()),
+            log_line: None,
+        });
+        Ok(())
+    } else {
+        Err((
+            status.code().unwrap_or(1),
+            recent_lines.into_iter().collect(),
+        ))
+    }
+}
+
+pub fn is_transient_network_failure(recent_lines: &[String]) -> bool {
+    let transient_markers = [
+        "unable to download",
+        "HTTP error",
+        "Connection reset",
+        "Connection timed out",
+        "Temporary failure in name resolution",
+        "SSL connect error",
+        "curl error",
+        "cached failure of attribute",
+    ];
+    let deterministic_markers = [
+        "IndexError:",
+        "Failed to install bootloader",
+        "assertion",
+        "syntax error",
+        "permission denied",
+        "No space left on device",
+        "does not exist",
+        "evaluation warning",
+    ];
+    let joined = recent_lines.join("\n");
+    if deterministic_markers.iter().any(|m| joined.contains(m)) {
+        return false;
+    }
+    transient_markers.iter().any(|m| joined.contains(m))
+}
+
+fn format_install_diagnosis(stage: &str, recent_lines: &[String], target_root: &Path) -> String {
+    let joined = recent_lines.join("\n");
+    let mut msg = format!("Installation failed during {}.\n", stage);
+    if joined.contains("machine-id") || joined.contains("IndexError: list index out of range") {
+        msg.push_str(&format!(
+            "\nCause: systemd-boot encountered an empty /etc/machine-id inside target root.\nFix: Use 'Repair Existing Target' against '{}' to regenerate machine-id and finish bootloader setup.",
+            target_root.display()
+        ));
+    } else if joined.contains("Failed to install bootloader") || joined.contains("bootctl") || joined.contains("efi") {
+        msg.push_str(&format!(
+            "\nCause: EFI bootloader installation failed (verify UEFI boot mode and /boot mount).\nFix: Verify {}/boot is mounted and use 'Repair Existing Target'.",
+            target_root.display()
+        ));
+    } else if joined.contains("unable to download") || joined.contains("curl") {
+        msg.push_str(&format!(
+            "\nCause: Network download from binary cache was interrupted.\nFix: Verify network connectivity and use 'Repair Existing Target' against '{}'.",
+            target_root.display()
+        ));
+    } else {
+        msg.push_str(&format!(
+            "\nFull installation log saved to {}.\nYou can resume without reformatting using 'Repair Existing Target' on '{}'.",
+            INSTALL_LOG_PATH,
+            target_root.display()
+        ));
+    }
+    if !recent_lines.is_empty() {
+        let start = recent_lines.len().saturating_sub(15);
+        msg.push_str("\n\nLast error lines:\n");
+        msg.push_str(&recent_lines[start..].join("\n"));
+    }
+    msg
+}
+
+pub fn stage_dry_run_install(
+    _cfg: &AppConfig,
+    raw_preseed: &JsonValue,
+    target_root: &Path,
+) -> Result<JsonValue, Vec<String>> {
+    validate_preseed(raw_preseed)?;
+    let clean_manifest = sanitize_manifest_for_target(raw_preseed);
+    validate_manifest(&clean_manifest)?;
+
+    let disk = clean_manifest
+        .get_path(&["storage", "disk"])
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    if !is_whole_disk_path(disk) {
+        return Err(vec![format!(
+            "Target disk '{}' must be a whole-disk block device.",
+            disk
+        )]);
+    }
+
+    let username = clean_manifest
+        .get("username")
+        .and_then(|v| v.as_str())
+        .unwrap_or("user");
+    let passwd_hash = resolve_password_hash(raw_preseed).map_err(|e| vec![e])?;
+
+    if target_root != Path::new("/mnt") {
+        let staged_etc = target_root.join("persist/etc/nixos");
+        let staged_secrets = target_root.join("persist/secrets");
+        fs::create_dir_all(&staged_etc).map_err(|e| vec![e.to_string()])?;
+
+        let pw_file = staged_secrets.join(format!("{}.passwd", username));
+        write_secret_file_direct(&pw_file, format!("{}\n", passwd_hash).as_bytes())
+            .map_err(|e| vec![e.to_string()])?;
+
+        let mf_file = staged_etc.join("manifest.json");
+        fs::write(&mf_file, format!("{}\n", clean_manifest.to_string_pretty()))
+            .map_err(|e| vec![e.to_string()])?;
+        let _ = fs::set_permissions(&mf_file, fs::Permissions::from_mode(0o644));
+
+        ensure_target_machine_id(target_root).map_err(|e| vec![e])?;
+    }
+
+    Ok(clean_manifest)
+}
+
+pub fn execute_install_pipeline(
+    cfg: &AppConfig,
+    raw_preseed: &JsonValue,
+    target_root: &Path,
+    on_progress: &mut dyn FnMut(ProgressEvent),
+) -> Result<String, String> {
+    let total_start = Instant::now();
+    let mut timings: Vec<StageTiming> = Vec::new();
+    super::ensure_installer_runtime_env();
+
+    if cfg.dry_run.value {
+        let clean = stage_dry_run_install(cfg, raw_preseed, target_root)
+            .map_err(|errs| errs.join("\n"))?;
+        on_progress(ProgressEvent {
+            percent: 100,
+            phase: "Simulation Complete".into(),
+            detail: format!(
+                "Simulated installation plan staged for {}",
+                target_root.display()
+            ),
+            log_line: Some(clean.to_string_pretty()),
+        });
+        return Ok(format!(
+            "[Simulation Mode] Validated installation plan and staged layout for {}",
+            target_root.display()
+        ));
+    }
+
+    if target_root != Path::new("/mnt") {
+        return Err(format!(
+            "Live Disko installation requires target mount root '/mnt' (got '{}').",
+            target_root.display()
+        ));
+    }
+
+    validate_preseed(raw_preseed).map_err(|errs| errs.join("\n"))?;
+    let clean_manifest = sanitize_manifest_for_target(raw_preseed);
+    validate_manifest(&clean_manifest).map_err(|errs| errs.join("\n"))?;
+
+    let disk = clean_manifest
+        .get_path(&["storage", "disk"])
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    if !is_whole_disk_target(&disk) {
+        return Err(format!(
+            "Target disk '{}' must be a whole-disk block device.",
+            disk
+        ));
+    }
+    let mounts_content = fs::read_to_string("/proc/mounts").unwrap_or_default();
+    if is_live_or_backing_disk(&disk, &mounts_content) {
+        return Err(format!(
+            "Safety guard triggered: '{}' backs the running system or live media.",
+            disk
+        ));
+    }
+
+    let phase1_start = Instant::now();
+    on_progress(ProgressEvent {
+        percent: 5,
+        phase: "Phase 1/5: Preflight".into(),
+        detail: "Verifying root privileges, staging clean flake & activating zram guard".into(),
+        log_line: Some(":: Phase 1/5: Preflight Safety, Flake Staging & Zram Guard".into()),
+    });
+
+    if !is_root() {
+        return Err(
+            "System installation requires root privileges. Launch StrataOS Installer with elevated privileges (pkexec / sudo)."
+                .into(),
+        );
+    }
+    if !Path::new(&disk).exists() {
+        return Err(format!("Target block device '{}' does not exist.", disk));
+    }
+    if !cfg.flake_dir.value.join("flake.nix").exists() {
+        return Err(format!(
+            "StrataOS flake.nix not found at '{}'. Configure Flake Directory first.",
+            cfg.flake_dir.value.display()
+        ));
+    }
+
+    let username = clean_manifest
+        .get("username")
+        .and_then(|v| v.as_str())
+        .unwrap_or("user")
+        .to_string();
+    let passwd_hash = resolve_password_hash(raw_preseed)?;
+    let ssh_keys_count = clean_manifest
+        .get_path(&["security", "ssh", "authorizedKeys"])
+        .and_then(|v| v.as_array())
+        .map(|a| a.len())
+        .unwrap_or(0);
+    if passwd_hash == "!" && ssh_keys_count == 0 {
+        return Err(
+            "Account lockout prevention: provide a user password or SSH authorizedKeys.".into(),
+        );
+    }
+
+    let run_nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let mut luks_guard = LuksKeyGuard {
+        path: env::temp_dir().join(format!(
+            "strata-luks-{}-{}.key",
+            std::process::id(),
+            run_nonce
+        )),
+        len: 0,
+    };
+    let encryption = clean_manifest
+        .get_path(&["storage", "encryption"])
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let mut disko_manifest = clean_manifest.clone();
+    if encryption {
+        let luks_pw = raw_preseed
+            .get("luksPassword")
+            .or_else(|| raw_preseed.get("password"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        if luks_pw.is_empty() {
+            return Err(
+                "LUKS2 encryption is enabled, but no password or luksPassword was provided.".into(),
+            );
+        }
+        luks_guard.len = luks_pw.len();
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&luks_guard.path)
+            .and_then(|mut f| {
+                f.write_all(luks_pw.as_bytes())?;
+                f.set_permissions(fs::Permissions::from_mode(0o600))?;
+                f.sync_all()
+            })
+            .map_err(|e| format!("failed to stage temporary LUKS keyfile: {}", e))?;
+        disko_manifest.set_path(
+            &["storage", "luksKeyFile"],
+            JsonValue::String(luks_guard.path.display().to_string()),
+        );
+    }
+
+    let stage_flake_guard = TempDirGuard {
+        path: env::temp_dir().join(format!(
+            "strata-install-flake-{}-{}",
+            std::process::id(),
+            run_nonce
+        )),
+    };
+
+    // Run independent non-destructive Phase 1 preparation tasks concurrently:
+    // temporary LiveCD zram activation + pure-Rust flake staging.
+    let mut zram_events: Vec<ProgressEvent> = Vec::new();
+    let stage_res = std::thread::scope(|s| {
+        let h_stage = s.spawn(|| {
+            stage_clean_flake_copy(&cfg.flake_dir.value, &stage_flake_guard.path, &disko_manifest)
+        });
+        ensure_live_zram_swap(&mut |ev| zram_events.push(ev));
+        h_stage
+            .join()
+            .unwrap_or_else(|_| Err("flake staging worker panicked".into()))
+    });
+    for ev in zram_events {
+        on_progress(ev);
+    }
+    stage_res?;
+
+    let staged_mf_raw =
+        fs::read_to_string(stage_flake_guard.path.join("manifest.json")).unwrap_or_default();
+    let staged_disk_ok = JsonValue::parse(&staged_mf_raw)
+        .ok()
+        .and_then(|d| {
+            d.get_path(&["storage", "disk"])
+                .and_then(|v| v.as_str())
+                .map(|s| s == disk)
+        })
+        .unwrap_or(false);
+    if !staged_disk_ok {
+        return Err(format!(
+            "internal safety check failed: staged manifest disk does not match '{}'",
+            disk
+        ));
+    }
+
+    let mem_before = read_memory_telemetry();
+    let res_profile = compute_nix_resource_profile(&mem_before, detect_cpu_count());
+    append_install_log(&format!(
+        "=== Memory: {} | Nix profile: {} ===",
+        mem_before.format_compact(),
+        res_profile.summary
+    ));
+    timings.push(StageTiming {
+        stage: "Preflight".into(),
+        elapsed_ms: phase1_start.elapsed().as_millis() as u64,
+    });
+
+    // Phase 2: Build self-contained diskoScript directly using Nix eval/substitute optimization
+    // (avoiding disko wrapper re-evaluation overhead), falling back to `disko` CLI only if needed.
+    let phase2_start = Instant::now();
+    on_progress(ProgressEvent {
+        percent: 15,
+        phase: "Phase 2/5: Disko".into(),
+        detail: format!("Evaluating & running partition plan on {} (GPT + Btrfs)", disk),
+        log_line: Some(format!(
+            ":: Phase 2/5: Disko partitioning on {} ({})",
+            disk, res_profile.summary
+        )),
+    });
+
+    let disko_attr = format!(
+        "path:{}#nixosConfigurations.strata.config.system.build.diskoScript",
+        stage_flake_guard.path.display()
+    );
+    append_install_log(&format!("=== Starting Disko script build ({}) ===", disko_attr));
+
+    let mut build_cmd = Command::new("nix");
+    build_cmd.args([
+        "--extra-experimental-features",
+        "nix-command flakes",
+        "build",
+        "--no-link",
+        "--print-out-paths",
+    ]);
+    apply_nix_resource_args(&mut build_cmd, &res_profile, None);
+    build_cmd.arg(&disko_attr);
+
+    let mut disko_done = false;
+    if let Ok(build_out) = build_cmd.output() {
+        if build_out.status.success() {
+            let script_path = String::from_utf8_lossy(&build_out.stdout).trim().to_string();
+            if !script_path.is_empty() && Path::new(&script_path).exists() {
+                let mut script_cmd = Command::new(&script_path);
+                if let Err((_, recent)) = run_logged_command_with_progress(
+                    &mut script_cmd,
+                    "Phase 2/5: Disko Partitioning",
+                    20,
+                    40,
+                    on_progress,
+                ) {
+                    return Err(format_install_diagnosis("Disko script", &recent, target_root));
+                }
+                disko_done = true;
+            }
+        }
+    }
+
+    if !disko_done {
+        let stage_flake_uri = format!("path:{}#strata", stage_flake_guard.path.display());
+        let mut disko_cmd = Command::new("disko");
+        disko_cmd.args([
+            "--mode",
+            "destroy,format,mount",
+            "--yes-wipe-all-disks",
+            "--flake",
+            &stage_flake_uri,
+        ]);
+        apply_nix_resource_args(&mut disko_cmd, &res_profile, None);
+        if let Err((_, recent)) = run_logged_command_with_progress(
+            &mut disko_cmd,
+            "Phase 2/5: Disko Partitioning",
+            20,
+            40,
+            on_progress,
+        ) {
+            return Err(format_install_diagnosis("Disko partitioning", &recent, target_root));
+        }
+    }
+
+    // Immediately wipe and unlink the temporary LUKS2 keyfile now that Disko has finished.
+    drop(luks_guard);
+    timings.push(StageTiming {
+        stage: "Disko".into(),
+        elapsed_ms: phase2_start.elapsed().as_millis() as u64,
+    });
+
+    // Phase 3-4: Run 3 independent post-mount preparation tasks concurrently:
+    // (1) write 0600 secret + machine-id, (2) stage clean target flake, (3) nixos-generate-config.
+    let phase34_start = Instant::now();
+    on_progress(ProgressEvent {
+        percent: 45,
+        phase: "Phase 3–4/5: Target Prep".into(),
+        detail: "Writing 0600 secret, machine-id, target flake & hardware config concurrently".into(),
+        log_line: Some(":: Phase 3–4/5: Provisioning secrets, machine-id, flake & hardware config".into()),
+    });
+
+    let secrets_dir = target_root.join("persist/secrets");
+    let pw_file = secrets_dir.join(format!("{}.passwd", username));
+    let target_etc = target_root.join("persist/etc/nixos");
+
+    let (secrets_res, flake_res, hw_res) = std::thread::scope(|s| {
+        let h_sec = s.spawn(|| -> Result<String, String> {
+            write_secret_file_direct(&pw_file, format!("{}\n", passwd_hash).as_bytes())
+                .map_err(|e| format!("failed to write {}: {}", pw_file.display(), e))?;
+            let _ = chown(&secrets_dir, Some(0), Some(0));
+            let _ = chown(&pw_file, Some(0), Some(0));
+            ensure_target_machine_id(target_root)
+        });
+        let h_flake = s.spawn(|| stage_clean_flake_copy(&cfg.flake_dir.value, &target_etc, &clean_manifest));
+        let h_hw = s.spawn(|| {
+            Command::new("nixos-generate-config")
+                .args(["--no-filesystems", "--show-hardware-config", "--root"])
+                .arg(target_root)
+                .output()
+        });
+
+        let r_sec = h_sec.join().unwrap_or_else(|_| Err("secret worker panicked".into()));
+        let r_flake = h_flake.join().unwrap_or_else(|_| Err("flake worker panicked".into()));
+        let r_hw = h_hw.join().ok().and_then(|res| res.ok());
+        (r_sec, r_flake, r_hw)
+    });
+
+    let machine_id = secrets_res?;
+    flake_res?;
+    if let Some(hw_out) = hw_res {
+        if hw_out.status.success() {
+            let hw_file = target_etc.join("hardware-configuration.nix");
+            let _ = fs::write(&hw_file, &hw_out.stdout);
+            let _ = fs::set_permissions(&hw_file, fs::Permissions::from_mode(0o644));
+            let _ = chown(&hw_file, Some(0), Some(0));
+        }
+    }
+
+    timings.push(StageTiming {
+        stage: "Target Prep".into(),
+        elapsed_ms: phase34_start.elapsed().as_millis() as u64,
+    });
+
+    // Redirect Nix build scratch & cache off RAM-backed `/mnt` tmpfs onto Btrfs `/mnt/nix`.
+    let disk_build_dir = prepare_disk_backed_build_dir(target_root);
+
+    let phase5_start = Instant::now();
+    on_progress(ProgressEvent {
+        percent: 60,
+        phase: "Phase 5/5: nixos-install".into(),
+        detail: format!(
+            "Installing StrataOS closure (mid={}, {})",
+            &machine_id[..8],
+            res_profile.summary
+        ),
+        log_line: Some(format!(
+            ":: Phase 5/5: Running nixos-install (mid={}, {}, build-dir={})...",
+            machine_id,
+            res_profile.summary,
+            disk_build_dir
+                .as_ref()
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|| "default".into())
+        )),
+    });
+
+    let flake_uri = format!("path:{}#strata", target_etc.display());
+    let mut installed = false;
+    let mut last_err_lines: Vec<String> = Vec::new();
+    for attempt in 1..=3 {
+        let _ = ensure_target_machine_id(target_root);
+        let mut cmd = Command::new("nixos-install");
+        cmd.args(["--no-root-passwd", "--no-channel-copy", "--root"])
+            .arg(target_root)
+            .args(["--flake", &flake_uri]);
+        apply_nix_resource_args(&mut cmd, &res_profile, disk_build_dir.as_deref());
+        match run_logged_command_with_progress(
+            &mut cmd,
+            &format!("Phase 5/5: nixos-install (attempt {}/3)", attempt),
+            60,
+            98,
+            on_progress,
+        ) {
+            Ok(()) => {
+                installed = true;
+                break;
+            }
+            Err((_, recent)) => {
+                last_err_lines = recent;
+                if attempt < 3 && is_transient_network_failure(&last_err_lines) {
+                    on_progress(ProgressEvent {
+                        percent: 60,
+                        phase: "Phase 5/5: Retry".into(),
+                        detail: format!("Transient network failure on attempt {}/3; retrying...", attempt),
+                        log_line: Some(format!("warning: transient network error on attempt {}; retrying", attempt)),
+                    });
+                    continue;
+                }
+                break;
+            }
+        }
+    }
+
+    if let Some(ref bdir) = disk_build_dir {
+        cleanup_disk_build_dir(bdir);
+    }
+
+    if !installed {
+        return Err(format_install_diagnosis(
+            "nixos-install system closure & bootloader",
+            &last_err_lines,
+            target_root,
+        ));
+    }
+
+    timings.push(StageTiming {
+        stage: "nixos-install".into(),
+        elapsed_ms: phase5_start.elapsed().as_millis() as u64,
+    });
+
+    let timing_summary = format_stage_timings(&timings);
+    append_install_log(&format!(
+        "=== Stage timings (total {:.1}s): {} ===",
+        total_start.elapsed().as_secs_f64(),
+        timing_summary
+    ));
+
+    let target_log_dir = target_root.join("persist/var/log");
+    let _ = fs::create_dir_all(&target_log_dir);
+    if fs::symlink_metadata(INSTALL_LOG_PATH)
+        .map(|m| m.file_type().is_file())
+        .unwrap_or(false)
+    {
+        let _ = fs::copy(INSTALL_LOG_PATH, target_log_dir.join("strata-install.log"));
+    }
+
+    on_progress(ProgressEvent {
+        percent: 100,
+        phase: "Installation Complete".into(),
+        detail: format!(
+            "Installed onto {} in {:.1}s ({})",
+            disk,
+            total_start.elapsed().as_secs_f64(),
+            timing_summary
+        ),
+        log_line: Some(format!(
+            "✓ StrataOS 2.0 installation verified in {:.1}s ({}).",
+            total_start.elapsed().as_secs_f64(),
+            timing_summary
+        )),
+    });
+
+    Ok(format!(
+        "StrataOS 2.0 installed onto {} (mounted at {}) in {:.1}s [{}].",
+        disk,
+        target_root.display(),
+        total_start.elapsed().as_secs_f64(),
+        timing_summary
+    ))
+}
+
+pub fn execute_repair_pipeline(
+    cfg: &AppConfig,
+    target_root: &Path,
+    on_progress: &mut dyn FnMut(ProgressEvent),
+) -> Result<String, String> {
+    super::ensure_installer_runtime_env();
+
+    if cfg.dry_run.value {
+        return Ok(format!(
+            "[Simulation Mode] Would repair machine-id and re-run nixos-install on {}",
+            target_root.display()
+        ));
+    }
+    if !is_root() {
+        return Err("Repair mode requires root privileges.".into());
+    }
+    let target_etc = target_root.join("persist/etc/nixos");
+    if !target_etc.join("flake.nix").exists() {
+        return Err(format!(
+            "No staged StrataOS flake found at {} (cannot repair unmounted target).",
+            target_etc.display()
+        ));
+    }
+
+    ensure_live_zram_swap(on_progress);
+    let mem = read_memory_telemetry();
+    let res_profile = compute_nix_resource_profile(&mem, detect_cpu_count());
+    let disk_build_dir = prepare_disk_backed_build_dir(target_root);
+
+    let git_dir = target_etc.join(".git");
+    if git_dir.exists() {
+        let _ = fs::remove_dir_all(&git_dir);
+    }
+    let _ = Command::new("chown")
+        .args(["-R", "0:0"])
+        .arg(&target_etc)
+        .status();
+
+    let mid = ensure_target_machine_id(target_root)?;
+    on_progress(ProgressEvent {
+        percent: 25,
+        phase: "Repair: Machine-ID".into(),
+        detail: format!("Verified machine-id ({})", &mid[..8]),
+        log_line: Some(format!(":: Verified persistent & root machine-id {}", mid)),
+    });
+
+    let flake_uri = format!("path:{}#strata", target_etc.display());
+    let mut cmd = Command::new("nixos-install");
+    cmd.args(["--no-root-passwd", "--no-channel-copy", "--root"])
+        .arg(target_root)
+        .args(["--flake", &flake_uri]);
+    apply_nix_resource_args(&mut cmd, &res_profile, disk_build_dir.as_deref());
+    let res = run_logged_command_with_progress(&mut cmd, "Repair: nixos-install", 30, 100, on_progress)
+        .map(|_| format!("StrataOS repair and bootloader recovery succeeded on {}", target_root.display()))
+        .map_err(|(_, recent)| format_install_diagnosis("repair nixos-install", &recent, target_root));
+    if let Some(ref bdir) = disk_build_dir {
+        cleanup_disk_build_dir(bdir);
+    }
+    res
+}
+
+/// Configures a temporary compressed zram swap device on LiveCDs that boot with
+/// zero swap, preventing kernel OOM livelocks / hard freezes during `nixos-install`.
+pub fn ensure_live_zram_swap(on_progress: &mut dyn FnMut(ProgressEvent)) {
+    if !is_root() {
+        return;
+    }
+    let mem = read_memory_telemetry();
+    if mem.swap_total_mib > 0 || mem.total_mib == 0 {
+        return;
+    }
+
+    let _ = Command::new("modprobe")
+        .arg("zram")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+
+    let zram_idx: Option<String> = if Path::new("/sys/block/zram0/disksize").exists() {
+        let cur = fs::read_to_string("/sys/block/zram0/disksize").unwrap_or_default();
+        if cur.trim() == "0" {
+            Some("0".to_string())
+        } else {
+            fs::read_to_string("/sys/class/zram-control/hot_add")
+                .ok()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+        }
+    } else {
+        fs::read_to_string("/sys/class/zram-control/hot_add")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+    };
+
+    let Some(idx) = zram_idx else {
+        return;
+    };
+
+    let sys_dir = PathBuf::from(format!("/sys/block/zram{}", idx));
+    let dev_path = format!("/dev/zram{}", idx);
+    if !sys_dir.exists() || !Path::new(&dev_path).exists() {
+        return;
+    }
+
+    // 50% of physical RAM, clamped between 1 GiB and 4 GiB
+    let target_bytes: u64 = ((mem.total_mib / 2) * 1024 * 1024)
+        .clamp(1024 * 1024 * 1024, 4 * 1024 * 1024 * 1024);
+
+    if fs::write(sys_dir.join("comp_algorithm"), b"zstd\n").is_err() {
+        let _ = fs::write(sys_dir.join("comp_algorithm"), b"lz4\n");
+    }
+    if fs::write(sys_dir.join("disksize"), format!("{}\n", target_bytes)).is_err() {
+        return;
+    }
+
+    let mk = Command::new("mkswap")
+        .arg(&dev_path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    if !mk {
+        let _ = fs::write(sys_dir.join("reset"), b"1\n");
+        return;
+    }
+
+    let on = Command::new("swapon")
+        .args(["-p", "100", &dev_path])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    if on {
+        let gib = (target_bytes as f64) / (1024.0 * 1024.0 * 1024.0);
+        let msg = format!(
+            ":: Activated {:.1} GiB temporary zram swap ({}) to prevent LiveCD OOM freezes",
+            gib, dev_path
+        );
+        append_install_log(&msg);
+        on_progress(ProgressEvent {
+            percent: 12,
+            phase: "Memory Guard".into(),
+            detail: format!("Enabled {:.1} GiB temporary zram swap", gib),
+            log_line: Some(msg),
+        });
+    }
+}
+
+/// Prepares a build scratch & cache directory on the disk-backed target `/mnt/nix`
+/// filesystem so Nix never writes build artifacts into StrataOS's RAM-backed `/mnt` tmpfs.
+pub fn prepare_disk_backed_build_dir(target_root: &Path) -> Option<PathBuf> {
+    let nix_dir = target_root.join("nix");
+    if !nix_dir.exists() {
+        return None;
+    }
+    let build_dir = nix_dir.join("var/nix/builds");
+    let cache_dir = build_dir.join("cache");
+    if fs::create_dir_all(&cache_dir).is_ok() {
+        let _ = fs::set_permissions(&build_dir, fs::Permissions::from_mode(0o755));
+        Some(build_dir)
+    } else {
+        None
+    }
+}
+
+fn cleanup_disk_build_dir(build_dir: &Path) {
+    if let Ok(entries) = fs::read_dir(build_dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            let is_real_dir = fs::symlink_metadata(&p)
+                .map(|m| m.file_type().is_dir())
+                .unwrap_or(false);
+            if is_real_dir {
+                let _ = fs::remove_dir_all(&p);
+            } else {
+                let _ = fs::remove_file(&p);
+            }
+        }
+    }
+}
+
+/// Applies RAM-safe Nix parallelism, eval/narinfo caching, network timeouts, and disk-backed scratch flags.
+pub fn apply_nix_resource_args(
+    cmd: &mut Command,
+    profile: &NixResourceProfile,
+    disk_build_dir: Option<&Path>,
+) {
+    cmd.args([
+        "--max-jobs",
+        &profile.max_jobs.to_string(),
+        "--cores",
+        &profile.cores.to_string(),
+        "--option",
+        "max-substitution-jobs",
+        &profile.max_substitution_jobs.to_string(),
+        "--option",
+        "http-connections",
+        &profile.http_connections.to_string(),
+        "--option",
+        "download-buffer-size",
+        &profile.download_buffer_bytes.to_string(),
+        "--option",
+        "eval-cache",
+        "true",
+        "--option",
+        "narinfo-cache-positive-ttl",
+        "3600",
+        "--option",
+        "connect-timeout",
+        "15",
+        "--option",
+        "stalled-download-timeout",
+        "60",
+        "--option",
+        "warn-dirty",
+        "false",
+        "--option",
+        "fallback",
+        "true",
+    ]);
+    if let Some(bdir) = disk_build_dir {
+        let cache_dir = bdir.join("cache");
+        cmd.env("TMPDIR", bdir);
+        cmd.env("XDG_CACHE_HOME", &cache_dir);
+        cmd.args(["--option", "build-dir", &bdir.display().to_string()]);
+    }
+}

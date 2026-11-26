@@ -2,7 +2,7 @@
 name = "strata-desktop"
 version = "2.0.0"
 edition = "2021"
-description = "StrataOS Native GTK 4 Desktop Control Center and System Installer"
+description = "StrataOS Native GPUI Desktop Control Center and System Installer"
 license = "MIT"
 
 [lib]
@@ -14,4 +14,5 @@ name = "strata-desktop"
 path = "src/main.rs"
 
 [dependencies]
+gpui = "0.2.2"
 strata-core = { path = "../strata-core" }

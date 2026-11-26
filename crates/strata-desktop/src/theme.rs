@@ -1,11 +1,13 @@
-//! StrataOS Multi-Toolkit Runtime Theme Engine & Minimalist Technical Workbench GTK 4 Design System.
-//! Preserves all 7 WCAG 2.1 AA/AAA dual-polarity palettes (5 Dark Architectural + 2 Daylight)
-//! and synchronizes them across KDE Plasma 6, GTK 3/4, Kitty, btop, Neovim, and `strata-desktop`.
+//! StrataOS Multi-Toolkit Runtime Theme Engine & Minimalist Technical Workbench GPUI Design System.
+//! Preserves all 7 WCAG 2.1 AA/AAA dual-polarity palettes (5 Dark Architectural + 2 Daylight),
+//! maps them into typed GPUI `DesignTokens`, and synchronizes palettes across KDE Plasma 6,
+//! desktop GTK 3/4 configs, Kitty, btop, and Neovim.
 
 use crate::config::AppConfig;
 use crate::contract::palettes;
 use crate::json::JsonValue;
 use crate::state::{load_manifest, mutate_manifest};
+use gpui::{hsla, rgb, rgba, Hsla};
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -13,6 +15,15 @@ use std::process::Command;
 use std::sync::OnceLock;
 
 const THEMES_JSON: &str = include_str!(env!("STRATA_THEMES_JSON"));
+
+pub const SP_XS: f32 = 4.0;
+pub const SP_SM: f32 = 8.0;
+pub const SP_MD: f32 = 12.0;
+pub const SP_LG: f32 = 16.0;
+pub const SP_XL: f32 = 24.0;
+pub const R_SM: f32 = 4.0;
+pub const R_MD: f32 = 6.0;
+pub const R_LG: f32 = 10.0;
 
 #[derive(Clone, Debug)]
 pub struct ThemeMeta {
@@ -28,6 +39,45 @@ pub struct ThemeMeta {
     pub primary: &'static str,
     pub contrast: &'static str,
     pub description: &'static str,
+}
+
+/// Typed GPUI design tokens derived dynamically from any of the 7 dual-polarity
+/// WCAG 2.1 AA/AAA StrataOS palettes.
+#[derive(Clone, Copy, Debug)]
+pub struct DesignTokens {
+    pub is_light: bool,
+    pub bg: Hsla,
+    pub surface: Hsla,
+    pub surface_alt: Hsla,
+    pub panel_bg: Hsla,
+    pub inset_bg: Hsla,
+    pub sidebar_bg: Hsla,
+    pub header_bg: Hsla,
+    pub console_bg: Hsla,
+    pub fg: Hsla,
+    pub fg_muted: Hsla,
+    pub fg_on_primary: Hsla,
+    pub hairline: Hsla,
+    pub hairline_strong: Hsla,
+    pub focus_ring: Hsla,
+    pub hover_wash: Hsla,
+    pub active_wash: Hsla,
+    pub primary: Hsla,
+    pub primary_soft: Hsla,
+    pub primary_hover: Hsla,
+    pub primary_border: Hsla,
+    pub ok_bg: Hsla,
+    pub ok_fg: Hsla,
+    pub ok_border: Hsla,
+    pub warn_bg: Hsla,
+    pub warn_fg: Hsla,
+    pub warn_border: Hsla,
+    pub err_bg: Hsla,
+    pub err_fg: Hsla,
+    pub err_border: Hsla,
+    pub part_esp: Hsla,
+    pub part_luks: Hsla,
+    pub part_btrfs: Hsla,
 }
 
 fn leak_field(obj: &JsonValue, key: &str, fallback: &str) -> &'static str {
@@ -73,949 +123,89 @@ pub fn get_theme(id: &str) -> &'static ThemeMeta {
     cat.iter().find(|t| t.id == id).unwrap_or(&cat[0])
 }
 
-fn hex_to_rgba(hex: &str, alpha: f32) -> String {
-    let s = hex.trim_start_matches('#');
+pub fn parse_hex_rgb_u32(hex: &str) -> u32 {
+    let s = hex.trim().trim_start_matches('#');
     if s.len() == 6 {
-        if let (Ok(r), Ok(g), Ok(b)) = (
-            u8::from_str_radix(&s[0..2], 16),
-            u8::from_str_radix(&s[2..4], 16),
-            u8::from_str_radix(&s[4..6], 16),
-        ) {
-            return format!("rgba({}, {}, {}, {:.2})", r, g, b, alpha);
+        if let Ok(v) = u32::from_str_radix(s, 16) {
+            return v;
         }
     }
-    hex.to_string()
+    0x151c28
 }
 
-/// Generates the complete Minimalist Technical Workbench GTK 4 stylesheet
-/// dynamically from any of the 7 dual-polarity WCAG 2.1 AAA palettes.
-pub fn generate_gtk4_app_css(meta: &ThemeMeta) -> String {
-    let is_light = meta.mode == "light";
-    let (ok_bg, ok_fg, ok_border, warn_bg, warn_fg, warn_border, err_bg, err_fg, err_border) =
-        if is_light {
-            (
-                "rgba(4, 120, 87, 0.10)",
-                "#047857",
-                "rgba(4, 120, 87, 0.30)",
-                "rgba(148, 98, 5, 0.11)",
-                "#946205",
-                "rgba(148, 98, 5, 0.32)",
-                "rgba(185, 28, 28, 0.10)",
-                "#b91c1c",
-                "rgba(185, 28, 28, 0.30)",
-            )
-        } else {
-            (
-                "rgba(52, 211, 153, 0.12)",
-                "#34d399",
-                "rgba(52, 211, 153, 0.30)",
-                "rgba(251, 191, 36, 0.12)",
-                "#fbbf24",
-                "rgba(251, 191, 36, 0.30)",
-                "rgba(248, 113, 113, 0.13)",
-                "#f87171",
-                "rgba(248, 113, 113, 0.32)",
-            )
-        };
+pub fn hex_color(hex: &str) -> Hsla {
+    rgb(parse_hex_rgb_u32(hex)).into()
+}
 
-    let hairline = hex_to_rgba(meta.fg0, if is_light { 0.11 } else { 0.09 });
-    let hairline_strong = hex_to_rgba(meta.fg0, if is_light { 0.20 } else { 0.16 });
-    let hover_wash = hex_to_rgba(meta.fg0, if is_light { 0.04 } else { 0.06 });
-    let active_wash = hex_to_rgba(meta.fg0, if is_light { 0.08 } else { 0.10 });
-    let close_hover = if is_light {
-        "rgba(185, 28, 28, 0.14)"
+pub fn hex_alpha(hex: &str, alpha: f32) -> Hsla {
+    let v = parse_hex_rgb_u32(hex);
+    let a = (alpha.clamp(0.0, 1.0) * 255.0).round() as u32;
+    rgba((v << 8) | a).into()
+}
+
+pub fn hex_u32_alpha(hex: u32, alpha: f32) -> Hsla {
+    let a = (alpha.clamp(0.0, 1.0) * 255.0).round() as u32;
+    rgba((hex << 8) | a).into()
+}
+
+/// Computes the complete GPUI design system palette from any StrataOS `ThemeMeta`.
+pub fn tokens_for_theme(meta: &ThemeMeta) -> DesignTokens {
+    let is_light = meta.mode == "light";
+    let (ok_fg_hex, warn_fg_hex, err_fg_hex) = if is_light {
+        (0x047857u32, 0x946205u32, 0xb91c1cu32)
     } else {
-        "rgba(248, 113, 113, 0.20)"
+        (0x34d399u32, 0xfbbf24u32, 0xf87171u32)
     };
 
-    let primary_soft = hex_to_rgba(meta.primary, if is_light { 0.09 } else { 0.13 });
-    let primary_hover = hex_to_rgba(meta.primary, if is_light { 0.15 } else { 0.20 });
-    let primary_border = hex_to_rgba(meta.primary, if is_light { 0.36 } else { 0.42 });
-    let panel_bg = if is_light { "#ffffff" } else { meta.surface };
-    let inset_bg = if is_light { meta.surface } else { meta.bg0 };
+    let bg = hex_color(meta.bg0);
+    let surface = hex_color(meta.surface);
+    let surface_alt = hex_color(meta.surface_alt);
+    let panel_bg = if is_light {
+        hsla(0.0, 0.0, 1.0, 1.0)
+    } else {
+        surface
+    };
+    let inset_bg = if is_light { surface } else { bg };
+    let fg = hex_color(meta.fg0);
+    let fg_muted = hex_color(meta.muted);
+    let fg_on_primary = bg;
+    let primary = hex_color(meta.primary);
 
-    let mut swatch_css = String::new();
-    for t in theme_catalogue() {
-        swatch_css.push_str(&format!(
-            ".strata-swatch-{id}-bg {{ background-color: {bg}; }}\n\
-             .strata-swatch-{id}-surface {{ background-color: {surf}; }}\n\
-             .strata-swatch-{id}-primary {{ background-color: {pri}; }}\n\
-             .strata-swatch-{id}-fg {{ background-color: {fg}; }}\n",
-            id = t.id,
-            bg = t.bg0,
-            surf = t.surface,
-            pri = t.primary,
-            fg = t.fg0,
-        ));
+    DesignTokens {
+        is_light,
+        bg,
+        surface,
+        surface_alt,
+        panel_bg,
+        inset_bg,
+        sidebar_bg: surface,
+        header_bg: surface,
+        console_bg: inset_bg,
+        fg,
+        fg_muted,
+        fg_on_primary,
+        hairline: hex_alpha(meta.fg0, if is_light { 0.12 } else { 0.10 }),
+        hairline_strong: hex_alpha(meta.fg0, if is_light { 0.22 } else { 0.18 }),
+        focus_ring: hex_alpha(meta.primary, 0.72),
+        hover_wash: hex_alpha(meta.fg0, if is_light { 0.05 } else { 0.07 }),
+        active_wash: hex_alpha(meta.fg0, if is_light { 0.09 } else { 0.12 }),
+        primary,
+        primary_soft: hex_alpha(meta.primary, if is_light { 0.10 } else { 0.14 }),
+        primary_hover: hex_alpha(meta.primary, if is_light { 0.17 } else { 0.22 }),
+        primary_border: hex_alpha(meta.primary, if is_light { 0.38 } else { 0.44 }),
+        ok_bg: hex_u32_alpha(ok_fg_hex, if is_light { 0.11 } else { 0.13 }),
+        ok_fg: rgb(ok_fg_hex).into(),
+        ok_border: hex_u32_alpha(ok_fg_hex, 0.32),
+        warn_bg: hex_u32_alpha(warn_fg_hex, if is_light { 0.12 } else { 0.13 }),
+        warn_fg: rgb(warn_fg_hex).into(),
+        warn_border: hex_u32_alpha(warn_fg_hex, 0.34),
+        err_bg: hex_u32_alpha(err_fg_hex, if is_light { 0.11 } else { 0.14 }),
+        err_fg: rgb(err_fg_hex).into(),
+        err_border: hex_u32_alpha(err_fg_hex, 0.34),
+        part_esp: rgb(0x38bdf8).into(),
+        part_luks: rgb(0xf59e0b).into(),
+        part_btrfs: rgb(0x10b981).into(),
     }
-
-    format!(
-        r#"/* StrataOS Minimalist Technical Workbench — Palette: {pal_id} ({pal_mode}) */
-@define-color accent_color {primary};
-@define-color accent_bg_color {primary};
-@define-color accent_fg_color {accent_fg};
-@define-color window_bg_color {bg0};
-@define-color window_fg_color {fg0};
-@define-color view_bg_color {bg0};
-@define-color view_fg_color {fg0};
-@define-color headerbar_bg_color {surface};
-@define-color headerbar_fg_color {fg0};
-@define-color card_bg_color {panel_bg};
-@define-color card_fg_color {fg0};
-@define-color popover_bg_color {panel_bg};
-@define-color popover_fg_color {fg0};
-
-window.strata-window,
-.strata-window {{
-    background-color: {bg0};
-    color: {fg0};
-    font-family: "Inter", "Noto Sans", sans-serif;
-    font-size: 13px;
-}}
-
-/* ── Top Workbench Header ─────────────────────────────────────────────────── */
-headerbar.strata-header {{
-    background-color: {surface};
-    background-image: none;
-    color: {fg0};
-    border-bottom: 1px solid {hairline};
-    box-shadow: none;
-    min-height: 46px;
-    padding: 0 10px;
-}}
-headerbar.strata-header windowcontrols {{
-    border-spacing: 4px;
-}}
-headerbar.strata-header windowcontrols > button {{
-    background-color: transparent;
-    background-image: none;
-    color: {muted};
-    border: none;
-    border-radius: 6px;
-    min-width: 28px;
-    min-height: 28px;
-    padding: 0;
-    box-shadow: none;
-}}
-headerbar.strata-header windowcontrols > button:hover {{
-    background-color: {hover_wash};
-    color: {fg0};
-}}
-headerbar.strata-header windowcontrols > button.close:hover {{
-    background-color: {close_hover};
-    color: {err_fg};
-}}
-
-.strata-breadcrumb-root {{
-    font-size: 12.5px;
-    font-weight: 700;
-    color: {fg0};
-    letter-spacing: -0.01em;
-}}
-.strata-breadcrumb-sep {{
-    font-size: 12px;
-    color: {muted};
-}}
-.strata-breadcrumb-page {{
-    font-size: 12.5px;
-    font-weight: 500;
-    color: {muted};
-}}
-
-/* Command Palette trigger button in header */
-button.strata-cmd-trigger {{
-    background-color: {inset_bg};
-    background-image: none;
-    color: {muted};
-    border: 1px solid {hairline};
-    border-radius: 6px;
-    padding: 4px 10px;
-    min-height: 28px;
-    min-width: 180px;
-    box-shadow: none;
-    transition: border-color 120ms ease, background-color 120ms ease;
-}}
-button.strata-cmd-trigger:hover {{
-    background-color: {hover_wash};
-    border-color: {hairline_strong};
-    color: {fg0};
-}}
-.strata-kbd {{
-    font-family: "JetBrainsMono Nerd Font", "JetBrains Mono", monospace;
-    font-size: 10.5px;
-    font-weight: 600;
-    color: {muted};
-    background-color: {surface};
-    border: 1px solid {hairline};
-    border-radius: 4px;
-    padding: 1px 5px;
-}}
-
-/* State Sync & Simulation Indicators in Header */
-button.strata-sync-pill {{
-    background-color: {ok_bg};
-    background-image: none;
-    color: {ok_fg};
-    border: 1px solid {ok_border};
-    border-radius: 6px;
-    padding: 3px 9px;
-    min-height: 26px;
-    font-size: 11.5px;
-    font-weight: 600;
-    box-shadow: none;
-}}
-button.strata-sync-pill.strata-sync-pending {{
-    background-color: {warn_bg};
-    color: {warn_fg};
-    border-color: {warn_border};
-}}
-button.strata-sync-pill.strata-sync-error {{
-    background-color: {err_bg};
-    color: {err_fg};
-    border-color: {err_border};
-}}
-button.strata-sync-pill:hover {{
-    border-color: {primary};
-}}
-
-.strata-sim-pill {{
-    background-color: {inset_bg};
-    border: 1px solid {hairline};
-    border-radius: 6px;
-    padding: 2px 8px;
-    min-height: 26px;
-}}
-.strata-sim-pill-active {{
-    background-color: {warn_bg};
-    border-color: {warn_border};
-}}
-.strata-sim-pill-active label {{
-    color: {warn_fg};
-    font-weight: 600;
-}}
-
-/* ── Persistent Technical Sidebar ─────────────────────────────────────────── */
-.strata-sidebar-shell {{
-    background-color: {surface};
-    border-right: 1px solid {hairline};
-}}
-.strata-sidebar {{
-    background-color: {surface};
-    padding: 10px 8px 12px 8px;
-}}
-.strata-sidebar-identity {{
-    padding: 6px 10px 10px 10px;
-    margin-bottom: 4px;
-    border-bottom: 1px solid {hairline};
-}}
-.strata-brand-title {{
-    font-size: 13.5px;
-    font-weight: 700;
-    color: {fg0};
-    letter-spacing: -0.01em;
-}}
-.strata-brand-meta {{
-    font-family: "JetBrainsMono Nerd Font", "JetBrains Mono", monospace;
-    font-size: 11px;
-    color: {muted};
-}}
-.strata-nav-group {{
-    font-size: 10px;
-    font-weight: 700;
-    letter-spacing: 0.09em;
-    color: {muted};
-    padding: 12px 10px 4px 10px;
-}}
-button.strata-nav-btn {{
-    background-color: transparent;
-    background-image: none;
-    color: {fg0};
-    border: none;
-    border-left: 2px solid transparent;
-    border-radius: 0 6px 6px 0;
-    padding: 6px 10px;
-    margin: 1px 0;
-    font-size: 12.5px;
-    font-weight: 500;
-    min-height: 30px;
-    box-shadow: none;
-    transition: background-color 110ms ease, color 110ms ease, border-color 110ms ease;
-}}
-button.strata-nav-btn:hover {{
-    background-color: {hover_wash};
-}}
-button.strata-nav-btn.strata-nav-active {{
-    background-color: {primary_soft};
-    color: {primary};
-    border-left: 2px solid {primary};
-    font-weight: 600;
-}}
-.strata-nav-badge {{
-    font-family: "JetBrainsMono Nerd Font", "JetBrains Mono", monospace;
-    font-size: 10px;
-    font-weight: 700;
-    padding: 1px 6px;
-    border-radius: 4px;
-    background-color: {surface_alt};
-    color: {muted};
-}}
-.strata-nav-badge-warn {{
-    background-color: {warn_bg};
-    color: {warn_fg};
-}}
-.strata-nav-badge-fail {{
-    background-color: {err_bg};
-    color: {err_fg};
-}}
-.strata-nav-badge-ok {{
-    background-color: {ok_bg};
-    color: {ok_fg};
-}}
-
-.strata-sidebar-footer {{
-    background-color: {surface};
-    border-top: 1px solid {hairline};
-    padding: 8px 10px;
-}}
-
-/* ── Typography & Swiss Hierarchy ─────────────────────────────────────────── */
-.strata-title {{
-    font-size: 20px;
-    font-weight: 700;
-    color: {fg0};
-    letter-spacing: -0.02em;
-}}
-.strata-page-subtitle {{
-    font-size: 12.5px;
-    color: {muted};
-}}
-.strata-page-header {{
-    padding-bottom: 12px;
-    border-bottom: 1px solid {hairline};
-}}
-.strata-section {{
-    font-size: 13.5px;
-    font-weight: 700;
-    color: {fg0};
-    letter-spacing: -0.01em;
-}}
-.strata-eyebrow {{
-    font-size: 10px;
-    font-weight: 700;
-    letter-spacing: 0.09em;
-    color: {muted};
-}}
-.strata-muted {{
-    color: {muted};
-    font-size: 12px;
-}}
-.strata-mono {{
-    font-family: "JetBrainsMono Nerd Font", "JetBrains Mono", monospace;
-    font-size: 12px;
-}}
-.strata-stat-val {{
-    font-family: "JetBrainsMono Nerd Font", "JetBrains Mono", monospace;
-    font-size: 20px;
-    font-weight: 700;
-    color: {fg0};
-    letter-spacing: -0.02em;
-}}
-.strata-stat-val-ok {{
-    color: {ok_fg};
-}}
-.strata-stat-val-warn {{
-    color: {warn_fg};
-}}
-.strata-stat-val-fail {{
-    color: {err_fg};
-}}
-
-/* ── Structural Workbench Panels & Rows ───────────────────────────────────── */
-.strata-panel,
-.strata-card {{
-    background-color: {panel_bg};
-    border: 1px solid {hairline};
-    border-radius: 8px;
-    padding: 16px 18px;
-}}
-.strata-panel-active,
-.strata-card-active {{
-    border-color: {primary};
-    background-color: {panel_bg};
-}}
-.strata-panel-inset {{
-    background-color: {inset_bg};
-    border: 1px solid {hairline};
-    border-radius: 6px;
-    padding: 12px 14px;
-}}
-.strata-metric-card,
-.strata-stat-tile {{
-    background-color: {panel_bg};
-    border: 1px solid {hairline};
-    border-radius: 8px;
-    padding: 12px 14px;
-}}
-.strata-stage-card {{
-    background-color: {panel_bg};
-    border: 1px solid {hairline};
-    border-top: 2px solid {hairline_strong};
-    border-radius: 8px;
-    padding: 14px 16px;
-}}
-.strata-stage-ok {{
-    border-top-color: {ok_fg};
-}}
-.strata-stage-warn {{
-    border-top-color: {warn_fg};
-}}
-.strata-stage-fail {{
-    border-top-color: {err_fg};
-}}
-.strata-stage-primary {{
-    border-top-color: {primary};
-}}
-
-.strata-list-row {{
-    background-color: {inset_bg};
-    border: 1px solid {hairline};
-    border-radius: 6px;
-    padding: 8px 12px;
-    transition: border-color 110ms ease, background-color 110ms ease;
-}}
-.strata-list-row:hover {{
-    border-color: {hairline_strong};
-}}
-
-.strata-kv-key {{
-    font-size: 12px;
-    font-weight: 500;
-    color: {muted};
-}}
-
-/* Persistence vs Ephemeral Zone Clarity */
-.strata-zone-persist {{
-    background-color: {ok_bg};
-    border: 1px solid {ok_border};
-    border-left: 3px solid {ok_fg};
-    border-radius: 6px;
-    padding: 12px 14px;
-}}
-.strata-zone-ephemeral {{
-    background-color: {warn_bg};
-    border: 1px solid {warn_border};
-    border-left: 3px solid {warn_fg};
-    border-radius: 6px;
-    padding: 12px 14px;
-}}
-.strata-danger-callout {{
-    background-color: {err_bg};
-    border: 1px solid {err_border};
-    border-left: 3px solid {err_fg};
-    border-radius: 6px;
-    padding: 10px 14px;
-}}
-
-/* ── Code Pills, Semantic Badges & Swatches ───────────────────────────────── */
-.strata-code-pill {{
-    font-family: "JetBrainsMono Nerd Font", "JetBrains Mono", monospace;
-    font-size: 11.5px;
-    font-weight: 600;
-    background-color: {surface_alt};
-    color: {fg0};
-    border: 1px solid {hairline};
-    border-radius: 4px;
-    padding: 2px 7px;
-}}
-.strata-badge {{
-    border-radius: 4px;
-    padding: 2px 8px;
-    font-size: 10.5px;
-    font-weight: 700;
-    letter-spacing: 0.04em;
-}}
-.strata-badge-ok {{
-    background-color: {ok_bg};
-    color: {ok_fg};
-    border: 1px solid {ok_border};
-}}
-.strata-badge-warn {{
-    background-color: {warn_bg};
-    color: {warn_fg};
-    border: 1px solid {warn_border};
-}}
-.strata-badge-fail {{
-    background-color: {err_bg};
-    color: {err_fg};
-    border: 1px solid {err_border};
-}}
-.strata-badge-info {{
-    background-color: {primary_soft};
-    color: {primary};
-    border: 1px solid {primary_border};
-}}
-
-.strata-swatch-bar {{
-    border: 1px solid {hairline_strong};
-    border-radius: 5px;
-}}
-.strata-swatch {{
-    min-width: 24px;
-    min-height: 16px;
-}}
-.strata-swatch-bar > .strata-swatch:first-child {{
-    border-top-left-radius: 4px;
-    border-bottom-left-radius: 4px;
-}}
-.strata-swatch-bar > .strata-swatch:last-child {{
-    border-top-right-radius: 4px;
-    border-bottom-right-radius: 4px;
-}}
-{swatch_css}
-
-/* ── Empty States & Status Strip ──────────────────────────────────────────── */
-.strata-empty-state {{
-    background-color: {inset_bg};
-    border: 1px dashed {hairline_strong};
-    border-radius: 6px;
-    padding: 20px 18px;
-}}
-.strata-status-strip {{
-    padding: 7px 16px;
-    border-bottom: 1px solid {hairline};
-    font-size: 12.5px;
-}}
-.strata-status-ok {{
-    background-color: {ok_bg};
-    color: {ok_fg};
-    border-bottom-color: {ok_border};
-}}
-.strata-status-fail {{
-    background-color: {err_bg};
-    color: {err_fg};
-    border-bottom-color: {err_border};
-}}
-
-/* ── Buttons (Scoped for GNOME/KDE CSD Safety) ────────────────────────────── */
-button.strata-btn {{
-    background-color: {surface_alt};
-    background-image: none;
-    color: {fg0};
-    border: 1px solid {hairline_strong};
-    border-radius: 6px;
-    padding: 6px 12px;
-    font-size: 12.5px;
-    font-weight: 500;
-    min-height: 30px;
-    box-shadow: none;
-    transition: background-color 110ms ease, border-color 110ms ease;
-}}
-button.strata-btn:hover {{
-    background-color: {active_wash};
-    border-color: {primary_border};
-}}
-button.strata-btn:disabled {{
-    opacity: 0.45;
-}}
-
-button.strata-primary-btn {{
-    background-color: {primary};
-    background-image: none;
-    color: {accent_fg};
-    border: 1px solid {primary};
-    border-radius: 6px;
-    padding: 6px 14px;
-    font-size: 12.5px;
-    font-weight: 700;
-    min-height: 30px;
-    box-shadow: none;
-    transition: opacity 110ms ease;
-}}
-button.strata-primary-btn:hover {{
-    opacity: 0.90;
-}}
-button.strata-primary-btn:disabled {{
-    opacity: 0.45;
-}}
-
-button.strata-tonal-btn {{
-    background-color: {primary_soft};
-    background-image: none;
-    color: {primary};
-    border: 1px solid {primary_border};
-    border-radius: 6px;
-    padding: 6px 12px;
-    font-size: 12.5px;
-    font-weight: 600;
-    min-height: 30px;
-    box-shadow: none;
-    transition: background-color 110ms ease;
-}}
-button.strata-tonal-btn:hover {{
-    background-color: {primary_hover};
-}}
-button.strata-tonal-btn:disabled {{
-    opacity: 0.45;
-}}
-
-button.strata-danger-btn {{
-    background-color: {err_bg};
-    background-image: none;
-    color: {err_fg};
-    border: 1px solid {err_border};
-    border-radius: 6px;
-    padding: 6px 12px;
-    font-size: 12.5px;
-    font-weight: 600;
-    min-height: 30px;
-    box-shadow: none;
-    transition: background-color 110ms ease, border-color 110ms ease;
-}}
-button.strata-danger-btn:hover {{
-    border-color: {err_fg};
-}}
-
-button.strata-chip-btn {{
-    background-color: {inset_bg};
-    background-image: none;
-    color: {fg0};
-    border: 1px solid {hairline_strong};
-    border-radius: 5px;
-    padding: 3px 9px;
-    font-family: "JetBrainsMono Nerd Font", "JetBrains Mono", monospace;
-    font-size: 11.5px;
-    font-weight: 500;
-    min-height: 24px;
-    box-shadow: none;
-}}
-button.strata-chip-btn:hover {{
-    background-color: {primary_soft};
-    border-color: {primary_border};
-    color: {primary};
-}}
-button.strata-chip-active {{
-    background-color: {primary_soft};
-    border-color: {primary};
-    color: {primary};
-    font-weight: 700;
-}}
-
-button.strata-icon-btn {{
-    background-color: transparent;
-    background-image: none;
-    color: {muted};
-    border: 1px solid transparent;
-    border-radius: 6px;
-    min-width: 30px;
-    min-height: 30px;
-    padding: 4px;
-    box-shadow: none;
-}}
-button.strata-icon-btn:hover {{
-    background-color: {hover_wash};
-    border-color: {hairline};
-    color: {fg0};
-}}
-
-/* Accessible keyboard focus indicator across all themes */
-button:focus-visible,
-entry:focus-visible,
-passwordentry:focus-visible,
-dropdown > button:focus-visible,
-switch:focus-visible,
-checkbutton:focus-visible {{
-    outline: 2px solid {primary};
-    outline-offset: 1px;
-}}
-
-/* ── Command Palette Modal ────────────────────────────────────────────────── */
-window.strata-cmd-modal {{
-    background-color: {panel_bg};
-    color: {fg0};
-    border: 1px solid {hairline_strong};
-}}
-button.strata-cmd-row {{
-    background-color: transparent;
-    background-image: none;
-    color: {fg0};
-    border: 1px solid transparent;
-    border-radius: 6px;
-    padding: 7px 10px;
-    box-shadow: none;
-}}
-button.strata-cmd-row:hover {{
-    background-color: {primary_soft};
-    border-color: {primary_border};
-}}
-
-/* ── Form Controls (GNOME Adwaita & KDE Breeze Safe) ──────────────────────── */
-entry,
-passwordentry,
-spinbutton {{
-    background-color: {inset_bg};
-    background-image: none;
-    color: {fg0};
-    caret-color: {primary};
-    border: 1px solid {hairline_strong};
-    border-radius: 6px;
-    padding: 4px 10px;
-    min-height: 32px;
-    box-shadow: none;
-}}
-entry:focus-within,
-passwordentry:focus-within,
-spinbutton:focus-within {{
-    border-color: {primary};
-}}
-entry text,
-passwordentry text,
-spinbutton text {{
-    color: {fg0};
-    background-color: transparent;
-}}
-entry placeholder,
-passwordentry placeholder {{
-    color: {muted};
-}}
-spinbutton > button {{
-    background-color: transparent;
-    background-image: none;
-    color: {muted};
-    border: none;
-    border-radius: 4px;
-    min-width: 24px;
-    min-height: 24px;
-    padding: 0;
-    box-shadow: none;
-}}
-spinbutton > button:hover {{
-    background-color: {hover_wash};
-    color: {fg0};
-}}
-
-dropdown > button {{
-    background-color: {inset_bg};
-    background-image: none;
-    color: {fg0};
-    border: 1px solid {hairline_strong};
-    border-radius: 6px;
-    padding: 4px 10px;
-    min-height: 32px;
-    box-shadow: none;
-}}
-dropdown > button:hover {{
-    border-color: {primary_border};
-}}
-popover > contents {{
-    background-color: {panel_bg};
-    color: {fg0};
-    border: 1px solid {hairline_strong};
-    border-radius: 8px;
-    padding: 4px;
-}}
-popover listview {{
-    background-color: transparent;
-    color: {fg0};
-}}
-popover listview > row {{
-    border-radius: 5px;
-    padding: 5px 10px;
-    color: {fg0};
-}}
-popover listview > row:hover {{
-    background-color: {hover_wash};
-}}
-popover listview > row:selected {{
-    background-color: {primary_soft};
-    color: {primary};
-}}
-
-checkbutton {{
-    color: {fg0};
-    border-spacing: 8px;
-}}
-checkbutton > check {{
-    background-color: {inset_bg};
-    background-image: none;
-    border: 1px solid {hairline_strong};
-    border-radius: 4px;
-    min-width: 16px;
-    min-height: 16px;
-}}
-checkbutton > check:checked {{
-    background-color: {primary};
-    border-color: {primary};
-    color: {accent_fg};
-}}
-
-switch {{
-    background-color: {surface_alt};
-    background-image: none;
-    border: 1px solid {hairline_strong};
-    border-radius: 999px;
-    min-width: 40px;
-    min-height: 22px;
-    padding: 2px;
-    transition: background-color 130ms ease, border-color 130ms ease;
-}}
-switch > slider {{
-    background-color: {fg0};
-    background-image: none;
-    border-radius: 999px;
-    min-width: 16px;
-    min-height: 16px;
-    margin: 0;
-    box-shadow: none;
-}}
-switch:checked {{
-    background-color: {primary};
-    border-color: {primary};
-}}
-switch:checked > slider {{
-    background-color: {accent_fg};
-}}
-
-/* ── Tabs, Disclosures, Logs & Progress ───────────────────────────────────── */
-notebook > header {{
-    background-color: transparent;
-    border-bottom: 1px solid {hairline};
-}}
-notebook > header > tabs > tab {{
-    color: {muted};
-    padding: 8px 14px;
-    border-bottom: 2px solid transparent;
-    font-size: 12.5px;
-    font-weight: 600;
-}}
-notebook > header > tabs > tab:hover {{
-    color: {fg0};
-    background-color: {hover_wash};
-}}
-notebook > header > tabs > tab:checked {{
-    color: {primary};
-    border-bottom: 2px solid {primary};
-}}
-notebook > stack {{
-    background-color: transparent;
-}}
-
-expander-widget > box > title {{
-    color: {fg0};
-    font-size: 12.5px;
-    font-weight: 600;
-    padding: 6px 8px;
-    border-radius: 6px;
-}}
-expander-widget > box > title:hover {{
-    background-color: {hover_wash};
-}}
-
-textview.strata-log-view,
-textview.strata-log-view text {{
-    background-color: {inset_bg};
-    color: {fg0};
-    font-family: "JetBrainsMono Nerd Font", "JetBrains Mono", monospace;
-    font-size: 11.5px;
-}}
-
-progressbar {{
-    color: {fg0};
-    font-family: "JetBrainsMono Nerd Font", "JetBrains Mono", monospace;
-    font-size: 11px;
-}}
-progressbar trough {{
-    background-color: {inset_bg};
-    border: 1px solid {hairline};
-    border-radius: 4px;
-    min-height: 6px;
-}}
-progressbar progress {{
-    background-color: {primary};
-    border-radius: 4px;
-    min-height: 6px;
-}}
-spinner {{
-    color: {primary};
-}}
-
-tooltip, tooltip.background {{
-    background-color: {panel_bg};
-    color: {fg0};
-    border: 1px solid {hairline_strong};
-    border-radius: 6px;
-    padding: 5px 9px;
-    font-size: 12px;
-}}
-scrollbar slider {{
-    background-color: {hairline_strong};
-    border: none;
-    margin: 2px;
-    border-radius: 999px;
-    min-width: 6px;
-    min-height: 6px;
-}}
-scrollbar slider:hover {{
-    background-color: {muted};
-}}
-separator {{
-    background-color: {hairline};
-    min-height: 1px;
-    min-width: 1px;
-}}
-flowboxchild {{
-    padding: 0;
-    margin: 0;
-    background-color: transparent;
-    border: none;
-}}
-
-/* ── Resizable Workspace / Diagnostics Paned Divider & Console Drawer ─────── */
-paned.strata-workspace-paned > separator {{
-    background-color: {hairline};
-    min-height: 5px;
-    transition: background-color 120ms ease;
-}}
-paned.strata-workspace-paned > separator:hover {{
-    background-color: {primary_border};
-}}
-.strata-console {{
-    background-color: {surface};
-    padding: 4px 14px;
-}}
-.strata-console-bar {{
-    min-height: 30px;
-}}
-"#,
-        pal_id = meta.id,
-        pal_mode = meta.mode,
-        bg0 = meta.bg0,
-        fg0 = meta.fg0,
-        primary = meta.primary,
-        surface = meta.surface,
-        panel_bg = panel_bg,
-        inset_bg = inset_bg,
-        surface_alt = meta.surface_alt,
-        muted = meta.muted,
-        accent_fg = meta.bg0,
-        hairline = hairline,
-        hairline_strong = hairline_strong,
-        hover_wash = hover_wash,
-        active_wash = active_wash,
-        close_hover = close_hover,
-        primary_soft = primary_soft,
-        primary_hover = primary_hover,
-        primary_border = primary_border,
-        swatch_css = swatch_css,
-        ok_bg = ok_bg,
-        ok_fg = ok_fg,
-        ok_border = ok_border,
-        warn_bg = warn_bg,
-        warn_fg = warn_fg,
-        warn_border = warn_border,
-        err_bg = err_bg,
-        err_fg = err_fg,
-        err_border = err_border,
-    )
 }
 
 pub fn current_theme_id(cfg: &AppConfig) -> String {
@@ -1132,9 +322,9 @@ pub fn apply_theme(
             ])
             .output();
 
-        if let Some(rgb) = hex_to_rgb(meta.primary) {
+        if let Some(rgb_str) = hex_to_rgb(meta.primary) {
             let _ = Command::new("kwriteconfig6")
-                .args(["--file", "kdeglobals", "--group", "General", "--key", "AccentColor", &rgb])
+                .args(["--file", "kdeglobals", "--group", "General", "--key", "AccentColor", &rgb_str])
                 .output();
             let _ = Command::new("kwriteconfig6")
                 .args([
@@ -1144,7 +334,7 @@ pub fn apply_theme(
                     "General",
                     "--key",
                     "LastUsedCustomAccentColor",
-                    &rgb,
+                    &rgb_str,
                 ])
                 .output();
             let _ = Command::new("kwriteconfig6")
@@ -1354,35 +544,19 @@ mod tests {
     use std::collections::BTreeMap;
 
     #[test]
-    fn test_theme_catalogue_and_css() {
+    fn test_theme_catalogue_and_tokens() {
         assert_eq!(theme_catalogue().len(), 7);
         for t in theme_catalogue() {
-            let css = generate_gtk4_app_css(t);
-            assert!(css.contains(t.bg0));
-            assert!(css.contains(t.fg0));
-            assert!(css.contains(t.surface));
-            assert!(css.contains(t.surface_alt));
-            assert!(css.contains(t.muted));
-            assert!(css.contains(t.primary));
-            assert!(css.contains(".strata-panel"));
-            assert!(css.contains(".strata-list-row"));
-            assert!(css.contains(".strata-empty-state"));
-            assert!(css.contains(".strata-zone-persist"));
-            assert!(css.contains(".strata-zone-ephemeral"));
-            assert!(css.contains("button.strata-tonal-btn"));
-            assert!(css.contains("button.strata-chip-btn"));
-            assert!(css.contains("button.strata-cmd-trigger"));
-            assert!(css.contains(&format!(".strata-swatch-{}-primary", t.id)));
-            // GNOME / KDE compatibility & accessibility selectors
-            assert!(css.contains("headerbar.strata-header windowcontrols > button"));
-            assert!(css.contains("passwordentry"));
-            assert!(css.contains("textview.strata-log-view text"));
-            assert!(css.contains("popover > contents"));
-            assert!(css.contains("checkbutton > check"));
-            assert!(css.contains("switch > slider"));
-            assert!(css.contains(":focus-visible"));
-            assert!(css.contains("paned.strata-workspace-paned > separator"));
-            assert!(css.contains("flowboxchild"));
+            let tok = tokens_for_theme(t);
+            assert_eq!(tok.is_light, t.mode == "light");
+            assert!(tok.bg.a > 0.99);
+            assert!(tok.fg.a > 0.99);
+            assert!(tok.primary.a > 0.99);
+            assert!(tok.hairline.a > 0.0 && tok.hairline.a < 1.0);
+            assert!(tok.ok_fg.a > 0.99);
+            assert!(tok.warn_fg.a > 0.99);
+            assert!(tok.err_fg.a > 0.99);
+            assert_ne!(tok.bg, tok.fg);
         }
         assert_eq!(get_theme("obsidian-cyan").primary, "#22d3ee");
         assert_eq!(get_theme("nordic-aurora").primary, "#2dd4bf");

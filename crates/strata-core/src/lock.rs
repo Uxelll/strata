@@ -8,7 +8,7 @@ use std::io::{self, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::os::unix::io::AsRawFd;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -588,6 +588,90 @@ pub fn backup_flake_lock_direct(flake_dir: &Path, keep: usize) -> Result<(), Str
     Ok(())
 }
 
+/// Ensures no intermediate or leaf path component under `base` resolved along `rel` is a symlink.
+pub fn ensure_no_symlink_components(base: &Path, rel: &Path) -> Result<(), String> {
+    let mut cur = base.to_path_buf();
+    for comp in rel.components() {
+        let Component::Normal(seg) = comp else {
+            return Err("path must contain only normal path segments".into());
+        };
+        cur.push(seg);
+        if let Ok(meta) = fs::symlink_metadata(&cur) {
+            if meta.file_type().is_symlink() {
+                return Err(format!(
+                    "refusing to traverse or overwrite symlink '{}'",
+                    cur.display()
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Recursively verifies that `root` and all descendants contain no symbolic links.
+pub fn ensure_subtree_has_no_symlinks(root: &Path) -> Result<(), String> {
+    let meta = match fs::symlink_metadata(root) {
+        Ok(m) => m,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => {
+            return Err(format!(
+                "failed to inspect destination '{}' for symlinks: {}",
+                root.display(),
+                e
+            ))
+        }
+    };
+    if meta.file_type().is_symlink() {
+        return Err(format!(
+            "refusing to traverse or overwrite symlink '{}'",
+            root.display()
+        ));
+    }
+    if meta.file_type().is_dir() {
+        let entries = fs::read_dir(root)
+            .map_err(|e| format!("failed to scan directory '{}': {}", root.display(), e))?;
+        for entry in entries {
+            let entry = entry.map_err(|e| {
+                format!("failed to read entry in '{}': {}", root.display(), e)
+            })?;
+            ensure_subtree_has_no_symlinks(&entry.path())?;
+        }
+    }
+    Ok(())
+}
+
+pub fn now_unix_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// Formats a Unix epoch timestamp (seconds) as `YYYY-MM-DD HH:MM UTC` using Howard Hinnant's
+/// civil-from-days algorithm with zero external dependencies.
+pub fn format_unix_timestamp_utc(secs: u64) -> String {
+    if secs == 0 {
+        return "unknown".into();
+    }
+    let days = (secs / 86_400) as i64;
+    let rem = secs % 86_400;
+    let hour = rem / 3_600;
+    let min = (rem % 3_600) / 60;
+
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = (yoe as i64) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = y + if m <= 2 { 1 } else { 0 };
+
+    format!("{:04}-{:02}-{:02} {:02}:{:02} UTC", year, m, d, hour, min)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -639,6 +723,28 @@ mod tests {
         assert_eq!(fs::metadata(&shared_dir).unwrap().permissions().mode() & 0o777, 0o755);
         assert_eq!(fs::metadata(&preseed).unwrap().permissions().mode() & 0o777, 0o600);
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_format_unix_timestamp_utc_and_symlink_guards() {
+        assert_eq!(format_unix_timestamp_utc(0), "unknown");
+        assert_eq!(format_unix_timestamp_utc(1), "1970-01-01 00:00 UTC");
+        // Leap day 2024-02-29 12:34 UTC -> 1709210040
+        assert_eq!(format_unix_timestamp_utc(1_709_210_040), "2024-02-29 12:34 UTC");
+        // 2026-11-26 20:00 UTC -> 1795723200
+        assert_eq!(format_unix_timestamp_utc(1_795_723_200), "2026-11-26 20:00 UTC");
+
+        let dir = env::temp_dir().join(format!("strata-core-symguard-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let sub = dir.join("base/sub");
+        fs::create_dir_all(&sub).unwrap();
+        fs::write(sub.join("ok.txt"), b"ok").unwrap();
+        assert!(ensure_no_symlink_components(&dir.join("base"), Path::new("sub/ok.txt")).is_ok());
+        assert!(ensure_subtree_has_no_symlinks(&dir.join("base")).is_ok());
+        std::os::unix::fs::symlink("/etc/passwd", sub.join("evil")).unwrap();
+        assert!(ensure_no_symlink_components(&dir.join("base"), Path::new("sub/evil")).is_err());
+        assert!(ensure_subtree_has_no_symlinks(&dir.join("base")).is_err());
         let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -132,8 +132,8 @@ pub fn run_diagnostics(
                 .ok()
                 .map(|preview| {
                     let (drift_dirs, drift_files) = scan_unpersisted_home_typed(Some(&preview));
-                    let existing_dirs = extract_string_vec(&preview, &["persistence", "user", "directories"]);
-                    let existing_files = extract_string_vec(&preview, &["persistence", "user", "files"]);
+                    let existing_dirs = preview.get_string_list(&["persistence", "user", "directories"]);
+                    let existing_files = preview.get_string_list(&["persistence", "user", "files"]);
                     drift_dirs.iter().any(|item| {
                         is_valid_user_persist_path(item)
                             && !existing_dirs.contains(item)
@@ -162,8 +162,8 @@ pub fn run_diagnostics(
                 let mut summary_items = Vec::new();
                 if mutate_manifest(cfg, "Auto-persisted unpersisted $HOME items", |doc| {
                     let (drift_dirs, drift_files) = scan_unpersisted_home_typed(Some(doc));
-                    let mut dirs = extract_string_vec(doc, &["persistence", "user", "directories"]);
-                    let mut files = extract_string_vec(doc, &["persistence", "user", "files"]);
+                    let mut dirs = doc.get_string_list(&["persistence", "user", "directories"]);
+                    let mut files = doc.get_string_list(&["persistence", "user", "files"]);
                     let mut changed_dirs = false;
                     let mut changed_files = false;
 
@@ -576,6 +576,96 @@ pub fn run_diagnostics(
         evaluate_expanded_subsystem_checks(doc, &cfg.persist_root.value, &mut checks);
     }
 
+    // 8. User Nix Profile, Store, Broken Symlink & Systemd Health Audits
+    checks.extend(crate::nix_profiles::audit_nix_profiles());
+    let daemon_sock = Path::new("/nix/var/nix/daemon-socket/socket").exists();
+    checks.push(CheckItem {
+        category: "nix_profiles",
+        name: "nix_daemon_socket".into(),
+        status: if daemon_sock { "ok" } else { "warn" },
+        detail: if daemon_sock {
+            "nix-daemon socket active at /nix/var/nix/daemon-socket/socket".into()
+        } else {
+            "nix-daemon socket not detected; multi-user Nix operations may require root or single-user mode".into()
+        },
+    });
+    for (mount_path, check_name, label) in [
+        (Path::new("/nix"), "nix_store_usage", "/nix store"),
+        (Path::new("/"), "root_tmpfs_usage", "Ephemeral /"),
+    ] {
+        if let Some(m) = crate::hardware::read_mount_usage(mount_path) {
+            let free_pct = 100u8.saturating_sub(m.used_percent);
+            checks.push(CheckItem {
+                category: "storage",
+                name: check_name.into(),
+                status: if m.used_percent >= 85 { "warn" } else { "ok" },
+                detail: format!(
+                    "{} has {}% free ({:.1} / {:.1} GiB used)",
+                    label, free_pct, m.used_gib, m.total_gib
+                ),
+            });
+            if m.used_percent >= 85 {
+                suggestions.push(format!(
+                    "{} is {}% full — run Store Garbage Collection in Lifecycle or prune old snapshots.",
+                    label, m.used_percent
+                ));
+            }
+        }
+    }
+
+    let broken_links = scan_broken_symlinks(cfg);
+    if broken_links.is_empty() {
+        checks.push(CheckItem {
+            category: "storage",
+            name: "broken_symlinks".into(),
+            status: "ok",
+            detail: "No broken symlinks detected in flake or Nix profile directories".into(),
+        });
+    } else {
+        checks.push(CheckItem {
+            category: "storage",
+            name: "broken_symlinks".into(),
+            status: "warn",
+            detail: format!(
+                "{} broken symlink(s): {}",
+                broken_links.len(),
+                broken_links.join(", ")
+            ),
+        });
+        suggestions.push(format!(
+            "Inspect and remove dangling symlinks: {}",
+            broken_links.join(", ")
+        ));
+    }
+
+    if let Ok(out) = std::process::Command::new("systemctl")
+        .args(["--failed", "--no-legend", "--plain"])
+        .output()
+    {
+        if out.status.success() {
+            let failed = crate::telemetry::parse_failed_units(&String::from_utf8_lossy(&out.stdout));
+            if failed.is_empty() {
+                checks.push(CheckItem {
+                    category: "services",
+                    name: "systemd_failed_units".into(),
+                    status: "ok",
+                    detail: "No failed systemd units".into(),
+                });
+            } else {
+                checks.push(CheckItem {
+                    category: "services",
+                    name: "systemd_failed_units".into(),
+                    status: "warn",
+                    detail: format!("Failed systemd unit(s): {}", failed.join(", ")),
+                });
+                suggestions.push(format!(
+                    "Inspect failed unit(s) with `systemctl status {}`.",
+                    failed.join(" ")
+                ));
+            }
+        }
+    }
+
     let fail_count = checks.iter().filter(|c| c.status == "fail").count();
     let warn_count = checks.iter().filter(|c| c.status == "warn").count();
     let ok_count = checks.iter().filter(|c| c.status == "ok").count();
@@ -675,27 +765,21 @@ fn evaluate_expanded_subsystem_checks(
             .get_path(&["recovery", "minFreePercent"])
             .and_then(|v| v.as_i64())
             .unwrap_or(10) as u8;
-        if let Ok(out) = std::process::Command::new("df")
-            .arg("-P")
-            .arg(persist_root)
-            .output()
-        {
-            if out.status.success() {
-                let text = String::from_utf8_lossy(&out.stdout);
-                if let Some(free_pct) = parse_df_avail_percent(&text) {
-                    checks.push(CheckItem {
-                        category: "storage",
-                        name: "persist_free_space".into(),
-                        status: if free_pct < min_free { "warn" } else { "ok" },
-                        detail: format!(
-                            "{} has {}% free capacity (snapshot floor {}%)",
-                            persist_root.display(),
-                            free_pct,
-                            min_free
-                        ),
-                    });
-                }
-            }
+        if let Some(m) = crate::hardware::read_mount_usage(persist_root) {
+            let free_pct = 100u8.saturating_sub(m.used_percent);
+            checks.push(CheckItem {
+                category: "storage",
+                name: "persist_free_space".into(),
+                status: if free_pct < min_free { "warn" } else { "ok" },
+                detail: format!(
+                    "{} has {}% free capacity ({:.1} / {:.1} GiB used, snapshot floor {}%)",
+                    persist_root.display(),
+                    free_pct,
+                    m.used_gib,
+                    m.total_gib,
+                    min_free
+                ),
+            });
         }
     }
 
@@ -963,18 +1047,6 @@ pub fn scan_unpersisted_home_typed(doc: Option<&JsonValue>) -> (Vec<String>, Vec
     scan_unpersisted_home_in_dir(&home_path, &ledger, doc)
 }
 
-fn extract_string_vec(doc: &JsonValue, path: &[&str]) -> Vec<String> {
-    doc.get_path(path)
-        .and_then(|v| v.as_array())
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(|x| x.as_str().map(|s| s.to_string()))
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
 fn check_user_seeds() -> usize {
     let Ok(home) = env::var("HOME") else {
         return 0;
@@ -1005,6 +1077,55 @@ fn check_user_seeds() -> usize {
         .iter()
         .filter(|rel| hp.join(rel).exists())
         .count()
+}
+
+pub fn scan_broken_symlinks_in(dirs: &[&Path]) -> Vec<String> {
+    let mut broken = Vec::new();
+    for dir in dirs {
+        if !dir.is_dir() {
+            continue;
+        }
+        let Ok(entries) = fs::read_dir(dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let p = entry.path();
+            let is_link = fs::symlink_metadata(&p)
+                .map(|m| m.file_type().is_symlink())
+                .unwrap_or(false);
+            if is_link && fs::metadata(&p).is_err() {
+                broken.push(p.display().to_string());
+                if broken.len() >= 24 {
+                    return broken;
+                }
+            }
+        }
+    }
+    broken.sort();
+    broken
+}
+
+pub fn scan_broken_symlinks(cfg: &AppConfig) -> Vec<String> {
+    let prof_dir = crate::nix_profiles::resolve_profiles_dir();
+    let active_link = crate::nix_profiles::resolve_active_profile_link();
+    let etc_strata = Path::new("/etc/strata");
+    let mut broken = scan_broken_symlinks_in(&[
+        &cfg.flake_dir.value,
+        &prof_dir,
+        etc_strata,
+    ]);
+    if let Some(link) = active_link {
+        let is_link = fs::symlink_metadata(&link)
+            .map(|m| m.file_type().is_symlink())
+            .unwrap_or(false);
+        if is_link && fs::metadata(&link).is_err() {
+            let s = link.display().to_string();
+            if !broken.contains(&s) {
+                broken.push(s);
+            }
+        }
+    }
+    broken
 }
 
 #[cfg(test)]
@@ -1153,6 +1274,13 @@ mod tests {
         assert!(checks.iter().any(|c| c.name == "apparmor_lsm"));
         assert!(checks.iter().any(|c| c.name == "usbguard_daemon"));
         assert!(checks.iter().any(|c| c.name == "kvm_acceleration"));
+
+        let sym_dir = dir.join("symcheck");
+        fs::create_dir_all(&sym_dir).unwrap();
+        std::os::unix::fs::symlink("/nonexistent/strata/target", sym_dir.join("dangling")).unwrap();
+        let found_broken = scan_broken_symlinks_in(&[&sym_dir]);
+        assert_eq!(found_broken.len(), 1);
+        assert!(found_broken[0].ends_with("dangling"));
 
         let _ = fs::remove_dir_all(&dir);
     }

@@ -6,9 +6,9 @@ use crate::contract::reserved_usernames;
 use crate::installer::hash_password;
 use crate::json::JsonValue;
 use crate::lock::{
-    backup_flake_lock_direct, is_permission_denied, is_root, is_writable_path, priv_helper_command,
-    privileged_command, run_priv_op, sha256_hex, write_private_file_atomic,
-    write_secret_file_direct, FileLock,
+    backup_flake_lock_direct, format_unix_timestamp_utc, is_permission_denied, is_root,
+    is_writable_path, priv_helper_command, privileged_command, run_priv_op, sha256_hex,
+    write_private_file_atomic, write_secret_file_direct, FileLock,
 };
 use crate::schema::{is_valid_username, normalize_to_v2, validate_manifest};
 use crate::snapshot::list_snapshots;
@@ -129,6 +129,8 @@ pub struct SystemGeneration {
     pub generation: u64,
     pub store_path: String,
     pub current: bool,
+    pub created_utc: String,
+    pub nixos_label: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -213,15 +215,6 @@ fn deep_merge_json(base: &mut JsonValue, overlay: &JsonValue) {
         }
     } else {
         *base = overlay.clone();
-    }
-}
-
-trait JsonIsObject {
-    fn is_object(&self) -> bool;
-}
-impl JsonIsObject for JsonValue {
-    fn is_object(&self) -> bool {
-        matches!(self, JsonValue::Object(_))
     }
 }
 
@@ -1389,6 +1382,28 @@ fn compute_lock_diff(before: &str, after: &str) -> Vec<FlakeInputChange> {
     out
 }
 
+pub fn parse_generation_nixos_label(store_path: &str) -> String {
+    let base = Path::new(store_path)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("");
+    let rest = if base.len() > 33 && base.as_bytes().get(32) == Some(&b'-') {
+        &base[33..]
+    } else {
+        base
+    };
+    if let Some(idx) = rest.find("nixos-system-") {
+        let after = &rest[idx + "nixos-system-".len()..];
+        if let Some((_, ver)) = after.split_once('-') {
+            if !ver.is_empty() {
+                return ver.to_string();
+            }
+        }
+        return after.to_string();
+    }
+    rest.to_string()
+}
+
 pub fn list_generations() -> Vec<SystemGeneration> {
     let profile_dir = env::var("STRATA_SYSTEM_PROFILE_DIR")
         .unwrap_or_else(|_| "/nix/var/nix/profiles".to_string());
@@ -1409,10 +1424,19 @@ pub fn list_generations() -> Vec<SystemGeneration> {
                                 .ok()
                                 .map(|pb| pb.display().to_string())
                                 .unwrap_or_default();
+                            let secs = fs::symlink_metadata(e.path())
+                                .and_then(|m| m.modified())
+                                .ok()
+                                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                                .map(|d| d.as_secs())
+                                .unwrap_or(0);
+                            let nixos_label = parse_generation_nixos_label(&store_path);
                             gens.push(SystemGeneration {
                                 generation: num,
                                 store_path,
                                 current,
+                                created_utc: format_unix_timestamp_utc(secs),
+                                nixos_label,
                             });
                         }
                     }
@@ -1422,6 +1446,44 @@ pub fn list_generations() -> Vec<SystemGeneration> {
     }
     gens.sort_by_key(|g| g.generation);
     gens
+}
+
+pub fn diff_system_generations(gen_a_store: &str, gen_b_store: &str) -> Result<String, String> {
+    let a = gen_a_store.trim();
+    let b = gen_b_store.trim();
+    if !a.starts_with("/nix/store/") || !b.starts_with("/nix/store/") {
+        return Err("Generation store paths must reside under /nix/store/.".into());
+    }
+    let pa = Path::new(a);
+    let pb = Path::new(b);
+    if !pa.exists() || !pb.exists() {
+        return Err("One or both generation store paths are no longer present in /nix/store.".into());
+    }
+    let out = Command::new("nix")
+        .args([
+            "--extra-experimental-features",
+            "nix-command flakes",
+            "store",
+            "diff-closures",
+        ])
+        .arg(pa)
+        .arg(pb)
+        .output()
+        .map_err(|e| format!("failed to run nix store diff-closures: {}", e))?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        return Err(if stderr.is_empty() {
+            "nix store diff-closures failed".into()
+        } else {
+            stderr
+        });
+    }
+    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    Ok(if text.is_empty() {
+        "(No package closure differences between these generations.)".into()
+    } else {
+        text
+    })
 }
 
 pub fn rollback_generation(
@@ -1845,5 +1907,15 @@ mod tests {
         assert_eq!(after_clear.source, DiffSource::BackupFallback);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_generation_label_parser_and_diff_guard() {
+        let lbl = parse_generation_nixos_label(
+            "/nix/store/khgk7kgd9yr97p8a3dp5k2dlkwqkj6ya-nixos-system-strata-26.11.20261121.2786a2a",
+        );
+        assert_eq!(lbl, "26.11.20261121.2786a2a");
+        assert!(diff_system_generations("/etc/passwd", "/nix/store/missing").is_err());
+        assert!(diff_system_generations("/nix/store/nonexistent-a", "/nix/store/nonexistent-b").is_err());
     }
 }

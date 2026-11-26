@@ -1,9 +1,12 @@
-//! Host Hardware, Memory Telemetry, LiveCD Detection, and Nix Resource Guard Probing.
+//! Host Hardware, Memory Telemetry, POSIX Mount Capacity, CPU/Network/GPU Enumeration,
+//! LiveCD Detection, and Nix Resource Guard Probing.
 //!
-//! Shared by both `doctor` (diagnostics) and `installer` (preflight & LiveCD OOM protection).
+//! Zero-subprocess probing: uses direct sysfs/procfs reads and POSIX `statvfs` FFI.
 
 use std::env;
+use std::ffi::CString;
 use std::fs;
+use std::os::raw::{c_char, c_int, c_uint, c_ulong};
 use std::path::Path;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -116,13 +119,20 @@ pub fn compute_nix_resource_profile(mem: &MemoryTelemetry, cpu_count: usize) -> 
     let cpus = (cpu_count.max(1) as u32).min(64);
     let total_gib = mem.total_gib_rounded();
     let (mut max_jobs, mut cores, max_sub, http_conn, dl_buf, low_mem) = if total_gib <= 4 {
-        (1u32, cpus.min(2), 3u32, 6u32, 16 * 1024 * 1024u64, true)
+        (1u32, cpus.min(2), 4u32, 12u32, 32 * 1024 * 1024u64, true)
     } else if total_gib <= 8 {
-        (1u32, cpus.min(2), 4u32, 8u32, 16 * 1024 * 1024u64, true)
+        (1u32, cpus.min(3), 8u32, 20u32, 32 * 1024 * 1024u64, true)
     } else if total_gib <= 16 {
-        (1u32, cpus.min(4), 6u32, 12u32, 32 * 1024 * 1024u64, false)
+        (2u32, cpus.min(6), 16u32, 32u32, 64 * 1024 * 1024u64, false)
     } else {
-        (2u32, cpus.min(4), 8u32, 16u32, 32 * 1024 * 1024u64, false)
+        (
+            (cpus / 2).clamp(2, 4),
+            cpus.min(8),
+            24u32,
+            50u32,
+            64 * 1024 * 1024u64,
+            false,
+        )
     };
     if let Ok(v) = env::var("STRATA_MAX_JOBS") {
         if let Ok(n) = v.trim().parse::<u32>() {
@@ -156,8 +166,29 @@ pub fn compute_nix_resource_profile(mem: &MemoryTelemetry, cpu_count: usize) -> 
     }
 }
 
-pub fn detect_x86_64_uarch() -> &'static str {
-    let cpuinfo = fs::read_to_string("/proc/cpuinfo").unwrap_or_default();
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CpuInfo {
+    pub model_name: String,
+    pub core_count: usize,
+    pub uarch: &'static str,
+}
+
+pub fn parse_cpuinfo_model(raw: &str) -> String {
+    for line in raw.lines() {
+        if let Some((k, v)) = line.split_once(':') {
+            let key = k.trim();
+            if key == "model name" || key == "Model" || key == "Hardware" {
+                let model = v.trim();
+                if !model.is_empty() {
+                    return model.to_string();
+                }
+            }
+        }
+    }
+    "Generic x86_64 Processor".to_string()
+}
+
+pub fn detect_x86_64_uarch_from(cpuinfo: &str) -> &'static str {
     let flags_line = cpuinfo
         .lines()
         .find(|l| l.starts_with("flags"))
@@ -195,32 +226,101 @@ pub fn detect_x86_64_uarch() -> &'static str {
     }
 }
 
-pub fn detect_live_gpus() -> Vec<String> {
+pub fn detect_x86_64_uarch() -> &'static str {
+    let cpuinfo = fs::read_to_string("/proc/cpuinfo").unwrap_or_default();
+    detect_x86_64_uarch_from(&cpuinfo)
+}
+
+pub fn read_cpu_info() -> CpuInfo {
+    let cpuinfo = fs::read_to_string("/proc/cpuinfo").unwrap_or_default();
+    CpuInfo {
+        model_name: parse_cpuinfo_model(&cpuinfo),
+        core_count: detect_cpu_count(),
+        uarch: detect_x86_64_uarch_from(&cpuinfo),
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GpuDeviceInfo {
+    pub vendor: String,
+    pub bdf: String,
+    pub decimal_bus_id: String,
+    pub pci_device_id: String,
+    pub driver: String,
+}
+
+pub fn pci_bdf_to_decimal_bus_id(bdf: &str) -> Option<String> {
+    let trimmed = bdf.trim();
+    let without_domain = if trimmed.matches(':').count() == 2 {
+        trimmed.split_once(':')?.1
+    } else {
+        trimmed
+    };
+    let (bus_hex, dev_fn) = without_domain.split_once(':')?;
+    let (dev_hex, fn_hex) = dev_fn.split_once('.')?;
+    let bus = u32::from_str_radix(bus_hex, 16).ok()?;
+    let dev = u32::from_str_radix(dev_hex, 16).ok()?;
+    let func = u32::from_str_radix(fn_hex, 16).ok()?;
+    Some(format!("PCI:{}:{}:{}", bus, dev, func))
+}
+
+/// Single-pass PCI VGA/3D/Display controller enumeration under `/sys/bus/pci/devices`.
+pub fn detect_pci_gpu_devices() -> Vec<GpuDeviceInfo> {
     let mut gpus = Vec::new();
     let Ok(entries) = fs::read_dir("/sys/bus/pci/devices") else {
         return gpus;
     };
-    for entry in entries.flatten() {
-        let path = entry.path();
+    let mut bdfs: Vec<String> = entries
+        .flatten()
+        .filter_map(|e| e.file_name().into_string().ok())
+        .collect();
+    bdfs.sort();
+
+    for bdf in bdfs {
+        let path = Path::new("/sys/bus/pci/devices").join(&bdf);
         let class = fs::read_to_string(path.join("class")).unwrap_or_default();
         if !class.trim().starts_with("0x03") {
             continue;
         }
-        let vendor = fs::read_to_string(path.join("vendor")).unwrap_or_default();
-        let v_name = match vendor.trim() {
-            "0x8086" => Some("intel"),
-            "0x1002" => Some("amd"),
-            "0x10de" => Some("nvidia"),
-            _ => None,
+        let vendor_hex = fs::read_to_string(path.join("vendor"))
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+        let vendor = match vendor_hex.as_str() {
+            "0x8086" => "intel".to_string(),
+            "0x1002" => "amd".to_string(),
+            "0x10de" => "nvidia".to_string(),
+            _ => continue,
         };
-        if let Some(v) = v_name {
-            if !gpus.iter().any(|x| x == v) {
-                gpus.push(v.to_string());
-            }
+        let pci_device_id = fs::read_to_string(path.join("device"))
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+        let driver = fs::read_link(path.join("driver"))
+            .ok()
+            .and_then(|p| p.file_name().and_then(|s| s.to_str()).map(|s| s.to_string()))
+            .unwrap_or_else(|| "unbound".to_string());
+        let decimal_bus_id = pci_bdf_to_decimal_bus_id(&bdf).unwrap_or_default();
+        gpus.push(GpuDeviceInfo {
+            vendor,
+            bdf,
+            decimal_bus_id,
+            pci_device_id,
+            driver,
+        });
+    }
+    gpus
+}
+
+pub fn detect_live_gpus() -> Vec<String> {
+    let mut vendors: Vec<String> = Vec::new();
+    for dev in detect_pci_gpu_devices() {
+        if !vendors.iter().any(|v| v == &dev.vendor) {
+            vendors.push(dev.vendor);
         }
     }
-    gpus.sort();
-    gpus
+    vendors.sort();
+    vendors
 }
 
 pub fn detect_battery() -> bool {
@@ -234,4 +334,307 @@ pub fn detect_battery() -> bool {
         }
     }
     false
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NetworkIfaceInfo {
+    pub name: String,
+    pub operstate: String,
+    pub kind: &'static str,
+    pub speed_mbps: Option<u32>,
+}
+
+pub fn read_network_interfaces() -> Vec<NetworkIfaceInfo> {
+    let mut out = Vec::new();
+    let Ok(entries) = fs::read_dir("/sys/class/net") else {
+        return out;
+    };
+    let mut names: Vec<String> = entries
+        .flatten()
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| n != "lo")
+        .collect();
+    names.sort();
+
+    for name in names {
+        let dir = Path::new("/sys/class/net").join(&name);
+        let operstate = fs::read_to_string(dir.join("operstate"))
+            .unwrap_or_else(|_| "unknown".into())
+            .trim()
+            .to_string();
+        let kind = if dir.join("wireless").exists() || dir.join("phy80211").exists() {
+            "wifi"
+        } else if !dir.join("device").exists() {
+            "virtual"
+        } else {
+            "ethernet"
+        };
+        let speed_mbps = fs::read_to_string(dir.join("speed"))
+            .ok()
+            .and_then(|s| s.trim().parse::<i64>().ok())
+            .filter(|&v| v > 0 && v <= 400_000)
+            .map(|v| v as u32);
+        out.push(NetworkIfaceInfo {
+            name,
+            operstate,
+            kind,
+            speed_mbps,
+        });
+    }
+    out
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LiveDisplayOutput {
+    pub connector: String,
+    pub connected: bool,
+    pub modes: Vec<String>,
+}
+
+/// Enumerates DRM display connectors under `/sys/class/drm/card*-*`.
+pub fn detect_drm_outputs() -> Vec<LiveDisplayOutput> {
+    let mut outputs = Vec::new();
+    let Ok(entries) = fs::read_dir("/sys/class/drm") else {
+        return outputs;
+    };
+    for entry in entries.flatten() {
+        let fname = entry.file_name().to_string_lossy().to_string();
+        if !fname.starts_with("card") {
+            continue;
+        }
+        let Some((card_part, connector)) = fname.split_once('-') else {
+            continue;
+        };
+        let suffix = card_part.trim_start_matches("card");
+        if suffix.is_empty() || !suffix.bytes().all(|b| b.is_ascii_digit()) || connector.is_empty() {
+            continue;
+        }
+        let path = entry.path();
+        let status = fs::read_to_string(path.join("status"))
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase();
+        let connected = status == "connected";
+        let mut modes = Vec::new();
+        if let Ok(raw_modes) = fs::read_to_string(path.join("modes")) {
+            for line in raw_modes.lines() {
+                let m = line.trim();
+                if !m.is_empty() && !modes.iter().any(|x| x == m) {
+                    modes.push(m.to_string());
+                    if modes.len() >= 8 {
+                        break;
+                    }
+                }
+            }
+        }
+        outputs.push(LiveDisplayOutput {
+            connector: connector.to_string(),
+            connected,
+            modes,
+        });
+    }
+    outputs.sort_by(|a, b| b.connected.cmp(&a.connected).then_with(|| a.connector.cmp(&b.connector)));
+    outputs
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct MountUsage {
+    pub mount_point: String,
+    pub total_gib: f64,
+    pub used_gib: f64,
+    pub avail_gib: f64,
+    pub used_percent: u8,
+}
+
+pub fn parse_df_mib_usage(mount_point: &str, df_output: &str) -> Option<MountUsage> {
+    let line = df_output
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .nth(1)?;
+    let cols: Vec<&str> = line.split_whitespace().collect();
+    if cols.len() < 6 {
+        return None;
+    }
+    let total_mib = cols[1].parse::<f64>().ok()?;
+    let used_mib = cols[2].parse::<f64>().ok()?;
+    let avail_mib = cols[3].parse::<f64>().ok()?;
+    let used_percent = cols[4].strip_suffix('%')?.parse::<u8>().ok()?.min(100);
+    Some(MountUsage {
+        mount_point: mount_point.to_string(),
+        total_gib: total_mib / 1024.0,
+        used_gib: used_mib / 1024.0,
+        avail_gib: avail_mib / 1024.0,
+        used_percent,
+    })
+}
+
+#[repr(C)]
+struct LibcStatvfs {
+    f_bsize: c_ulong,
+    f_frsize: c_ulong,
+    f_blocks: u64,
+    f_bfree: u64,
+    f_bavail: u64,
+    f_files: u64,
+    f_ffree: u64,
+    f_favail: u64,
+    f_fsid: c_ulong,
+    #[cfg(target_pointer_width = "32")]
+    __f_unused: c_int,
+    f_flag: c_ulong,
+    f_namemax: c_ulong,
+    f_type: c_uint,
+    __f_spare: [c_int; 5],
+}
+
+extern "C" {
+    fn statvfs(path: *const c_char, buf: *mut LibcStatvfs) -> c_int;
+}
+
+/// Zero-subprocess filesystem capacity check via POSIX `statvfs(3)`.
+pub fn read_mount_usage(path: &Path) -> Option<MountUsage> {
+    if !path.exists() {
+        return None;
+    }
+    let raw_str = path.to_str()?;
+    let c_path = CString::new(raw_str).ok()?;
+    let mut st = std::mem::MaybeUninit::<LibcStatvfs>::zeroed();
+    let rc = unsafe { statvfs(c_path.as_ptr(), st.as_mut_ptr()) };
+    if rc != 0 {
+        return None;
+    }
+    let st = unsafe { st.assume_init() };
+    let frag = if st.f_frsize > 0 { st.f_frsize } else { st.f_bsize } as f64;
+    if frag <= 0.0 || st.f_blocks == 0 {
+        return None;
+    }
+    let total_bytes = (st.f_blocks as f64) * frag;
+    let free_bytes = (st.f_bfree as f64) * frag;
+    let avail_bytes = (st.f_bavail as f64) * frag;
+    let used_bytes = (total_bytes - free_bytes).max(0.0);
+    let nonroot_total = (used_bytes + avail_bytes).max(1.0);
+    let used_percent = ((used_bytes * 100.0) / nonroot_total)
+        .round()
+        .clamp(0.0, 100.0) as u8;
+    let gib = 1024.0 * 1024.0 * 1024.0;
+    Some(MountUsage {
+        mount_point: path.display().to_string(),
+        total_gib: total_bytes / gib,
+        used_gib: used_bytes / gib,
+        avail_gib: avail_bytes / gib,
+        used_percent,
+    })
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SystemLoadTelemetry {
+    pub load1: String,
+    pub load5: String,
+    pub load15: String,
+    pub uptime_formatted: String,
+    pub kernel_release: String,
+    pub scx_state: String,
+    pub scx_ops: String,
+}
+
+pub fn parse_loadavg(raw: &str) -> (String, String, String) {
+    let mut parts = raw.split_whitespace();
+    let l1 = parts.next().unwrap_or("0.00").to_string();
+    let l5 = parts.next().unwrap_or("0.00").to_string();
+    let l15 = parts.next().unwrap_or("0.00").to_string();
+    (l1, l5, l15)
+}
+
+pub fn format_uptime_secs(secs: u64) -> String {
+    let days = secs / 86_400;
+    let hours = (secs % 86_400) / 3_600;
+    let mins = (secs % 3_600) / 60;
+    if days > 0 {
+        format!("{}d {}h {}m", days, hours, mins)
+    } else if hours > 0 {
+        format!("{}h {}m", hours, mins)
+    } else {
+        format!("{}m", mins)
+    }
+}
+
+pub fn read_system_load_telemetry() -> SystemLoadTelemetry {
+    let load_raw = fs::read_to_string("/proc/loadavg").unwrap_or_default();
+    let (load1, load5, load15) = parse_loadavg(&load_raw);
+
+    let uptime_raw = fs::read_to_string("/proc/uptime").unwrap_or_default();
+    let up_secs = uptime_raw
+        .split_whitespace()
+        .next()
+        .and_then(|s| s.parse::<f64>().ok())
+        .map(|v| v.max(0.0) as u64)
+        .unwrap_or(0);
+
+    let kernel_release = fs::read_to_string("/proc/sys/kernel/osrelease")
+        .map(|s| s.trim().to_string())
+        .unwrap_or_else(|_| "linux".into());
+    let scx_state = fs::read_to_string("/sys/kernel/sched_ext/state")
+        .map(|s| s.trim().to_string())
+        .unwrap_or_else(|_| "unavailable".into());
+    let scx_ops = fs::read_to_string("/sys/kernel/sched_ext/root/ops")
+        .map(|s| s.trim().to_string())
+        .unwrap_or_else(|_| "none".into());
+
+    SystemLoadTelemetry {
+        load1,
+        load5,
+        load15,
+        uptime_formatted: format_uptime_secs(up_secs),
+        kernel_release,
+        scx_state,
+        scx_ops,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_loadavg_uptime_and_df_mib_parsers() {
+        assert_eq!(
+            parse_loadavg("0.42 0.35 0.28 1/512 12345\n"),
+            ("0.42".into(), "0.35".into(), "0.28".into())
+        );
+        assert_eq!(format_uptime_secs(2700), "45m");
+        assert_eq!(format_uptime_secs(90_000), "1d 1h 0m");
+
+        let df = "Filesystem     1048576-blocks  Used Available Capacity Mounted on\n/dev/vda2        102400  20480     81920      20% /persist\n";
+        let usage = parse_df_mib_usage("/persist", df).unwrap();
+        assert_eq!(usage.mount_point, "/persist");
+        assert_eq!(usage.used_percent, 20);
+        assert!((usage.total_gib - 100.0).abs() < 0.01);
+        assert!((usage.used_gib - 20.0).abs() < 0.01);
+        assert!((usage.avail_gib - 80.0).abs() < 0.01);
+        assert!(parse_df_mib_usage("/persist", "bad").is_none());
+    }
+
+    #[test]
+    fn test_statvfs_mount_usage_and_cpu_net_helpers() {
+        let root = read_mount_usage(Path::new("/")).expect("statvfs / succeeds");
+        assert_eq!(root.mount_point, "/");
+        assert!(root.total_gib > 0.0);
+        assert!(root.used_percent <= 100);
+        assert!(read_mount_usage(Path::new("/nonexistent/strata/mount")).is_none());
+
+        let sample_cpu = "processor\t: 0\nvendor_id\t: AuthenticAMD\nmodel name\t: AMD Ryzen 7 7840U w/ Radeon 780M Graphics\nflags\t\t: cx16 lahf_lm popcnt sse4_1 sse4_2 ssse3 avx avx2 bmi1 bmi2 fma movbe\n";
+        assert_eq!(
+            parse_cpuinfo_model(sample_cpu),
+            "AMD Ryzen 7 7840U w/ Radeon 780M Graphics"
+        );
+        assert_eq!(detect_x86_64_uarch_from(sample_cpu), "x86-64-v3");
+
+        assert_eq!(
+            pci_bdf_to_decimal_bus_id("0000:0a:1f.3"),
+            Some("PCI:10:31:3".into())
+        );
+
+        let _ = read_network_interfaces();
+    }
 }

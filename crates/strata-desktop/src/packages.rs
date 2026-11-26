@@ -8,9 +8,11 @@
 use crate::config::AppConfig;
 use crate::json::JsonValue;
 use crate::lifecycle::load_active_baseline_manifest;
+use crate::nix_profiles::{inspect_store_dependencies, NixProfilePackage};
 use crate::schema::is_valid_pkg_attr;
 use crate::state::list_packages;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 use std::process::Command;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -89,6 +91,21 @@ pub struct PackageSearchHit {
     pub description: String,
     pub broken: bool,
     pub unfree: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PackageDetailInfo {
+    pub attr: String,
+    pub version: String,
+    pub description: String,
+    pub homepage: String,
+    pub license: String,
+    pub main_program: String,
+    pub outputs: Vec<String>,
+    pub unfree: bool,
+    pub broken: bool,
+    pub store_path: String,
+    pub dependencies: Vec<String>,
 }
 
 // ── 1. Built-In StrataOS System Package Inventory ───────────────────────────
@@ -752,6 +769,147 @@ pub fn search_nixpkgs(
     parse_search_json(&stdout)
 }
 
+pub fn build_inspect_nix_expr(attr: &str) -> Result<String, String> {
+    let clean = attr.trim();
+    if !is_valid_pkg_attr(clean) {
+        return Err(format!(
+            "invalid package attribute '{}': cannot inspect metadata",
+            clean
+        ));
+    }
+    let esc = escape_nix_string(clean);
+    Ok(format!(
+        "pkgs:\n\
+         let\n  \
+           lib = pkgs.lib;\n  \
+           parts = lib.splitString \".\" \"{attr}\";\n  \
+           ok = lib.hasAttrByPath parts pkgs;\n  \
+           v = if ok then lib.getAttrFromPath parts pkgs else null;\n  \
+           safeBool = e: let r = builtins.tryEval e; in if r.success && builtins.isBool r.value then r.value else false;\n  \
+           safeStr = e: let r = builtins.tryEval e; in if r.success && builtins.isString r.value then r.value else \"\";\n  \
+           isDrv = ok && safeBool (lib.isDerivation v);\n  \
+           licRaw = if isDrv then (v.meta.license or null) else null;\n  \
+           licStr =\n    \
+             if builtins.isAttrs licRaw then safeStr (licRaw.spdxId or (licRaw.fullName or (licRaw.shortName or \"\")))\n    \
+             else if builtins.isList licRaw && licRaw != [] then safeStr ((builtins.head licRaw).spdxId or ((builtins.head licRaw).fullName or \"\"))\n    \
+             else \"\";\n  \
+           outs = if isDrv then (let r = builtins.tryEval (v.outputs or [ \"out\" ]); in if r.success && builtins.isList r.value then r.value else [ \"out\" ]) else [ ];\n  \
+           storePath = if isDrv then safeStr (builtins.unsafeDiscardStringContext (v.outPath or \"\")) else \"\";\n\
+         in {{\n  \
+           attr = \"{attr}\";\n  \
+           exists = ok;\n  \
+           isDerivation = isDrv;\n  \
+           version = if isDrv then safeStr (v.version or \"\") else \"\";\n  \
+           description = if isDrv then safeStr (v.meta.description or \"\") else \"\";\n  \
+           homepage = if isDrv then safeStr (v.meta.homepage or \"\") else \"\";\n  \
+           license = licStr;\n  \
+           mainProgram = if isDrv then safeStr (v.meta.mainProgram or \"\") else \"\";\n  \
+           outputs = outs;\n  \
+           unfree = if isDrv then safeBool (v.meta.unfree or false) else false;\n  \
+           broken = if isDrv then safeBool (v.meta.broken or false) else false;\n  \
+           storePath = storePath;\n\
+         }}",
+        attr = esc
+    ))
+}
+
+pub fn parse_inspect_json(raw: &str) -> Result<PackageDetailInfo, String> {
+    let doc = JsonValue::parse(raw)
+        .map_err(|e| format!("failed to parse package inspection JSON: {}", e))?;
+    let exists = doc.get("exists").and_then(|v| v.as_bool()).unwrap_or(false);
+    let is_drv = doc
+        .get("isDerivation")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let attr = doc
+        .get("attr")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    if !exists || !is_drv {
+        return Err(format!(
+            "Package attribute '{}' was not found as a derivation in locked nixpkgs.",
+            attr
+        ));
+    }
+    Ok(PackageDetailInfo {
+        attr,
+        version: doc
+            .get("version")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
+        description: doc
+            .get("description")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
+        homepage: doc
+            .get("homepage")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
+        license: doc
+            .get("license")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
+        main_program: doc
+            .get("mainProgram")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
+        outputs: doc.get_string_list(&["outputs"]),
+        unfree: doc.get("unfree").and_then(|v| v.as_bool()).unwrap_or(false),
+        broken: doc.get("broken").and_then(|v| v.as_bool()).unwrap_or(false),
+        store_path: doc
+            .get("storePath")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
+        dependencies: Vec::new(),
+    })
+}
+
+pub fn inspect_package_metadata(
+    cfg: &AppConfig,
+    attr: &str,
+) -> Result<PackageDetailInfo, String> {
+    let expr = build_inspect_nix_expr(attr)?;
+    let stdout = eval_strata_pkgs_json(cfg, &expr, &format!("inspect '{}'", attr.trim()))?;
+    let mut info = parse_inspect_json(&stdout)?;
+    if info.store_path.starts_with("/nix/store/") && Path::new(&info.store_path).exists() {
+        info.dependencies = inspect_store_dependencies(&info.store_path).unwrap_or_default();
+    }
+    Ok(info)
+}
+
+pub fn find_profile_package_overlaps(
+    declared: &[String],
+    profiles_pkgs: &[(String, Vec<NixProfilePackage>)],
+) -> BTreeMap<String, Vec<String>> {
+    let mut overlaps: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for attr in declared {
+        let leaf = attr.rsplit('.').next().unwrap_or(attr.as_str());
+        let mut matched_profiles = Vec::new();
+        for (prof_name, pkgs) in profiles_pkgs {
+            let hit = pkgs.iter().any(|p| {
+                let p_leaf = p.attr_path.rsplit('.').next().unwrap_or("");
+                p.element_name == *attr
+                    || p.element_name == leaf
+                    || (!p_leaf.is_empty() && (p_leaf == leaf || p.attr_path.ends_with(attr)))
+            });
+            if hit && !matched_profiles.contains(prof_name) {
+                matched_profiles.push(prof_name.clone());
+            }
+        }
+        if !matched_profiles.is_empty() {
+            overlaps.insert(attr.clone(), matched_profiles);
+        }
+    }
+    overlaps
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -921,5 +1079,49 @@ mod tests {
         assert_eq!(hits[0].attr, "tmux");
         assert_eq!(hits[0].version, "3.8");
         assert!(parse_search_json("not json").is_err());
+    }
+
+    #[test]
+    fn test_package_inspect_and_profile_overlap() {
+        let expr = build_inspect_nix_expr("kdePackages.okular").unwrap();
+        assert!(expr.contains("kdePackages.okular"));
+        assert!(build_inspect_nix_expr("../bad").is_err());
+
+        let raw = r#"{
+          "attr": "ripgrep",
+          "exists": true,
+          "isDerivation": true,
+          "version": "14.1.1",
+          "description": "Fast line search",
+          "homepage": "https://github.com/BurntSushi/ripgrep",
+          "license": "MIT",
+          "mainProgram": "rg",
+          "outputs": ["out", "man"],
+          "unfree": false,
+          "broken": false,
+          "storePath": "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-ripgrep-14.1.1"
+        }"#;
+        let info = parse_inspect_json(raw).unwrap();
+        assert_eq!(info.attr, "ripgrep");
+        assert_eq!(info.license, "MIT");
+        assert_eq!(info.main_program, "rg");
+        assert_eq!(info.outputs, vec!["out", "man"]);
+
+        let prof_pkgs = vec![(
+            "profile".to_string(),
+            vec![NixProfilePackage {
+                element_name: "ripgrep".into(),
+                attr_path: "legacyPackages.x86_64-linux.ripgrep".into(),
+                original_url: "flake:nixpkgs".into(),
+                url: "".into(),
+                store_paths: vec![],
+                version: "14.1.1".into(),
+                priority: 5,
+                active: true,
+            }],
+        )];
+        let overlaps = find_profile_package_overlaps(&["ripgrep".into(), "jq".into()], &prof_pkgs);
+        assert_eq!(overlaps.get("ripgrep"), Some(&vec!["profile".to_string()]));
+        assert!(!overlaps.contains_key("jq"));
     }
 }

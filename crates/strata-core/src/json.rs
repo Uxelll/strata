@@ -39,6 +39,21 @@ impl JsonValue {
         matches!(self, JsonValue::Null)
     }
 
+    pub fn is_object(&self) -> bool {
+        matches!(self, JsonValue::Object(_))
+    }
+
+    pub fn get_string_list(&self, path: &[&str]) -> Vec<String> {
+        self.get_path(path)
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     pub fn as_bool(&self) -> Option<bool> {
         match self {
             JsonValue::Bool(b) => Some(*b),
@@ -633,5 +648,18 @@ mod tests {
         // Excessive nesting depth must be rejected cleanly
         let deep = format!("{}{}", "[".repeat(200), "]".repeat(200));
         assert!(JsonValue::parse(&deep).is_err());
+    }
+
+    #[test]
+    fn test_is_object_and_get_string_list() {
+        let doc = JsonValue::parse(
+            r#"{"obj":{"items":["a",1,"b"]},"arr":[1,2]}"#,
+        )
+        .unwrap();
+        assert!(doc.is_object());
+        assert!(doc.get("obj").unwrap().is_object());
+        assert!(!doc.get("arr").unwrap().is_object());
+        assert_eq!(doc.get_string_list(&["obj", "items"]), vec!["a", "b"]);
+        assert!(doc.get_string_list(&["missing", "path"]).is_empty());
     }
 }
