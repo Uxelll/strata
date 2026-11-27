@@ -5,6 +5,7 @@
 let
   cfg = config.strata;
   contract = import ./contract.nix;
+  isX86 = pkgs.stdenv.hostPlatform.isx86;
   has = v: builtins.elem v cfg.hardware.gpu;
   isHybrid = has "nvidia" && (has "intel" || has "amd");
   virt = cfg.hardware.virtualization;
@@ -25,12 +26,12 @@ in
     # ── Early KMS & Graphics / Vulkan / VA-API Acceleration ─────────────────
     boot.initrd.kernelModules =
       lib.optional (has "amd") "amdgpu"
-      ++ lib.optional (has "intel") "i915";
+      ++ lib.optionals (has "intel") [ "i915" "xe" ];
 
     hardware.graphics = {
       enable = true;
-      enable32Bit = cfg.features.gaming || has "nvidia";
-      extraPackages = lib.optional (has "intel") pkgs.intel-media-driver;
+      enable32Bit = isX86 && (cfg.features.gaming || has "nvidia");
+      extraPackages = lib.optional (isX86 && has "intel") pkgs.intel-media-driver;
     };
 
     services.xserver.videoDrivers =
@@ -68,8 +69,8 @@ in
 
     # ── Firmware, Microcode & Peripherals ───────────────────────────────────
     hardware.enableAllFirmware = true;
-    hardware.cpu.intel.updateMicrocode = true;
-    hardware.cpu.amd.updateMicrocode = true;
+    hardware.cpu.intel.updateMicrocode = isX86;
+    hardware.cpu.amd.updateMicrocode = isX86;
 
     hardware.bluetooth = {
       enable = cfg.features.bluetooth;

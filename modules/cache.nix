@@ -36,9 +36,9 @@ in
             [ -d "$dir" ] || continue
             used_kib="$(du -sk "$dir" 2>/dev/null | awk '{print $1}')"
             if [ -n "$used_kib" ] && [ "$used_kib" -gt "$MAX_KIB" ]; then
-              find "$dir" -type f -printf '%T@ %k %p\n' 2>/dev/null | sort -n | while read -r _ f_kib f_path; do
+              find "$dir" -type f -printf '%T@\t%k\t%p\0' 2>/dev/null | sort -z -n | while IFS=$'\t' read -r -d "" _ f_kib f_path; do
                 [ "$used_kib" -le "$MAX_KIB" ] && break
-                rm -f "$f_path" 2>/dev/null || true
+                rm -f -- "$f_path" 2>/dev/null || true
                 used_kib=$((used_kib - f_kib))
               done
             fi

@@ -78,8 +78,10 @@ let
     (luksCfg.boot.initrd.systemd.tpm2.enable == true)
     (builtins.elem "tss" luksCfg.users.users.user.extraGroups)
     (luksCfg.systemd.timers.strata-persist-snapshot.timerConfig.OnCalendar == "hourly")
+    (lib.hasInfix "btrfs filesystem usage -b" luksCfg.systemd.services.strata-persist-snapshot.script)
     (lib.hasInfix "tail -n +25" luksCfg.systemd.services.strata-persist-snapshot.script)
     (lib.hasInfix "-lt 15" luksCfg.systemd.services.strata-persist-snapshot.script)
+    (!(lib.hasInfix "subvolume delete \"$old_snap\" >/dev/null 2>&1 || true" luksCfg.systemd.services.strata-persist-snapshot.script))
     (!(recOffCfg.systemd.timers ? strata-persist-snapshot))
     (!(recOffCfg.systemd.services ? strata-persist-snapshot))
   ];

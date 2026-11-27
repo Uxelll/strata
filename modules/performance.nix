@@ -67,12 +67,21 @@ in
         ctl="${pkgs.power-profiles-daemon}/bin/powerprofilesctl"
         target="${targetPowerProfile}"
         ${lib.optionalString (cfg.profile == "laptop") ''
-          for ac in /sys/class/power_supply/AC*/online /sys/class/power_supply/ADP*/online; do
-            if [ -r "$ac" ] && [ "$(cat "$ac")" = "0" ]; then
-              target="power-saver"
-              break
+          found_mains=0
+          any_online=0
+          for ps in /sys/class/power_supply/*; do
+            [ -r "$ps/type" ] && [ -r "$ps/online" ] || continue
+            if [ "$(cat "$ps/type")" = "Mains" ]; then
+              found_mains=1
+              if [ "$(cat "$ps/online")" = "1" ]; then
+                any_online=1
+                break
+              fi
             fi
           done
+          if [ "$found_mains" = "1" ] && [ "$any_online" = "0" ]; then
+            target="power-saver"
+          fi
         ''}
         "$ctl" set "$target" 2>/dev/null || "$ctl" set balanced 2>/dev/null || true
       '';
@@ -167,9 +176,13 @@ in
     ];
 
     # ── Block Device I/O Scheduler & Power Supply Udev Rules ────────────────
-    services.udev.extraRules = lib.mkIf cfg.performance.tuning ''
-      # Dynamic power profile switching on AC/battery state events
-      SUBSYSTEM=="power_supply", ATTR{online}=="*", TAG+="systemd", ENV{SYSTEMD_WANTS}="strata-power-policy.service"
+    # Power-supply AC/DC transitions trigger `strata-power-policy.service` on all profiles
+    # (including powersave / tuning=false) via `ACTION=="change"` + `systemctl --no-block start`
+    # because `SYSTEMD_WANTS` does not re-activate an already-plugged `.device` unit.
+    services.udev.extraRules = ''
+      # Dynamic power profile switching on AC/battery (Mains / USB-C PD) state changes
+      ACTION=="change", SUBSYSTEM=="power_supply", ENV{POWER_SUPPLY_TYPE}=="Mains", RUN+="${pkgs.systemd}/bin/systemctl --no-block start strata-power-policy.service"
+    '' + lib.optionalString cfg.performance.tuning ''
 
       # Rotational HDD: BFQ
       ACTION=="add|change", SUBSYSTEM=="block", ENV{DEVTYPE}=="disk", ATTR{queue/rotational}=="1", ATTR{queue/scheduler}="bfq"

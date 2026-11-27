@@ -81,7 +81,13 @@ elif [[ "$MEM_GIB" -le 16 ]]; then
   SAFE_SUBS="24"
   HTTP_CONNS="48"
 else
-  SAFE_JOBS="${STRATA_MAX_JOBS:-4}"
+  HALF_CPUS="$(( CPU_COUNT / 2 ))"
+  if [[ "$HALF_CPUS" -lt 2 ]]; then
+    HALF_CPUS="2"
+  elif [[ "$HALF_CPUS" -gt 6 ]]; then
+    HALF_CPUS="6"
+  fi
+  SAFE_JOBS="${STRATA_MAX_JOBS:-$HALF_CPUS}"
   SAFE_CORES="$(( CPU_COUNT < 12 ? CPU_COUNT : 12 ))"
   SAFE_SUBS="32"
   HTTP_CONNS="64"

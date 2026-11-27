@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # StrataOS Automated Performance Benchmark Suite (hyperfine).
+# Measures CLI preflight latency (`STRATA_SELF_TEST=1`) and, when a Wayland/X11
+# compositor is present, real GPUI window startup-to-first-frame (`STRATA_AUTO_CLOSE_MS=1`).
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -34,9 +36,19 @@ printf -v CMD_JQ 'jq -r %q %q >/dev/null' '{hostname: .hostname, profile: .profi
 
 echo "== StrataOS Desktop Quantitative Performance Benchmark Suite =="
 
-"$HYPERFINE_BIN" --warmup 5 --runs 40 \
+"$HYPERFINE_BIN" --shell=default --warmup 5 --runs 40 \
   --export-markdown "$WORK_DIR/desktop-bench.md" \
   "$CMD_APP" \
   "$CMD_JQ"
 
 cat "$WORK_DIR/desktop-bench.md"
+
+if [[ -n "${WAYLAND_DISPLAY:-}" || -n "${DISPLAY:-}" ]]; then
+  echo ""
+  echo "== GPUI Window Startup & First-Frame Benchmark (STRATA_AUTO_CLOSE_MS=1) =="
+  printf -v CMD_GUI 'STRATA_AUTO_CLOSE_MS=1 %q' "$APP_BIN"
+  "$HYPERFINE_BIN" --shell=default --warmup 1 --runs 5 \
+    --export-markdown "$WORK_DIR/gpui-bench.md" \
+    "$CMD_GUI"
+  cat "$WORK_DIR/gpui-bench.md"
+fi

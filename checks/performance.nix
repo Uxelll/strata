@@ -81,6 +81,10 @@ let
     (!(builtins.elem "multi-user.target" desktopCfg.systemd.services.strata-power-policy.wantedBy))
     (lib.hasInfix "ENV{DEVTYPE}==\"disk\"" desktopCfg.services.udev.extraRules)
     (lib.hasInfix "SUBSYSTEM==\"power_supply\"" desktopCfg.services.udev.extraRules)
+    (lib.hasInfix "ACTION==\"change\"" desktopCfg.services.udev.extraRules)
+    (lib.hasInfix "POWER_SUPPLY_TYPE" desktopCfg.services.udev.extraRules)
+    (lib.hasInfix "SUBSYSTEM==\"power_supply\"" powersaveCfg.services.udev.extraRules)
+    (lib.hasInfix "\"Mains\"" laptopCfg.systemd.services.strata-power-policy.script)
 
     # 6. nix-daemon cgroup isolation, GameMode (yielding renice to scx), thermald, irqbalance & custom OOMD threshold
     ((desktopCfg.systemd.services.nix-daemon.serviceConfig.CPUWeight or null) == 20)

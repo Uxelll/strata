@@ -84,5 +84,10 @@ pkgs.testers.runNixOSTest {
     machine.succeed("test -s /etc/strata/activated-manifest.json")
     machine.succeed("test -s /etc/strata/contract.json")
     machine.succeed("test -s /etc/strata/persistence.json")
+
+    # 8. Verify automated Btrfs recovery snapshot service (using btrfs filesystem usage -b) creates a read-only snapshot
+    machine.succeed("systemctl start strata-persist-snapshot.service")
+    machine.succeed("ls -d /persist/.snapshots/auto-* | grep -q '/persist/.snapshots/auto-'")
+    machine.succeed("test -z \"$(systemctl --failed --no-legend)\"")
   '';
 }

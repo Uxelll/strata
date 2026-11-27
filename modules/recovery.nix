@@ -25,7 +25,14 @@ in
         if ! ${pkgs.util-linux}/bin/findmnt -n -o FSTYPE "${persistRoot}" 2>/dev/null | grep -q "^btrfs$"; then
           exit 0
         fi
-        avail_pct="$(df -P "${persistRoot}" 2>/dev/null | awk 'NR==2 { gsub(/%/, "", $5); print 100 - $5 }')"
+        avail_pct="$(btrfs filesystem usage -b "${persistRoot}" 2>/dev/null | awk '
+          /Device size:/ { total = $3 }
+          /Free \(estimated\):/ { free = $3 }
+          END { if (total > 0 && free >= 0) printf "%d\n", (free * 100) / total }
+        ')"
+        if [ -z "$avail_pct" ]; then
+          avail_pct="$(df -P "${persistRoot}" 2>/dev/null | awk 'NR==2 { gsub(/%/, "", $5); print 100 - $5 }')"
+        fi
         if [ -n "$avail_pct" ] && [ "$avail_pct" -lt ${toString recCfg.minFreePercent} ]; then
           echo "Skipping automated snapshot: ${persistRoot} free space ($avail_pct%) below ${toString recCfg.minFreePercent}% threshold." >&2
           exit 0
@@ -37,7 +44,11 @@ in
         fi
         # Prune oldest automated snapshots beyond configured retention (ISO-8601 UTC names sort chronologically)
         find "${snapDir}" -mindepth 1 -maxdepth 1 -type d -name 'auto-*' 2>/dev/null | sort -r | tail -n +${toString (recCfg.retention + 1)} | while IFS= read -r old_snap; do
-          [ -n "$old_snap" ] && btrfs subvolume delete "$old_snap" >/dev/null 2>&1 || true
+          if [ -n "$old_snap" ]; then
+            if ! btrfs subvolume delete "$old_snap" >/dev/null; then
+              echo "Warning: failed to delete expired Btrfs snapshot $old_snap" >&2
+            fi
+          fi
         done
       '';
     };

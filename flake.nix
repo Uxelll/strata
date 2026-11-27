@@ -12,16 +12,22 @@
 
   outputs = { self, nixpkgs, disko, ... }:
     let
-      system = "x86_64-linux";
-      pkgs = import nixpkgs {
+      supportedSystems = [ "x86_64-linux" "aarch64-linux" ];
+      forAllSystems = nixpkgs.lib.genAttrs supportedSystems;
+      pkgsFor = system: import nixpkgs {
         inherit system;
         config.allowUnfree = true;
       };
       strataLib = import ./nix/lib.nix { inherit nixpkgs disko; };
       strataModule = strataLib.strataModule;
-      diskoPkg = disko.packages.${system}.disko;
-      strataPackages = import ./nix/packages.nix { inherit pkgs diskoPkg; };
+      strataPackagesFor = system:
+        let
+          pkgs = pkgsFor system;
+          diskoPkg = disko.packages.${system}.disko;
+        in
+        import ./nix/packages.nix { inherit pkgs diskoPkg; };
 
+      defaultSystem = "x86_64-linux";
       defaultManifestPath =
         if builtins.pathExists ./manifest.json
         then ./manifest.json
@@ -37,7 +43,7 @@
 
       nixosConfigurations = {
         strata = strataLib.mkStrataSystem {
-          inherit system;
+          system = defaultSystem;
           manifestFile = defaultManifestPath;
           modules =
             if builtins.pathExists ./hardware-configuration.nix
@@ -45,8 +51,19 @@
             else [ ];
         };
 
+        strata-arm64 = strataLib.mkStrataSystem {
+          system = "aarch64-linux";
+          strata = {
+            hostname = "strata-arm64";
+            username = "admin";
+            profile = "server";
+            storage.disk = "/dev/vda";
+            security.hardening = "standard";
+          };
+        };
+
         strata-laptop = strataLib.mkStrataSystem {
-          inherit system;
+          system = defaultSystem;
           strata = {
             hostname = "strata-laptop";
             username = "user";
@@ -61,7 +78,7 @@
         };
 
         strata-gaming = strataLib.mkStrataSystem {
-          inherit system;
+          system = defaultSystem;
           strata = {
             hostname = "strata-gaming";
             username = "user";
@@ -77,7 +94,7 @@
         };
 
         strata-workstation = strataLib.mkStrataSystem {
-          inherit system;
+          system = defaultSystem;
           strata = {
             hostname = "strata-workstation";
             username = "user";
@@ -94,7 +111,7 @@
         };
 
         strata-daylight = strataLib.mkStrataSystem {
-          inherit system;
+          system = defaultSystem;
           strata = {
             hostname = "strata-daylight";
             username = "user";
@@ -105,7 +122,7 @@
         };
 
         strata-server = strataLib.mkStrataSystem {
-          inherit system;
+          system = defaultSystem;
           strata = {
             hostname = "strata-server";
             username = "admin";
@@ -125,87 +142,112 @@
         };
 
         strata-iso = nixpkgs.lib.nixosSystem {
-          inherit system;
+          system = defaultSystem;
           modules = [
             (import ./modules/iso.nix { inherit nixpkgs disko self; })
           ];
         };
       };
 
-      packages.${system} = strataPackages // {
-        disko = disko.packages.${system}.disko;
-        iso = self.nixosConfigurations.strata-iso.config.system.build.isoImage;
-        vm-test-stateless = import ./tests/vm-stateless.nix {
-          inherit pkgs strataModule;
-        };
-      };
+      packages = forAllSystems (system:
+        let
+          pkgs = pkgsFor system;
+          strataPackages = strataPackagesFor system;
+        in
+        strataPackages // {
+          disko = disko.packages.${system}.disko;
+          vm-test-stateless = import ./tests/vm-stateless.nix {
+            inherit pkgs strataModule;
+          };
+        } // nixpkgs.lib.optionalAttrs (system == defaultSystem) {
+          iso = self.nixosConfigurations.strata-iso.config.system.build.isoImage;
+        }
+      );
 
-      apps.${system} = {
-        default = {
-          type = "app";
-          program = "${strataPackages.strata-desktop}/bin/strata-desktop";
-        };
-        install = {
-          type = "app";
-          program = "${pkgs.writeShellScript "strata-install-app" ''
-            export STRATA_INSTALLER_MODE=1
-            exec "${strataPackages.strata-desktop}/bin/strata-desktop" "$@"
-          ''}";
-        };
-        strata-desktop = {
-          type = "app";
-          program = "${strataPackages.strata-desktop}/bin/strata-desktop";
-        };
-      };
+      apps = forAllSystems (system:
+        let
+          pkgs = pkgsFor system;
+          strataPackages = strataPackagesFor system;
+        in
+        {
+          default = {
+            type = "app";
+            program = "${strataPackages.strata-desktop}/bin/strata-desktop";
+          };
+          install = {
+            type = "app";
+            program = "${pkgs.writeShellScript "strata-install-app" ''
+              export STRATA_INSTALLER_MODE=1
+              exec "${strataPackages.strata-desktop}/bin/strata-desktop" "$@"
+            ''}";
+          };
+          strata-desktop = {
+            type = "app";
+            program = "${strataPackages.strata-desktop}/bin/strata-desktop";
+          };
+        }
+      );
 
-      checks.${system} = import ./checks {
-        inherit nixpkgs disko pkgs;
-      };
+      checks = forAllSystems (system:
+        import ./checks {
+          inherit nixpkgs disko;
+          pkgs = pkgsFor system;
+        }
+      );
 
-      formatter.${system} = pkgs.nixfmt;
+      formatter = forAllSystems (system: (pkgsFor system).nixfmt);
 
-      devShells.${system}.default = pkgs.mkShell {
-        packages = with pkgs; [
-          rustc
-          cargo
-          gcc
-          pkg-config
-          cmake
-          vulkan-loader
-          libxkbcommon
-          wayland
-          libxcb
-          libx11
-          libxext
-          libxi
-          fontconfig
-          freetype
-          libglvnd
-          openssl
-          shellcheck
-          jq
-          mkpasswd
-          hyperfine
-          python3
-          just
-          disko.packages.${system}.disko
-        ];
-        LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath (with pkgs; [
-          vulkan-loader
-          libxkbcommon
-          wayland
-          libxcb
-          libx11
-          libxext
-          libxi
-          fontconfig
-          freetype
-          libglvnd
-          openssl
-        ]);
-        STRATA_CONTRACT_JSON = "${pkgs.writeText "strata-contract.json" (builtins.toJSON strataLib.contract)}";
-        STRATA_THEMES_JSON = "${pkgs.writeText "strata-themes.json" strataLib.assets.themesJson}";
-        STRATA_MANIFEST_EXAMPLE_JSON = "${./manifest.example.json}";
-      };
+      devShells = forAllSystems (system:
+        let
+          pkgs = pkgsFor system;
+        in
+        {
+          default = pkgs.mkShell {
+            packages = with pkgs; [
+              rustc
+              cargo
+              clippy
+              rustfmt
+              gcc
+              pkg-config
+              cmake
+              vulkan-loader
+              libxkbcommon
+              wayland
+              libxcb
+              libx11
+              libxext
+              libxi
+              fontconfig
+              freetype
+              libglvnd
+              openssl
+              shellcheck
+              jq
+              mkpasswd
+              hyperfine
+              python3
+              just
+              disko.packages.${system}.disko
+            ];
+            LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath (with pkgs; [
+              vulkan-loader
+              libxkbcommon
+              wayland
+              libxcb
+              libx11
+              libxext
+              libxi
+              fontconfig
+              freetype
+              libglvnd
+              openssl
+            ]);
+            STRATA_CONTRACT_JSON = "${pkgs.writeText "strata-contract.json" (builtins.toJSON strataLib.contract)}";
+            STRATA_THEMES_JSON = "${pkgs.writeText "strata-themes.json" strataLib.assets.themesJson}";
+            STRATA_MANIFEST_EXAMPLE_JSON = "${./manifest.example.json}";
+          };
+        }
+      );
     };
 }
