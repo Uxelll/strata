@@ -200,7 +200,7 @@ pub enum ConfirmAction {
         target_root: PathBuf,
     },
     ExecuteInstall {
-        wiz: crate::installer::InstallerWizardState,
+        wiz: Box<crate::installer::InstallerWizardState>,
     },
     RebootSystem,
 }

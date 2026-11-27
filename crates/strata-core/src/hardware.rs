@@ -1,12 +1,10 @@
 //! Host Hardware, Memory Telemetry, POSIX Mount Capacity, CPU/Network/GPU Enumeration,
 //! LiveCD Detection, and Nix Resource Guard Probing.
 //!
-//! Zero-subprocess probing: uses direct sysfs/procfs reads and POSIX `statvfs` FFI.
+//! Zero-subprocess probing: uses direct sysfs/procfs reads and architecture-portable `rustix::fs::statvfs`.
 
 use std::env;
-use std::ffi::CString;
 use std::fs;
-use std::os::raw::{c_char, c_int, c_uint, c_ulong};
 use std::path::Path;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -185,7 +183,7 @@ pub fn parse_cpuinfo_model(raw: &str) -> String {
             }
         }
     }
-    "Generic x86_64 Processor".to_string()
+    "Generic Linux Processor".to_string()
 }
 
 pub fn detect_x86_64_uarch_from(cpuinfo: &str) -> &'static str {
@@ -193,6 +191,9 @@ pub fn detect_x86_64_uarch_from(cpuinfo: &str) -> &'static str {
         .lines()
         .find(|l| l.starts_with("flags"))
         .unwrap_or("");
+    if flags_line.is_empty() && cpuinfo.lines().any(|l| l.starts_with("Features")) {
+        return "aarch64";
+    }
     let has = |f: &str| flags_line.split_whitespace().any(|tok| tok == f);
 
     let v2 = has("cx16")
@@ -469,42 +470,12 @@ pub fn parse_df_mib_usage(mount_point: &str, df_output: &str) -> Option<MountUsa
     })
 }
 
-#[repr(C)]
-struct LibcStatvfs {
-    f_bsize: c_ulong,
-    f_frsize: c_ulong,
-    f_blocks: u64,
-    f_bfree: u64,
-    f_bavail: u64,
-    f_files: u64,
-    f_ffree: u64,
-    f_favail: u64,
-    f_fsid: c_ulong,
-    #[cfg(target_pointer_width = "32")]
-    __f_unused: c_int,
-    f_flag: c_ulong,
-    f_namemax: c_ulong,
-    f_type: c_uint,
-    __f_spare: [c_int; 5],
-}
-
-extern "C" {
-    fn statvfs(path: *const c_char, buf: *mut LibcStatvfs) -> c_int;
-}
-
-/// Zero-subprocess filesystem capacity check via POSIX `statvfs(3)`.
+/// Zero-subprocess filesystem capacity check via architecture-portable `rustix::fs::statvfs`.
 pub fn read_mount_usage(path: &Path) -> Option<MountUsage> {
     if !path.exists() {
         return None;
     }
-    let raw_str = path.to_str()?;
-    let c_path = CString::new(raw_str).ok()?;
-    let mut st = std::mem::MaybeUninit::<LibcStatvfs>::zeroed();
-    let rc = unsafe { statvfs(c_path.as_ptr(), st.as_mut_ptr()) };
-    if rc != 0 {
-        return None;
-    }
-    let st = unsafe { st.assume_init() };
+    let st = rustix::fs::statvfs(path).ok()?;
     let frag = if st.f_frsize > 0 { st.f_frsize } else { st.f_bsize } as f64;
     if frag <= 0.0 || st.f_blocks == 0 {
         return None;

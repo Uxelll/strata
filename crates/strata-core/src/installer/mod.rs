@@ -566,10 +566,12 @@ fn detect_default_timezone() -> String {
 fn detect_default_locale() -> String {
     if let Ok(lang) = env::var("LANG") {
         let trimmed = lang.trim();
-        if !trimmed.is_empty() && trimmed != "C" && trimmed != "POSIX" {
-            if trimmed.contains("UTF-8") || trimmed.contains("utf8") {
-                return trimmed.replace("utf8", "UTF-8");
-            }
+        if !trimmed.is_empty()
+            && trimmed != "C"
+            && trimmed != "POSIX"
+            && (trimmed.contains("UTF-8") || trimmed.contains("utf8"))
+        {
+            return trimmed.replace("utf8", "UTF-8");
         }
     }
     "en_US.UTF-8".to_string()

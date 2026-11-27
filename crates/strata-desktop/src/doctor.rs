@@ -122,10 +122,11 @@ pub fn run_diagnostics(
             }
         }
         let snaps_dir = cfg.persist_root.value.join(".snapshots");
-        if cfg.persist_root.value.exists() && !snaps_dir.exists() {
-            if ensure_dir_exists(&snaps_dir).is_ok() {
-                fixed_actions.push(format!("Created {}", snaps_dir.display()));
-            }
+        if cfg.persist_root.value.exists()
+            && !snaps_dir.exists()
+            && ensure_dir_exists(&snaps_dir).is_ok()
+        {
+            fixed_actions.push(format!("Created {}", snaps_dir.display()));
         }
         if cfg.manifest_path.value.exists() {
             let needs_manifest_fix = load_manifest(&cfg.manifest_path.value)
@@ -650,31 +651,25 @@ pub fn run_diagnostics(
         ));
     }
 
-    if let Ok(out) = std::process::Command::new("systemctl")
-        .args(["--failed", "--no-legend", "--plain"])
-        .output()
-    {
-        if out.status.success() {
-            let failed = crate::telemetry::parse_failed_units(&String::from_utf8_lossy(&out.stdout));
-            if failed.is_empty() {
-                checks.push(CheckItem {
-                    category: "services",
-                    name: "systemd_failed_units".into(),
-                    status: "ok",
-                    detail: "No failed systemd units".into(),
-                });
-            } else {
-                checks.push(CheckItem {
-                    category: "services",
-                    name: "systemd_failed_units".into(),
-                    status: "warn",
-                    detail: format!("Failed systemd unit(s): {}", failed.join(", ")),
-                });
-                suggestions.push(format!(
-                    "Inspect failed unit(s) with `systemctl status {}`.",
-                    failed.join(" ")
-                ));
-            }
+    if let Some(failed) = crate::telemetry::query_failed_systemd_units() {
+        if failed.is_empty() {
+            checks.push(CheckItem {
+                category: "services",
+                name: "systemd_failed_units".into(),
+                status: "ok",
+                detail: "No failed systemd units".into(),
+            });
+        } else {
+            checks.push(CheckItem {
+                category: "services",
+                name: "systemd_failed_units".into(),
+                status: "warn",
+                detail: format!("Failed systemd unit(s): {}", failed.join(", ")),
+            });
+            suggestions.push(format!(
+                "Inspect failed unit(s) with `systemctl status {}`.",
+                failed.join(" ")
+            ));
         }
     }
 
@@ -767,6 +762,19 @@ fn check_battery_charge_threshold_in(power_dir: &Path, expected: i64) -> CheckIt
     }
 }
 
+/// Parses raw bytes from `/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c`.
+/// The first 4 bytes are UEFI variable attributes; byte 4 is `1` when Secure Boot is enabled.
+pub fn parse_efi_secure_boot_var(bytes: &[u8]) -> Option<bool> {
+    bytes.get(4).map(|&b| b == 1)
+}
+
+fn detect_uefi_secure_boot() -> Option<bool> {
+    const SB_VAR: &str =
+        "/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c";
+    let raw = fs::read(SB_VAR).ok()?;
+    parse_efi_secure_boot_var(&raw)
+}
+
 fn evaluate_expanded_subsystem_checks(
     doc: &JsonValue,
     persist_root: &Path,
@@ -809,6 +817,23 @@ fn evaluate_expanded_subsystem_checks(
                 "TPM 2.0 device node present (/dev/tpmrm0)".into()
             } else {
                 "storage.tpm2Unlock enabled, but /dev/tpmrm0 is not present".into()
+            },
+        });
+        let sb_active = detect_uefi_secure_boot();
+        checks.push(CheckItem {
+            category: "security",
+            name: "tpm2_secure_boot_chain".into(),
+            status: if sb_active == Some(true) { "ok" } else { "warn" },
+            detail: match sb_active {
+                Some(true) => {
+                    "UEFI Secure Boot enabled (protects TPM2 LUKS2 boot chain integrity)".into()
+                }
+                Some(false) => {
+                    "storage.tpm2Unlock is enabled while UEFI Secure Boot is disabled; unencrypted /boot ESP is vulnerable to offline initrd tampering (consider signed UKIs / Lanzaboote)".into()
+                }
+                None => {
+                    "storage.tpm2Unlock is enabled, but UEFI Secure Boot state could not be verified via efivars".into()
+                }
             },
         });
     }
@@ -1281,7 +1306,11 @@ mod tests {
         evaluate_expanded_subsystem_checks(&doc, &persist, &mut checks);
         assert!(checks.iter().any(|c| c.name == "persist_free_space"));
         assert!(checks.iter().any(|c| c.name == "tpm2_device"));
+        assert!(checks.iter().any(|c| c.name == "tpm2_secure_boot_chain"));
         assert!(checks.iter().any(|c| c.name == "dns_over_tls"));
+        assert_eq!(parse_efi_secure_boot_var(&[6, 0, 0, 0, 1]), Some(true));
+        assert_eq!(parse_efi_secure_boot_var(&[6, 0, 0, 0, 0]), Some(false));
+        assert_eq!(parse_efi_secure_boot_var(&[6, 0]), None);
         assert!(checks.iter().any(|c| c.name == "tailscale_vpn"));
         assert!(checks.iter().any(|c| c.name == "apparmor_lsm"));
         assert!(checks.iter().any(|c| c.name == "usbguard_daemon"));

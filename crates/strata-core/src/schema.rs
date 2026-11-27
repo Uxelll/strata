@@ -155,7 +155,7 @@ pub fn is_valid_ssh_key(s: &str) -> bool {
         return false;
     };
     let blob = rest
-        .split(|c: char| c == ' ' || c == '\t')
+        .split([' ', '\t'])
         .next()
         .unwrap_or("");
     let valid_type = matches!(

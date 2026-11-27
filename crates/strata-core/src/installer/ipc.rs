@@ -1,10 +1,14 @@
 //! Scoped Privilege Elevation IPC for Installer & Target Repair Operations.
+//!
+//! Uses typed `serde_json` JSON-line frames (`@@STRATA_IPC_JSON@@{...}`) over stdout while
+//! remaining backward-compatible with legacy pipe-delimited frames.
 
 use crate::config::AppConfig;
 use crate::installer::pipeline::{execute_install_pipeline, execute_repair_pipeline};
 use crate::json::JsonValue;
 use crate::lock::{is_root, priv_helper_command};
 use crate::ProgressEvent;
+use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::fs;
 use std::io::{self, BufRead, BufReader, Write};
@@ -12,9 +16,75 @@ use std::path::Path;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
+pub const IPC_JSON_PREFIX: &str = "@@STRATA_IPC_JSON@@";
 pub const IPC_PROGRESS_PREFIX: &str = "@@STRATA_PROGRESS@@";
 pub const IPC_OK_PREFIX: &str = "@@STRATA_RESULT_OK@@";
 pub const IPC_ERR_PREFIX: &str = "@@STRATA_RESULT_ERR@@";
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum IpcMessage {
+    Progress {
+        percent: usize,
+        phase: String,
+        detail: String,
+        #[serde(default)]
+        log_line: Option<String>,
+    },
+    Ok {
+        message: String,
+    },
+    Err {
+        message: String,
+    },
+}
+
+/// Encodes a typed [`IpcMessage`] into a single-line framed JSON string.
+pub fn encode_ipc_message(msg: &IpcMessage) -> String {
+    let payload = serde_json::to_string(msg).unwrap_or_else(|_| {
+        r#"{"kind":"err","message":"internal IPC serialization failure"}"#.to_string()
+    });
+    format!("{}{}", IPC_JSON_PREFIX, payload)
+}
+
+/// Decodes either a typed JSON-line IPC frame or a legacy prefix frame.
+pub fn decode_ipc_message(line: &str, last_pct: usize, last_phase: &str) -> Option<IpcMessage> {
+    if let Some(json_str) = line.strip_prefix(IPC_JSON_PREFIX) {
+        if let Ok(msg) = serde_json::from_str::<IpcMessage>(json_str) {
+            return Some(msg);
+        }
+    }
+    if let Some(rest) = line.strip_prefix(IPC_PROGRESS_PREFIX) {
+        let mut parts = rest.splitn(4, '|');
+        let percent = parts
+            .next()
+            .and_then(|s| s.parse::<usize>().ok())
+            .unwrap_or(last_pct);
+        let phase = parts.next().unwrap_or(last_phase).to_string();
+        let detail = parts.next().unwrap_or("").to_string();
+        let log_line = parts
+            .next()
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string());
+        return Some(IpcMessage::Progress {
+            percent,
+            phase,
+            detail,
+            log_line,
+        });
+    }
+    if let Some(msg) = line.strip_prefix(IPC_OK_PREFIX) {
+        return Some(IpcMessage::Ok {
+            message: msg.replace("\\n", "\n"),
+        });
+    }
+    if let Some(msg) = line.strip_prefix(IPC_ERR_PREFIX) {
+        return Some(IpcMessage::Err {
+            message: msg.replace("\\n", "\n"),
+        });
+    }
+    None
+}
 
 fn run_elevated_helper_ipc(
     op: &str,
@@ -87,41 +157,40 @@ fn run_elevated_helper_ipc(
                             recent: &mut VecDeque<String>,
                             last_pct: &mut usize,
                             last_phase: &mut String| {
-        if let Some(rest) = line.strip_prefix(IPC_PROGRESS_PREFIX) {
-            let mut parts = rest.splitn(4, '|');
-            let pct = parts
-                .next()
-                .and_then(|s| s.parse::<usize>().ok())
-                .unwrap_or(*last_pct);
-            let phase = parts.next().unwrap_or(last_phase.as_str()).to_string();
-            let detail = parts.next().unwrap_or("").to_string();
-            let log_line = parts
-                .next()
-                .filter(|s| !s.is_empty())
-                .map(|s| s.to_string());
-            *last_pct = pct;
-            *last_phase = phase.clone();
-            on_progress(ProgressEvent {
-                percent: pct,
+        match decode_ipc_message(&line, *last_pct, last_phase) {
+            Some(IpcMessage::Progress {
+                percent,
                 phase,
                 detail,
                 log_line,
-            });
-        } else if let Some(msg) = line.strip_prefix(IPC_OK_PREFIX) {
-            *ok_result = Some(msg.replace("\\n", "\n"));
-        } else if let Some(msg) = line.strip_prefix(IPC_ERR_PREFIX) {
-            *err_result = Some(msg.replace("\\n", "\n"));
-        } else {
-            if recent.len() >= 30 {
-                recent.pop_front();
+            }) => {
+                *last_pct = percent;
+                *last_phase = phase.clone();
+                on_progress(ProgressEvent {
+                    percent,
+                    phase,
+                    detail,
+                    log_line,
+                });
             }
-            recent.push_back(line.clone());
-            on_progress(ProgressEvent {
-                percent: *last_pct,
-                phase: last_phase.clone(),
-                detail: line.chars().take(120).collect(),
-                log_line: Some(line),
-            });
+            Some(IpcMessage::Ok { message }) => {
+                *ok_result = Some(message);
+            }
+            Some(IpcMessage::Err { message }) => {
+                *err_result = Some(message);
+            }
+            None => {
+                if recent.len() >= 30 {
+                    recent.pop_front();
+                }
+                recent.push_back(line.clone());
+                on_progress(ProgressEvent {
+                    percent: *last_pct,
+                    phase: last_phase.clone(),
+                    detail: line.chars().take(120).collect(),
+                    log_line: Some(line),
+                });
+            }
         }
     };
 
@@ -179,13 +248,19 @@ fn run_elevated_helper_ipc(
     }
     if status.success() {
         if let Some(e) = write_err {
-            return Err(format!("failed to write install plan to privileged helper: {}", e));
+            return Err(format!(
+                "failed to write install plan to privileged helper: {}",
+                e
+            ));
         }
         return Ok(ok_result.unwrap_or_else(|| "Operation completed successfully.".into()));
     }
     let tail = if recent.is_empty() {
         if let Some(e) = write_err {
-            format!("Privileged installer helper exited with status {} ({})", status, e)
+            format!(
+                "Privileged installer helper exited with status {} ({})",
+                status, e
+            )
         } else {
             format!("Privileged installer helper exited with status {}", status)
         }
@@ -214,7 +289,9 @@ pub fn execute_install_with_elevation(
         percent: 3,
         phase: "Privilege Elevation".into(),
         detail: "Launching zero-GUI privileged StrataOS installer helper...".into(),
-        log_line: Some(":: Elevating zero-GUI strata-priv-helper (GUI remains unprivileged)".into()),
+        log_line: Some(
+            ":: Elevating zero-GUI strata-priv-helper (GUI remains unprivileged)".into(),
+        ),
     });
 
     let target_str = target_root.display().to_string();
@@ -259,4 +336,44 @@ pub fn execute_repair_with_elevation(
         "Repairing StrataOS",
         on_progress,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_typed_jsonl_ipc_roundtrip_preserves_pipes_and_newlines() {
+        let prog = IpcMessage::Progress {
+            percent: 42,
+            phase: "Phase 2 | Disko".into(),
+            detail: "Formatting\nBtrfs".into(),
+            log_line: Some("a|b|c".into()),
+        };
+        let encoded = encode_ipc_message(&prog);
+        assert!(!encoded.contains('\n'));
+        assert_eq!(decode_ipc_message(&encoded, 0, ""), Some(prog));
+
+        let ok = IpcMessage::Ok {
+            message: "Installed\nLine 2".into(),
+        };
+        assert_eq!(decode_ipc_message(&encode_ipc_message(&ok), 0, ""), Some(ok));
+
+        let err = IpcMessage::Err {
+            message: "Failed | detail\nmore".into(),
+        };
+        assert_eq!(
+            decode_ipc_message(&encode_ipc_message(&err), 0, ""),
+            Some(err)
+        );
+
+        // Legacy fallback still decodes
+        assert_eq!(
+            decode_ipc_message("@@STRATA_RESULT_OK@@done\\nnow", 0, ""),
+            Some(IpcMessage::Ok {
+                message: "done\nnow".into()
+            })
+        );
+        assert_eq!(decode_ipc_message("plain stdout log line", 10, "p"), None);
+    }
 }

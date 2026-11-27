@@ -626,7 +626,7 @@ pub fn list_profile_packages(profile_path: &Path) -> Result<Vec<NixProfilePackag
         Ok(out) if out.status.success() => {
             let stdout = String::from_utf8_lossy(&out.stdout);
             let (_, pkgs) = parse_profile_manifest_json(&stdout)?;
-            return Ok(pkgs);
+            Ok(pkgs)
         }
         Ok(out) => {
             let stderr = strip_ansi_codes(&String::from_utf8_lossy(&out.stderr))
@@ -641,11 +641,11 @@ pub fn list_profile_packages(profile_path: &Path) -> Result<Vec<NixProfilePackag
                 let (_, pkgs) = parse_profile_manifest_json(&raw)?;
                 return Ok(pkgs);
             }
-            return Err(if stderr.is_empty() {
+            Err(if stderr.is_empty() {
                 "nix profile list failed".into()
             } else {
                 stderr
-            });
+            })
         }
         Err(_) => {
             let manifest_json = profile_path.join("manifest.json");
@@ -911,17 +911,15 @@ pub fn list_profile_generations(profile_path: &Path) -> Vec<NixProfileGeneration
                 .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
                 .map(|d| d.as_secs())
                 .unwrap_or(0);
-            let pkg_count = link_path
-                .join("manifest.json")
-                .is_file()
-                .then(|| {
-                    fs::read_to_string(link_path.join("manifest.json"))
-                        .ok()
-                        .and_then(|raw| parse_profile_manifest_json(&raw).ok())
-                        .map(|(_, pkgs)| pkgs.len())
-                        .unwrap_or(0)
-                })
-                .unwrap_or(0);
+            let pkg_count = if link_path.join("manifest.json").is_file() {
+                fs::read_to_string(link_path.join("manifest.json"))
+                    .ok()
+                    .and_then(|raw| parse_profile_manifest_json(&raw).ok())
+                    .map(|(_, pkgs)| pkgs.len())
+                    .unwrap_or(0)
+            } else {
+                0
+            };
             gens.push(NixProfileGeneration {
                 number: num,
                 link_path,
@@ -1597,10 +1595,8 @@ pub fn collect_nix_profiles_snapshot(selected_path_hint: Option<&Path>) -> NixPr
         }
     };
 
-    let (closure_diffs, closure_diff_raw) = match profile_diff_closures_structured(&selected_path) {
-        Ok(res) => res,
-        Err(_) => (Vec::new(), String::new()),
-    };
+    let (closure_diffs, closure_diff_raw) =
+        profile_diff_closures_structured(&selected_path).unwrap_or_default();
 
     let diagnostics = audit_nix_profiles_with(
         &env_info.profiles_dir,

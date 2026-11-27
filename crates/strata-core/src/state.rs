@@ -268,14 +268,13 @@ pub fn atomic_write_manifest_file(target: &Path, content: &[u8]) -> io::Result<O
 
     let backup_path = if target.exists() {
         let bak = target.with_extension("json.bak");
-        const O_NOFOLLOW: i32 = 0x20000;
         let wrote_bak = fs::read(target).ok().and_then(|old_bytes| {
             OpenOptions::new()
                 .write(true)
                 .create(true)
                 .truncate(true)
                 .mode(0o644)
-                .custom_flags(O_NOFOLLOW)
+                .custom_flags(crate::lock::O_NOFOLLOW_FLAG)
                 .open(&bak)
                 .and_then(|mut f| {
                     f.write_all(&old_bytes)?;

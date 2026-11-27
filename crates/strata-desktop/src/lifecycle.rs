@@ -838,11 +838,15 @@ pub fn run_streaming_command(
     let mut exit_status: Option<std::process::ExitStatus> = None;
     let mut exited_at: Option<Instant> = None;
 
-    let push_line = |line: String,
+    let push_line = |raw_line: String,
                      recent: &mut Vec<String>,
                      line_count: &mut usize,
                      last_emit: &mut Instant,
                      emit: &mut dyn FnMut(ProgressEvent)| {
+        let Some(parsed) = strata_core::nix_log::parse_nix_log_line(&raw_line) else {
+            return;
+        };
+        let line = strata_core::nix_log::format_nix_log_event(&parsed);
         *line_count += 1;
         if recent.len() >= 60 {
             recent.remove(0);
@@ -997,6 +1001,8 @@ pub fn build_and_preview_closure(
         .args([
             "--extra-experimental-features",
             "nix-command flakes",
+            "--log-format",
+            "internal-json",
             "build",
             &build_attr,
             "--out-link",

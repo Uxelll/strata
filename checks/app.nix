@@ -2,23 +2,16 @@
 { pkgs, diskoPkg ? null }:
 
 let
-  inherit (pkgs) lib;
-  contract = import ../modules/contract.nix;
-  assets = import ../modules/design/assets.nix { inherit lib; };
   strataPkgs = import ../nix/packages.nix { inherit pkgs diskoPkg; };
   strataDesktop = strataPkgs.strata-desktop;
   strataDesktopTested = strataDesktop.overrideAttrs (_: {
     doCheck = true;
   });
   strataPrivHelper = strataPkgs.strata-priv-helper;
+  strataPrivHelperTested = strataPrivHelper.overrideAttrs (_: {
+    doCheck = true;
+  });
 
-  contractJson = pkgs.writeText "strata-contract.json" (builtins.toJSON contract);
-  themesJson = pkgs.writeText "strata-themes.json" assets.themesJson;
-
-  cratesSrc = builtins.path {
-    path = ../crates;
-    name = "strata-crates-src";
-  };
   manifestExample = builtins.path {
     path = ../manifest.example.json;
     name = "manifest.example.json";
@@ -32,48 +25,28 @@ let
     name = "bench.sh";
   };
 in
-pkgs.runCommandCC "check-strata-app" {
+pkgs.runCommandLocal "check-strata-app" {
   nativeBuildInputs = [
-    pkgs.rustc
     pkgs.shellcheck
-    pkgs.mkpasswd
-    pkgs.util-linux
     pkgs.coreutils
     pkgs.glibc.bin
+    pkgs.gnugrep
   ];
-  STRATA_MKPASSWD_BIN = "${pkgs.mkpasswd}/bin/mkpasswd";
-  STRATA_CONTRACT_JSON = "${contractJson}";
-  STRATA_THEMES_JSON = "${themesJson}";
-  STRATA_MANIFEST_EXAMPLE_JSON = "${manifestExample}";
 } ''
   set -euo pipefail
 
   echo ":: 1. Running ShellCheck on StrataOS shell scripts..."
   shellcheck ${installSh} ${benchSh}
 
-  echo ":: 2. Compiling & executing Rust tests across strata-core and strata-priv-helper (strata-desktop runs in buildRustPackage doCheck)..."
-  mkdir -p work/crates
-  cp -r ${cratesSrc}/* work/crates/
-
-  rustc --edition 2021 -D warnings --test --crate-name=strata_core \
-    work/crates/strata-core/src/lib.rs -o work/core_tests
-  ./work/core_tests
-
-  rustc --edition 2021 --crate-type=rlib --crate-name=strata_core -D warnings \
-    work/crates/strata-core/src/lib.rs -o work/libstrata_core.rlib
-
-  rustc --edition 2021 -D warnings --test --crate-name=strata_priv_helper \
-    --extern strata_core=work/libstrata_core.rlib \
-    work/crates/strata-priv-helper/src/main.rs -o work/priv_helper_tests
-  ./work/priv_helper_tests
-
-  echo ":: 3. Verifying privilege boundary & zero GTK/GLib linkage in strata-desktop and strata-priv-helper..."
+  echo ":: 2. Verifying Cargo unit-tested strata-core, strata-priv-helper, and strata-desktop outputs..."
+  test -x "${strataPrivHelperTested}/bin/strata-priv-helper"
   test -x "${strataDesktopTested}/bin/strata-desktop"
   test -x "${strataDesktop}/bin/strata-desktop"
   test -x "${strataPrivHelper}/bin/strata-priv-helper"
   test ! -e "${strataDesktop}/bin/strata-priv-helper"
   test ! -e "${strataDesktop}/share/polkit-1/actions/org.strataos.desktop.policy"
 
+  echo ":: 3. Verifying privilege boundary & zero GTK/GLib/GUI linkage..."
   HELPER_LDD="$(ldd "${strataPrivHelper}/bin/strata-priv-helper")"
   if echo "$HELPER_LDD" | grep -E 'libgtk|libglib|libgio|libgobject|libwayland|libxcb|libX11|libvulkan'; then
     echo "FAIL: strata-priv-helper unexpectedly links GUI/display libraries!" >&2

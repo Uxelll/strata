@@ -8,6 +8,7 @@ use crate::contract::palettes;
 use crate::json::JsonValue;
 use crate::state::{load_manifest, mutate_manifest};
 use gpui::{hsla, rgb, rgba, Hsla};
+use serde::Deserialize;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -25,11 +26,12 @@ pub const R_SM: f32 = 4.0;
 pub const R_MD: f32 = 6.0;
 pub const R_LG: f32 = 10.0;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Deserialize)]
 pub struct ThemeMeta {
     pub id: &'static str,
     pub name: &'static str,
     pub mode: &'static str,
+    #[serde(default)]
     pub family: &'static str,
     pub bg0: &'static str,
     pub fg0: &'static str,
@@ -37,8 +39,14 @@ pub struct ThemeMeta {
     pub surface_alt: &'static str,
     pub muted: &'static str,
     pub primary: &'static str,
+    #[serde(default = "default_contrast")]
     pub contrast: &'static str,
+    #[serde(default)]
     pub description: &'static str,
+}
+
+fn default_contrast() -> &'static str {
+    "15.41:1"
 }
 
 /// Typed GPUI design tokens derived dynamically from any of the 7 dual-polarity
@@ -82,42 +90,15 @@ pub struct DesignTokens {
     pub part_btrfs: Hsla,
 }
 
-fn leak_field(obj: &JsonValue, key: &str, fallback: &str) -> &'static str {
-    let val = obj
-        .get(key)
-        .and_then(|v| v.as_str())
-        .unwrap_or(fallback);
-    Box::leak(val.to_string().into_boxed_str())
-}
-
-static THEMES: OnceLock<&'static [ThemeMeta]> = OnceLock::new();
+static THEMES: OnceLock<Vec<ThemeMeta>> = OnceLock::new();
 
 pub fn theme_catalogue() -> &'static [ThemeMeta] {
-    *THEMES.get_or_init(|| {
-        let doc = JsonValue::parse(THEMES_JSON)
-            .expect("embedded STRATA_THEMES_JSON must be valid JSON");
-        let arr = doc
-            .as_array()
-            .expect("embedded STRATA_THEMES_JSON must be a JSON array");
-        let items: Vec<ThemeMeta> = arr
-            .iter()
-            .map(|t| ThemeMeta {
-                id: leak_field(t, "id", "obsidian-cyan"),
-                name: leak_field(t, "name", "Obsidian Cyan"),
-                mode: leak_field(t, "mode", "dark"),
-                family: leak_field(t, "family", ""),
-                bg0: leak_field(t, "bg0", "#0b0f17"),
-                fg0: leak_field(t, "fg0", "#e2e8f0"),
-                surface: leak_field(t, "surface", "#151c28"),
-                surface_alt: leak_field(t, "surface_alt", "#1e293b"),
-                muted: leak_field(t, "muted", "#7c8ba1"),
-                primary: leak_field(t, "primary", "#22d3ee"),
-                contrast: leak_field(t, "contrast", "15.41:1"),
-                description: leak_field(t, "description", ""),
-            })
-            .collect();
-        Box::leak(items.into_boxed_slice())
-    })
+    THEMES
+        .get_or_init(|| {
+            serde_json::from_str::<Vec<ThemeMeta>>(THEMES_JSON)
+                .expect("embedded STRATA_THEMES_JSON must deserialize into Vec<ThemeMeta>")
+        })
+        .as_slice()
 }
 
 pub fn get_theme(id: &str) -> &'static ThemeMeta {

@@ -743,7 +743,7 @@ impl EntityInputHandler for TextInput {
         let inserted = if self.multiline {
             new_text.replace('\r', "")
         } else {
-            new_text.replace('\r', "").replace('\n', "")
+            new_text.replace(['\r', '\n'], "")
         };
 
         let mut next = String::with_capacity(self.content.len() - (e - s) + inserted.len());
@@ -781,7 +781,7 @@ impl EntityInputHandler for TextInput {
         let inserted = if self.multiline {
             new_text.replace('\r', "")
         } else {
-            new_text.replace('\r', "").replace('\n', "")
+            new_text.replace(['\r', '\n'], "")
         };
 
         let mut next = String::with_capacity(self.content.len() - (e - s) + inserted.len());

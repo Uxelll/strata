@@ -7,7 +7,7 @@ use crate::hardware::{
 };
 use crate::installer::disks::{is_live_or_backing_disk, is_whole_disk_path, is_whole_disk_target};
 use crate::json::JsonValue;
-use crate::lock::{is_root, write_secret_file_direct};
+use crate::lock::{is_root, write_secret_file_direct, O_NOFOLLOW_FLAG};
 use crate::schema::{normalize_to_v2, validate_manifest, validate_preseed};
 use crate::ProgressEvent;
 use std::collections::VecDeque;
@@ -20,7 +20,6 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const INSTALL_LOG_PATH: &str = "/tmp/strata-install.log";
-const O_NOFOLLOW: i32 = 0x20000;
 
 struct LuksKeyGuard {
     path: PathBuf,
@@ -34,7 +33,7 @@ impl Drop for LuksKeyGuard {
                 let wipe_len = self.len.max(64);
                 if let Ok(mut f) = OpenOptions::new()
                     .write(true)
-                    .custom_flags(O_NOFOLLOW)
+                    .custom_flags(O_NOFOLLOW_FLAG)
                     .open(&self.path)
                 {
                     let _ = f.write_all(&vec![0u8; wipe_len]);
@@ -425,7 +424,7 @@ impl BufferedInstallLogger {
             .create(true)
             .append(true)
             .mode(0o640)
-            .custom_flags(O_NOFOLLOW)
+            .custom_flags(O_NOFOLLOW_FLAG)
             .open(INSTALL_LOG_PATH)
             .ok();
         Self {
@@ -784,25 +783,29 @@ fn run_capture_stdout_streaming_stderr(
                 if is_out {
                     stdout_lines.push(line);
                 } else {
+                    let Some(parsed) = crate::nix_log::parse_nix_log_line(&line) else {
+                        continue;
+                    };
+                    let clean_line = crate::nix_log::format_nix_log_event(&parsed);
                     line_count += 1;
-                    logger.write_line(&line);
+                    logger.write_line(&clean_line);
                     if recent_err.len() >= 60 {
                         recent_err.pop_front();
                     }
-                    recent_err.push_back(line.clone());
+                    recent_err.push_back(clean_line.clone());
                     let span = max_pct.saturating_sub(base_pct);
                     let pct = base_pct + ((line_count * span) / (line_count + 80).max(1)).min(span);
-                    let detail = if line.trim().is_empty() {
+                    let detail = if clean_line.trim().is_empty() {
                         format!("Evaluating {} ({}s elapsed)", phase_label, start.elapsed().as_secs())
                     } else {
-                        line.trim().chars().take(120).collect()
+                        clean_line.trim().chars().take(120).collect()
                     };
                     last_emit = Instant::now();
                     on_progress(ProgressEvent {
                         percent: pct,
                         phase: phase_label.to_string(),
                         detail,
-                        log_line: Some(line),
+                        log_line: Some(clean_line),
                     });
                 }
             }
@@ -1236,6 +1239,8 @@ pub fn execute_install_pipeline(
     build_cmd.args([
         "--extra-experimental-features",
         "nix-command flakes",
+        "--log-format",
+        "internal-json",
         "build",
         "--no-link",
         "--print-out-paths",

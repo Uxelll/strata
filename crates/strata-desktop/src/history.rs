@@ -52,7 +52,7 @@ fn parse_records(raw: &str) -> Vec<OperationRecord> {
         return Vec::new();
     };
     arr.iter()
-        .filter_map(|item| {
+        .map(|item| {
             let epoch_secs = item
                 .get("epochSecs")
                 .and_then(|v| v.as_f64())
@@ -85,7 +85,7 @@ fn parse_records(raw: &str) -> Vec<OperationRecord> {
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .to_string();
-            Some(OperationRecord {
+            OperationRecord {
                 timestamp_utc,
                 epoch_secs,
                 category,
@@ -94,7 +94,7 @@ fn parse_records(raw: &str) -> Vec<OperationRecord> {
                 ok,
                 dry_run,
                 summary,
-            })
+            }
         })
         .collect()
 }

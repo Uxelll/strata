@@ -429,16 +429,17 @@ impl StrataApp {
                     .child(progress_bar((pct.min(100) as f32) / 100.0, Some(pct), &t))
             };
 
-            if tel.memory.total_mib > 0 {
-                let pct = ((tel.memory.used_mib * 100) / tel.memory.total_mib) as u8;
+            if let Some(pct) = (tel.memory.used_mib * 100).checked_div(tel.memory.total_mib) {
+                let pct = pct as u8;
                 col = col.child(mk_meter(
                     "System Memory".into(),
                     pct,
                     format!("{} / {} MiB ({}%)", tel.memory.used_mib, tel.memory.total_mib, pct),
                 ));
             }
-            if tel.memory.swap_total_mib > 0 {
-                let pct = ((tel.memory.swap_used_mib * 100) / tel.memory.swap_total_mib) as u8;
+            if let Some(pct) = (tel.memory.swap_used_mib * 100).checked_div(tel.memory.swap_total_mib)
+            {
+                let pct = pct as u8;
                 col = col.child(mk_meter(
                     "Swap / Zram".into(),
                     pct,

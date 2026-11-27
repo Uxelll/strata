@@ -19,19 +19,18 @@ use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 use strata_core::config::{AppConfig, ConfigOverrides};
 use strata_core::installer::{
-    ensure_installer_runtime_env, execute_install_pipeline, execute_repair_pipeline,
-    IPC_ERR_PREFIX, IPC_OK_PREFIX, IPC_PROGRESS_PREFIX,
+    encode_ipc_message, ensure_installer_runtime_env, execute_install_pipeline,
+    execute_repair_pipeline, IpcMessage,
 };
 use strata_core::json::JsonValue;
 use strata_core::lock::{
     backup_flake_lock_direct, ensure_no_symlink_components, ensure_subtree_has_no_symlinks,
-    is_root, sha256_hex, write_secret_file_direct, FileLock,
+    is_root, sha256_hex, write_secret_file_direct, FileLock, O_NOFOLLOW_FLAG,
 };
 use strata_core::schema::{is_valid_username, validate_manifest};
 use strata_core::state::atomic_write_manifest_file;
 use strata_core::ProgressEvent;
 
-const O_NOFOLLOW: i32 = 0x20000;
 const MAX_PRIV_MANIFEST_BYTES: u64 = 1024 * 1024;
 const MAX_PRIV_SECRET_BYTES: u64 = 4096;
 const SYSTEM_PROFILE_PATH: &str = "/nix/var/nix/profiles/system";
@@ -133,7 +132,7 @@ fn validate_priv_manifest_target(raw: &str) -> Result<PathBuf, String> {
         Path::new("/persist/etc/nixos/manifest.json"),
         Path::new("/etc/nixos/manifest.json"),
     ];
-    if !allowed.iter().any(|a| *a == p.as_path()) {
+    if !allowed.contains(&p.as_path()) {
         return Err(format!(
             "refusing write-manifest to '{}': only /persist/etc/nixos/manifest.json or /etc/nixos/manifest.json is permitted",
             p.display()
@@ -189,7 +188,7 @@ fn validate_priv_mkdir_path(raw: &str) -> Result<PathBuf, String> {
         Path::new("/persist/etc/nixos"),
         Path::new("/run/lock"),
     ];
-    if !allowed.iter().any(|a| *a == p.as_path()) {
+    if !allowed.contains(&p.as_path()) {
         return Err(format!(
             "refusing mkdir on '{}': path is outside permitted StrataOS directories",
             p.display()
@@ -231,7 +230,7 @@ fn validate_priv_chmod(raw_path: &str, mode: u32) -> Result<PathBuf, String> {
 fn validate_priv_flake_dir(raw: &str) -> Result<PathBuf, String> {
     let p = validate_clean_abs_path(raw)?;
     let allowed = [Path::new("/persist/etc/nixos"), Path::new("/etc/nixos")];
-    if !allowed.iter().any(|a| *a == p.as_path()) {
+    if !allowed.contains(&p.as_path()) {
         return Err(format!(
             "refusing flake operation in '{}': only /persist/etc/nixos or /etc/nixos is permitted",
             p.display()
@@ -436,7 +435,7 @@ fn ensure_snapshots_dir_priv() -> Result<PathBuf, String> {
         .map_err(|e| format!("failed to create {}: {}", dir.display(), e))?;
     let f = OpenOptions::new()
         .read(true)
-        .custom_flags(O_NOFOLLOW)
+        .custom_flags(O_NOFOLLOW_FLAG)
         .open(&dir)
         .map_err(|e| format!("failed to open {} safely: {}", dir.display(), e))?;
     f.set_permissions(fs::Permissions::from_mode(0o750))
@@ -512,7 +511,7 @@ fn read_bounded_stdin(limit: u64, label: &str) -> Result<Vec<u8>, String> {
 fn verify_expected_hash(target: &Path, expected: &str) -> Result<(), String> {
     let actual = match OpenOptions::new()
         .read(true)
-        .custom_flags(O_NOFOLLOW)
+        .custom_flags(O_NOFOLLOW_FLAG)
         .open(target)
     {
         Ok(mut f) => {
@@ -590,7 +589,7 @@ pub fn handle_priv_op(op: &str, args: &[String]) -> Result<(), String> {
                 .map_err(|e| format!("failed to create {}: {}", path.display(), e))?;
             let f = OpenOptions::new()
                 .read(true)
-                .custom_flags(O_NOFOLLOW)
+                .custom_flags(O_NOFOLLOW_FLAG)
                 .open(&path)
                 .map_err(|e| format!("failed to open {} safely: {}", path.display(), e))?;
             if path == Path::new("/persist/secrets") {
@@ -620,7 +619,7 @@ pub fn handle_priv_op(op: &str, args: &[String]) -> Result<(), String> {
             let path = validate_priv_chmod(path_raw, mode)?;
             let f = OpenOptions::new()
                 .read(true)
-                .custom_flags(O_NOFOLLOW)
+                .custom_flags(O_NOFOLLOW_FLAG)
                 .open(&path)
                 .map_err(|e| format!("failed to open {} safely: {}", path.display(), e))?;
             f.set_permissions(fs::Permissions::from_mode(mode))
@@ -992,17 +991,13 @@ pub fn handle_priv_op(op: &str, args: &[String]) -> Result<(), String> {
             })?;
 
             let mut emit = |ev: ProgressEvent| {
-                let phase_clean = ev.phase.replace(['|', '\n'], " ");
-                let detail_clean = ev.detail.replace(['|', '\n'], " ");
-                let log_clean = ev
-                    .log_line
-                    .unwrap_or_default()
-                    .replace('\r', "")
-                    .replace('\n', " ");
-                println!(
-                    "{}{}|{}|{}|{}",
-                    IPC_PROGRESS_PREFIX, ev.percent, phase_clean, detail_clean, log_clean
-                );
+                let frame = encode_ipc_message(&IpcMessage::Progress {
+                    percent: ev.percent,
+                    phase: ev.phase,
+                    detail: ev.detail,
+                    log_line: ev.log_line,
+                });
+                println!("{}", frame);
                 let _ = io::stdout().flush();
             };
 
@@ -1020,12 +1015,17 @@ pub fn handle_priv_op(op: &str, args: &[String]) -> Result<(), String> {
 
             match res {
                 Ok(msg) => {
-                    println!("{}{}", IPC_OK_PREFIX, msg.replace('\n', "\\n"));
+                    println!("{}", encode_ipc_message(&IpcMessage::Ok { message: msg }));
                     let _ = io::stdout().flush();
                     Ok(())
                 }
                 Err(err) => {
-                    println!("{}{}", IPC_ERR_PREFIX, err.replace('\n', "\\n"));
+                    println!(
+                        "{}",
+                        encode_ipc_message(&IpcMessage::Err {
+                            message: err.clone()
+                        })
+                    );
                     let _ = io::stdout().flush();
                     Err(err)
                 }

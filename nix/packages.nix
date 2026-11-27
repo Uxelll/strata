@@ -9,11 +9,6 @@ let
   contractJson = pkgs.writeText "strata-contract.json" (builtins.toJSON contract);
   themesJson = pkgs.writeText "strata-themes.json" assets.themesJson;
 
-  cratesSrc = builtins.path {
-    path = ../crates;
-    name = "strata-crates-src";
-  };
-
   manifestExample = builtins.path {
     path = ../manifest.example.json;
     name = "manifest.example.json";
@@ -62,14 +57,27 @@ let
   ];
 
   # Standalone Zero-GUI Polkit Privileged Operations Helper (`strata-priv-helper`).
-  # Compiled without GTK/GLib/Wayland inputs so headless servers avoid GUI store closure bloat.
-  strata-priv-helper = pkgs.stdenv.mkDerivation {
+  # Built hermetically via `buildRustPackage` without any GUI/Wayland/Vulkan `buildInputs`
+  # so headless servers avoid GUI store closure bloat.
+  strata-priv-helper = pkgs.rustPlatform.buildRustPackage {
     pname = "strata-priv-helper";
     version = "2.0.0";
-    dontUnpack = true;
+    src = workspaceSrc;
+
+    cargoLock = {
+      lockFile = ../Cargo.lock;
+    };
+
+    cargoBuildFlags = [ "-p" "strata-priv-helper" ];
+    cargoTestFlags = [ "-p" "strata-core" "-p" "strata-priv-helper" ];
+    doCheck = false;
 
     nativeBuildInputs = [
-      pkgs.rustc
+      pkgs.coreutils
+    ];
+    nativeCheckInputs = [
+      pkgs.mkpasswd
+      pkgs.util-linux
       pkgs.coreutils
     ];
 
@@ -78,26 +86,8 @@ let
     STRATA_CONTRACT_JSON = "${contractJson}";
     STRATA_MANIFEST_EXAMPLE_JSON = "${manifestExample}";
 
-    buildPhase = ''
-      runHook preBuild
-      mkdir -p work/crates
-      cp -r ${cratesSrc}/* work/crates/
-
-      rustc --edition 2021 --crate-type=rlib --crate-name=strata_core \
-        -C opt-level=2 -C codegen-units=1 -D warnings \
-        work/crates/strata-core/src/lib.rs -o work/libstrata_core.rlib
-
-      rustc --edition 2021 -C opt-level=2 -C codegen-units=1 -D warnings \
-        work/crates/strata-priv-helper/src/main.rs \
-        --extern strata_core=work/libstrata_core.rlib \
-        -o strata-priv-helper
-      runHook postBuild
-    '';
-
-    installPhase = ''
-      runHook preInstall
-      mkdir -p "$out/bin" "$out/share/polkit-1/actions"
-      install -m 0755 strata-priv-helper "$out/bin/strata-priv-helper"
+    postInstall = ''
+      mkdir -p "$out/share/polkit-1/actions"
 
       cat > "$out/share/polkit-1/actions/org.strataos.desktop.policy" <<'POLICY'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -120,7 +110,6 @@ let
   </action>
 </policyconfig>
 POLICY
-      runHook postInstall
     '';
 
     meta = {

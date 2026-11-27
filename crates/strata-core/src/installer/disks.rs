@@ -67,12 +67,46 @@ pub fn is_whole_disk_path(disk: &str) -> bool {
     true
 }
 
+/// Parses a Linux sysfs `uevent` file for `DEVTYPE=<value>`.
+pub fn parse_sysfs_devtype(uevent_content: &str) -> Option<&str> {
+    for line in uevent_content.lines() {
+        if let Some(val) = line.trim().strip_prefix("DEVTYPE=") {
+            let trimmed = val.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed);
+            }
+        }
+    }
+    None
+}
+
+/// Checks `/sys/class/block/<kname>/uevent` when present to verify `DEVTYPE=disk`.
+/// Returns `None` if the sysfs node does not exist on the host (e.g. offline/dry-run validation).
+pub fn sysfs_block_is_disk(kname: &str) -> Option<bool> {
+    if kname.is_empty() || kname.contains('/') || kname.contains("..") {
+        return None;
+    }
+    let uevent_path = Path::new("/sys/class/block").join(kname).join("uevent");
+    let raw = fs::read_to_string(uevent_path).ok()?;
+    parse_sysfs_devtype(&raw).map(|dt| dt == "disk")
+}
+
 pub(crate) fn is_whole_disk_resolved(raw: &str, canonical: Option<&str>) -> bool {
     if !is_whole_disk_path(raw) {
         return false;
     }
     match canonical {
-        Some(canon) => is_whole_disk_path(canon),
+        Some(canon) => {
+            if !is_whole_disk_path(canon) {
+                return false;
+            }
+            if let Some(kname) = canon.strip_prefix("/dev/") {
+                if let Some(is_disk) = sysfs_block_is_disk(kname) {
+                    return is_disk;
+                }
+            }
+            true
+        }
         None => true,
     }
 }
@@ -216,6 +250,13 @@ pub fn discover_candidate_disks(mounts_content: &str) -> Vec<DiskCandidate> {
             continue;
         }
         let sys_dir = Path::new("/sys/block").join(&name);
+        if let Ok(uevent) = fs::read_to_string(sys_dir.join("uevent")) {
+            if let Some(dt) = parse_sysfs_devtype(&uevent) {
+                if dt != "disk" {
+                    continue;
+                }
+            }
+        }
         let sectors: u64 = fs::read_to_string(sys_dir.join("size"))
             .ok()
             .and_then(|s| s.trim().parse::<u64>().ok())
@@ -248,15 +289,7 @@ pub fn discover_candidate_disks(mounts_content: &str) -> Vec<DiskCandidate> {
             }
         };
 
-        let transport = if name.starts_with("nvme") {
-            "NVMe".to_string()
-        } else if name.starts_with("vd") {
-            "VirtIO".to_string()
-        } else if name.starts_with("mmcblk") {
-            "MMC/SD".to_string()
-        } else {
-            "SATA/USB".to_string()
-        };
+        let transport = detect_disk_transport(&name, &sys_dir);
 
         let removable = fs::read_to_string(sys_dir.join("removable"))
             .map(|s| s.trim() == "1")
@@ -306,4 +339,49 @@ pub fn discover_candidate_disks(mounts_content: &str) -> Vec<DiskCandidate> {
         )
     });
     disks
+}
+
+fn detect_disk_transport(name: &str, sys_dir: &Path) -> String {
+    if name.starts_with("nvme") {
+        return "NVMe".to_string();
+    }
+    if name.starts_with("vd") {
+        return "VirtIO".to_string();
+    }
+    if name.starts_with("mmcblk") {
+        return "MMC/SD".to_string();
+    }
+    if let Ok(canon) = fs::canonicalize(sys_dir) {
+        let path_str = canon.to_string_lossy();
+        if path_str.contains("/usb") {
+            return "USB".to_string();
+        }
+        if path_str.contains("/nvme") {
+            return "NVMe".to_string();
+        }
+        if path_str.contains("/virtio") {
+            return "VirtIO".to_string();
+        }
+        if path_str.contains("/ata") {
+            return "SATA".to_string();
+        }
+        if path_str.contains("/mmc") {
+            return "MMC/SD".to_string();
+        }
+    }
+    "SATA/SCSI".to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_parse_sysfs_devtype() {
+        let disk_uevent = "MAJOR=259\nMINOR=0\nDEVNAME=nvme0n1\nDEVTYPE=disk\n";
+        let part_uevent = "MAJOR=259\nMINOR=1\nDEVNAME=nvme0n1p1\nDEVTYPE=partition\n";
+        assert_eq!(parse_sysfs_devtype(disk_uevent), Some("disk"));
+        assert_eq!(parse_sysfs_devtype(part_uevent), Some("partition"));
+        assert_eq!(parse_sysfs_devtype("MAJOR=1\n"), None);
+    }
 }

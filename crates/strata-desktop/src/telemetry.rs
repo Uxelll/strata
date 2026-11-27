@@ -14,8 +14,110 @@ use crate::hardware::{
 use crate::lifecycle::check_flake_inputs;
 use crate::nix_profiles::{discover_nix_profiles, ProfileFormat};
 use crate::state::{list_features, list_packages, load_or_default_manifest};
+use std::collections::HashMap;
 use std::path::Path;
 use std::process::Command;
+
+type SystemdUnitTuple = (
+    String,
+    String,
+    String,
+    String,
+    String,
+    String,
+    zbus::zvariant::OwnedObjectPath,
+    u32,
+    String,
+    zbus::zvariant::OwnedObjectPath,
+);
+
+#[zbus::proxy(
+    interface = "org.freedesktop.systemd1.Manager",
+    default_service = "org.freedesktop.systemd1",
+    default_path = "/org/freedesktop/systemd1",
+    gen_async = false,
+    gen_blocking = true
+)]
+trait SystemdManager {
+    fn list_units_by_names(&self, names: &[&str]) -> zbus::Result<Vec<SystemdUnitTuple>>;
+    fn list_units_filtered(&self, states: &[&str]) -> zbus::Result<Vec<SystemdUnitTuple>>;
+}
+
+/// Queries systemd unit active states via `org.freedesktop.systemd1` over D-Bus (`zbus`),
+/// falling back to `systemctl is-active` only when the system D-Bus is unavailable.
+pub fn query_systemd_unit_states(
+    monitored: &[(&'static str, &'static str, bool)],
+) -> Vec<ServiceHealthItem> {
+    let unit_names: Vec<&str> = monitored.iter().map(|(u, _, _)| *u).collect();
+
+    if let Ok(conn) = zbus::blocking::Connection::system() {
+        if let Ok(proxy) = SystemdManagerProxy::new(&conn) {
+            if let Ok(units) = proxy.list_units_by_names(&unit_names) {
+                let state_map: HashMap<String, String> = units
+                    .into_iter()
+                    .map(|(name, _, _, active_state, _, _, _, _, _, _)| (name, active_state))
+                    .collect();
+                return monitored
+                    .iter()
+                    .map(|(unit, label, expected)| {
+                        let state = state_map
+                            .get(*unit)
+                            .cloned()
+                            .unwrap_or_else(|| "inactive".to_string());
+                        let active = state == "active";
+                        ServiceHealthItem {
+                            unit,
+                            label,
+                            state,
+                            active,
+                            expected: *expected,
+                        }
+                    })
+                    .collect();
+            }
+        }
+    }
+
+    match Command::new("systemctl")
+        .arg("is-active")
+        .args(&unit_names)
+        .output()
+    {
+        Ok(out) => {
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            if stdout.lines().count() >= monitored.len() {
+                parse_systemctl_is_active(monitored, &stdout)
+            } else {
+                Vec::new()
+            }
+        }
+        Err(_) => Vec::new(),
+    }
+}
+
+/// Queries failed systemd units via `org.freedesktop.systemd1.Manager.ListUnitsFiltered(["failed"])`
+/// over D-Bus (`zbus`), falling back to `systemctl --failed` when the system bus is unavailable.
+pub fn query_failed_systemd_units() -> Option<Vec<String>> {
+    if let Ok(conn) = zbus::blocking::Connection::system() {
+        if let Ok(proxy) = SystemdManagerProxy::new(&conn) {
+            if let Ok(units) = proxy.list_units_filtered(&["failed"]) {
+                let mut names: Vec<String> = units.into_iter().map(|(name, ..)| name).collect();
+                names.sort();
+                return Some(names);
+            }
+        }
+    }
+
+    match Command::new("systemctl")
+        .args(["--failed", "--no-legend", "--plain"])
+        .output()
+    {
+        Ok(out) if out.status.success() => {
+            Some(parse_failed_units(&String::from_utf8_lossy(&out.stdout)))
+        }
+        _ => None,
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ServiceHealthItem {
@@ -174,32 +276,8 @@ pub fn collect_overview_telemetry(cfg: &AppConfig) -> OverviewTelemetry {
         ("strata-persist-snapshot.timer", "Btrfs Snapshots", rec_on),
     ];
 
-    let unit_names: Vec<&str> = monitored.iter().map(|(u, _, _)| *u).collect();
-    let services = match Command::new("systemctl")
-        .arg("is-active")
-        .args(&unit_names)
-        .output()
-    {
-        Ok(out) => {
-            let stdout = String::from_utf8_lossy(&out.stdout);
-            if stdout.lines().count() >= monitored.len() {
-                parse_systemctl_is_active(&monitored, &stdout)
-            } else {
-                Vec::new()
-            }
-        }
-        Err(_) => Vec::new(),
-    };
-
-    let failed_units = match Command::new("systemctl")
-        .args(["--failed", "--no-legend", "--plain"])
-        .output()
-    {
-        Ok(out) if out.status.success() => {
-            parse_failed_units(&String::from_utf8_lossy(&out.stdout))
-        }
-        _ => Vec::new(),
-    };
+    let services = query_systemd_unit_states(&monitored);
+    let failed_units = query_failed_systemd_units().unwrap_or_default();
 
     let mut warnings = Vec::new();
     if !failed_units.is_empty() {

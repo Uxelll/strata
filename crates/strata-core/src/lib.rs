@@ -9,6 +9,7 @@ pub mod hardware;
 pub mod installer;
 pub mod json;
 pub mod lock;
+pub mod nix_log;
 pub mod schema;
 pub mod state;
 

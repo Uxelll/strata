@@ -1118,7 +1118,7 @@ impl StrataApp {
                                 Some(plan_detail),
                                 "Erase Drive & Install",
                                 true,
-                                ConfirmAction::ExecuteInstall { wiz },
+                                ConfirmAction::ExecuteInstall { wiz: Box::new(wiz) },
                                 cx,
                             );
                         }),

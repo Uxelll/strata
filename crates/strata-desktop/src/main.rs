@@ -29,7 +29,7 @@ fn main() {
         let preflight = run_preflight(&cfg);
         let diag = run_diagnostics(&cfg, false, false);
         for t in theme_catalogue() {
-            let tokens = tokens_for_theme(get_theme(&t.id));
+            let tokens = tokens_for_theme(get_theme(t.id));
             assert!(tokens.bg.a > 0.0 && tokens.fg.a > 0.0 && tokens.primary.a > 0.0);
         }
         println!(
