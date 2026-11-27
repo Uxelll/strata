@@ -283,12 +283,15 @@ impl StrataApp {
                         } else {
                             inset_box(&t)
                         };
-                        card.w(px(360.0))
-                            .flex_grow()
+                        card.flex_1()
+                            .min_w(px(290.0))
                             .child(
                                 div()
+                                    .w_full()
+                                    .min_w_0()
                                     .flex()
                                     .flex_row()
+                                    .flex_wrap()
                                     .items_center()
                                     .justify_between()
                                     .gap(px(8.0))
@@ -303,6 +306,7 @@ impl StrataApp {
                                         div()
                                             .flex()
                                             .flex_row()
+                                            .flex_wrap()
                                             .gap(px(6.0))
                                             .child(code_pill(p.scheduler, &t))
                                             .when(p.active, |d| {
@@ -310,7 +314,7 @@ impl StrataApp {
                                             }),
                                     ),
                             )
-                            .child(div().text_size(px(12.0)).text_color(t.fg_muted).child(p.summary))
+                            .child(div().w_full().min_w_0().text_size(px(12.0)).line_height(px(17.0)).text_color(t.fg_muted).child(p.summary))
                             .child(
                                 div()
                                     .flex()
@@ -563,11 +567,14 @@ impl StrataApp {
                         .child(
                             div()
                                 .flex_1()
+                                .min_w(px(220.0))
                                 .flex()
                                 .flex_col()
                                 .gap(px(4.0))
                                 .child(
                                     div()
+                                        .w_full()
+                                        .min_w_0()
                                         .flex()
                                         .flex_row()
                                         .flex_wrap()
@@ -591,10 +598,12 @@ impl StrataApp {
                                             d.child(badge("NEEDS DESKTOP", BadgeTone::Warn, &t))
                                         }),
                                 )
-                                .child(div().text_size(px(12.0)).text_color(t.fg_muted).child(f.description))
+                                .child(div().w_full().min_w_0().text_size(px(12.0)).line_height(px(17.0)).text_color(t.fg_muted).child(f.description))
                                 .when(!impacts.is_empty(), |d| {
                                     d.child(
                                         div()
+                                            .w_full()
+                                            .min_w_0()
                                             .font_family("JetBrains Mono")
                                             .text_size(px(11.0))
                                             .text_color(t.fg_muted)

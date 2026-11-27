@@ -2,8 +2,10 @@
 //!
 //! Centralizes typography, spacing, border radiuses, surfaces, dual-polarity theme
 //! tokens, badges, cards, switches, checkboxes, number steppers, dropdowns, tabs,
-//! progress bars, empty/loading/error states, and modal overlays so workspace pages
-//! stay purely declarative and free of duplicated component styling.
+//! progress bars, empty/loading/error states, and modal overlays.
+//!
+//! All flex containers enforce `min_w_0()` and overflow guards so text wraps cleanly
+//! inside cards and never bleeds past container or window boundaries at any resolution.
 
 use crate::theme::{DesignTokens, R_LG, R_MD, R_SM, SP_LG, SP_MD, SP_SM, SP_XS};
 use gpui::{
@@ -49,7 +51,7 @@ pub fn btn(
     t: &DesignTokens,
 ) -> Stateful<Div> {
     let (bg, fg, border, hover_bg) = match variant {
-        BtnVariant::Primary => (t.primary, t.fg_on_primary, t.primary, t.primary_hover),
+        BtnVariant::Primary => (t.primary, t.fg_on_primary, t.primary, t.primary_solid_hover),
         BtnVariant::Tonal => (t.primary_soft, t.primary, t.primary_border, t.primary_hover),
         BtnVariant::Danger => (t.err_bg, t.err_fg, t.err_border, t.active_wash),
         BtnVariant::Secondary => (t.surface_alt, t.fg, t.hairline_strong, t.hover_wash),
@@ -61,11 +63,13 @@ pub fn btn(
     let mut d = div()
         .id(ElementId::Name(id.into()))
         .flex()
+        .flex_shrink_0()
         .items_center()
         .justify_center()
-        .px(px(if is_chip { 11.0 } else { 12.0 }))
-        .py(px(if is_chip { 4.0 } else { 5.5 }))
-        .min_h(px(if is_chip { 26.0 } else { 30.0 }))
+        .whitespace_nowrap()
+        .px(px(if is_chip { 11.0 } else { 13.0 }))
+        .py(px(if is_chip { 4.5 } else { 6.0 }))
+        .min_h(px(if is_chip { 26.0 } else { 31.0 }))
         .rounded(px(if is_chip { 999.0 } else { R_MD }))
         .bg(bg)
         .border_1()
@@ -95,6 +99,7 @@ pub fn icon_btn(
     div()
         .id(ElementId::Name(id.into()))
         .flex()
+        .flex_shrink_0()
         .items_center()
         .justify_center()
         .size(px(28.0))
@@ -116,6 +121,8 @@ pub fn icon_btn(
 pub fn panel(t: &DesignTokens) -> Div {
     div()
         .w_full()
+        .min_w_0()
+        .overflow_hidden()
         .flex()
         .flex_col()
         .gap(px(SP_MD))
@@ -129,6 +136,8 @@ pub fn panel(t: &DesignTokens) -> Div {
 pub fn panel_active(t: &DesignTokens) -> Div {
     div()
         .w_full()
+        .min_w_0()
+        .overflow_hidden()
         .flex()
         .flex_col()
         .gap(px(SP_MD))
@@ -142,6 +151,8 @@ pub fn panel_active(t: &DesignTokens) -> Div {
 pub fn inset_box(t: &DesignTokens) -> Div {
     div()
         .w_full()
+        .min_w_0()
+        .overflow_hidden()
         .flex()
         .flex_col()
         .gap(px(6.0))
@@ -156,8 +167,11 @@ pub fn inset_box(t: &DesignTokens) -> Div {
 pub fn list_row(t: &DesignTokens) -> Div {
     div()
         .w_full()
+        .min_w_0()
+        .overflow_hidden()
         .flex()
         .flex_row()
+        .flex_wrap()
         .items_center()
         .justify_between()
         .gap(px(10.0))
@@ -186,11 +200,13 @@ pub fn callout(
 
     div()
         .w_full()
+        .min_w_0()
+        .overflow_hidden()
         .flex()
         .flex_col()
         .gap(px(SP_XS))
         .px(px(SP_MD))
-        .py(px(10.0))
+        .py(px(11.0))
         .rounded(px(8.0))
         .bg(bg)
         .border_1()
@@ -198,13 +214,17 @@ pub fn callout(
         .child(
             div()
                 .w_full()
+                .min_w_0()
                 .flex()
                 .flex_row()
+                .flex_wrap()
                 .items_center()
                 .justify_between()
                 .gap(px(SP_SM))
                 .child(
                     div()
+                        .flex_1()
+                        .min_w(px(180.0))
                         .text_size(px(12.5))
                         .font_weight(gpui::FontWeight::BOLD)
                         .text_color(fg)
@@ -214,7 +234,10 @@ pub fn callout(
         )
         .child(
             div()
+                .w_full()
+                .min_w_0()
                 .text_size(px(12.0))
+                .line_height(px(18.0))
                 .text_color(t.fg)
                 .child(body.into()),
         )
@@ -229,6 +252,8 @@ pub fn badge(label: impl Into<SharedString>, tone: BadgeTone, t: &DesignTokens) 
         BadgeTone::Muted => (t.surface_alt, t.fg_muted, t.hairline),
     };
     div()
+        .flex_shrink_0()
+        .whitespace_nowrap()
         .px(px(8.0))
         .py(px(2.0))
         .rounded(px(999.0))
@@ -243,6 +268,9 @@ pub fn badge(label: impl Into<SharedString>, tone: BadgeTone, t: &DesignTokens) 
 
 pub fn code_pill(text: impl Into<SharedString>, t: &DesignTokens) -> Div {
     div()
+        .max_w_full()
+        .min_w_0()
+        .overflow_hidden()
         .px(px(8.0))
         .py(px(2.5))
         .rounded(px(R_SM))
@@ -263,6 +291,7 @@ pub fn page_header(
 ) -> Div {
     div()
         .w_full()
+        .min_w_0()
         .flex()
         .flex_row()
         .flex_wrap()
@@ -274,11 +303,15 @@ pub fn page_header(
         .border_color(t.hairline)
         .child(
             div()
+                .flex_1()
+                .min_w(px(240.0))
                 .flex()
                 .flex_col()
-                .gap(px(3.0))
+                .gap(px(4.0))
                 .child(
                     div()
+                        .w_full()
+                        .min_w_0()
                         .text_size(px(20.0))
                         .font_weight(gpui::FontWeight::BOLD)
                         .text_color(t.fg)
@@ -286,7 +319,10 @@ pub fn page_header(
                 )
                 .child(
                     div()
+                        .w_full()
+                        .min_w_0()
                         .text_size(px(12.5))
+                        .line_height(px(18.0))
                         .text_color(t.fg_muted)
                         .child(subtitle.into()),
                 ),
@@ -302,6 +338,7 @@ pub fn section_header(
 ) -> Div {
     div()
         .w_full()
+        .min_w_0()
         .flex()
         .flex_row()
         .flex_wrap()
@@ -310,11 +347,15 @@ pub fn section_header(
         .gap(px(SP_SM))
         .child(
             div()
+                .flex_1()
+                .min_w(px(200.0))
                 .flex()
                 .flex_col()
                 .gap(px(2.0))
                 .child(
                     div()
+                        .w_full()
+                        .min_w_0()
                         .text_size(px(13.5))
                         .font_weight(gpui::FontWeight::BOLD)
                         .text_color(t.fg)
@@ -322,7 +363,10 @@ pub fn section_header(
                 )
                 .children(subtitle.map(|s| {
                     div()
+                        .w_full()
+                        .min_w_0()
                         .text_size(px(11.5))
+                        .line_height(px(16.0))
                         .text_color(t.fg_muted)
                         .child(s.to_string())
                 })),
@@ -332,6 +376,8 @@ pub fn section_header(
 
 pub fn eyebrow(text: impl Into<SharedString>, t: &DesignTokens) -> Div {
     div()
+        .w_full()
+        .min_w_0()
         .text_size(px(10.0))
         .font_weight(gpui::FontWeight::BOLD)
         .text_color(t.fg_muted)
@@ -355,51 +401,76 @@ pub fn metric_tile(
 
     div()
         .flex_1()
-        .min_w(px(160.0))
+        .min_w(px(165.0))
+        .overflow_hidden()
         .flex()
         .flex_col()
-        .gap(px(5.0))
-        .p(px(13.0))
         .rounded(px(8.0))
         .bg(t.panel_bg)
         .border_1()
         .border_color(t.hairline)
-        .border_t_2()
-        .border_color(top_accent)
-        .child(eyebrow(label, t))
+        .child(div().w_full().h(px(3.0)).bg(top_accent))
         .child(
             div()
-                .text_size(px(18.0))
-                .font_weight(gpui::FontWeight::BOLD)
-                .text_color(t.fg)
-                .child(value.into()),
-        )
-        .child(
-            div()
-                .text_size(px(11.5))
-                .text_color(t.fg_muted)
-                .child(sub.into()),
+                .w_full()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(4.0))
+                .p(px(12.0))
+                .child(eyebrow(label, t))
+                .child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .text_size(px(17.0))
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .text_color(t.fg)
+                        .child(value.into()),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .text_size(px(11.5))
+                        .line_height(px(16.0))
+                        .text_color(t.fg_muted)
+                        .child(sub.into()),
+                ),
         )
 }
 
 pub fn kv_row(label: impl Into<SharedString>, control: AnyElement, t: &DesignTokens) -> Div {
     div()
         .w_full()
+        .min_w_0()
         .flex()
         .flex_row()
+        .flex_wrap()
         .items_center()
         .justify_between()
-        .gap(px(SP_MD))
+        .gap(px(SP_SM))
         .min_h(px(32.0))
         .child(
             div()
-                .w(px(195.0))
+                .w(px(175.0))
                 .flex_shrink_0()
                 .text_size(px(12.5))
                 .text_color(t.fg_muted)
                 .child(label.into()),
         )
-        .child(div().flex_1().flex().justify_end().child(control))
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(170.0))
+                .overflow_hidden()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .justify_end()
+                .child(control),
+        )
 }
 
 pub fn progress_bar(fraction: f32, pct_override_tone: Option<u8>, t: &DesignTokens) -> Div {
@@ -411,7 +482,7 @@ pub fn progress_bar(fraction: f32, pct_override_tone: Option<u8>, t: &DesignToke
     };
     div()
         .w_full()
-        .h(px(7.0))
+        .h(px(8.0))
         .rounded(px(999.0))
         .bg(t.surface_alt)
         .overflow_hidden()
@@ -439,6 +510,7 @@ where
 
     div()
         .id(ElementId::Name(id.into()))
+        .flex_shrink_0()
         .w(px(40.0))
         .h(px(22.0))
         .p(px(2.0))
@@ -465,8 +537,11 @@ pub fn checkbox<F>(
 where
     F: Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
 {
+    let lbl: SharedString = label.into();
+    let has_label = !lbl.is_empty();
     div()
         .id(ElementId::Name(id.into()))
+        .min_w_0()
         .flex()
         .flex_row()
         .items_center()
@@ -475,6 +550,7 @@ where
         .on_click(on_toggle)
         .child(
             div()
+                .flex_shrink_0()
                 .size(px(16.0))
                 .rounded(px(R_SM))
                 .bg(if checked { t.primary } else { t.inset_bg })
@@ -488,12 +564,17 @@ where
                 .font_weight(gpui::FontWeight::BOLD)
                 .child(if checked { "✓" } else { "" }),
         )
-        .child(
-            div()
-                .text_size(px(12.5))
-                .text_color(t.fg)
-                .child(label.into()),
-        )
+        .when(has_label, |d| {
+            d.child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(px(12.5))
+                    .line_height(px(17.0))
+                    .text_color(t.fg)
+                    .child(lbl),
+            )
+        })
 }
 
 pub fn number_stepper<FD, FI>(
@@ -515,6 +596,7 @@ where
     };
     div()
         .flex()
+        .flex_shrink_0()
         .flex_row()
         .items_center()
         .gap(px(6.0))
@@ -544,6 +626,7 @@ where
 {
     let id_base: SharedString = id.into();
     div()
+        .min_w_0()
         .flex()
         .flex_row()
         .flex_wrap()
@@ -574,6 +657,8 @@ pub fn empty_state(
 ) -> Div {
     div()
         .w_full()
+        .min_w_0()
+        .overflow_hidden()
         .flex()
         .flex_col()
         .items_center()
@@ -587,6 +672,9 @@ pub fn empty_state(
         .border_color(t.hairline_strong)
         .child(
             div()
+                .w_full()
+                .min_w_0()
+                .text_center()
                 .text_size(px(13.0))
                 .font_weight(gpui::FontWeight::BOLD)
                 .text_color(t.fg)
@@ -594,7 +682,10 @@ pub fn empty_state(
         )
         .child(
             div()
+                .w_full()
+                .min_w_0()
                 .text_size(px(12.0))
+                .line_height(px(17.0))
                 .text_color(t.fg_muted)
                 .text_center()
                 .child(detail.into()),
@@ -604,6 +695,8 @@ pub fn empty_state(
 pub fn loading_state(msg: impl Into<SharedString>, t: &DesignTokens) -> Div {
     div()
         .w_full()
+        .min_w_0()
+        .overflow_hidden()
         .flex()
         .flex_row()
         .items_center()
@@ -616,6 +709,8 @@ pub fn loading_state(msg: impl Into<SharedString>, t: &DesignTokens) -> Div {
         .child(badge("WORKING", BadgeTone::Info, t))
         .child(
             div()
+                .flex_1()
+                .min_w_0()
                 .text_size(px(12.0))
                 .text_color(t.fg)
                 .child(msg.into()),
@@ -625,13 +720,14 @@ pub fn loading_state(msg: impl Into<SharedString>, t: &DesignTokens) -> Div {
 pub fn split_two_col(left: AnyElement, right: AnyElement) -> Div {
     div()
         .w_full()
+        .min_w_0()
         .flex()
         .flex_row()
         .flex_wrap()
         .items_start()
         .gap(px(SP_LG))
-        .child(div().flex_1().min_w(px(340.0)).child(left))
-        .child(div().flex_1().min_w(px(340.0)).child(right))
+        .child(div().flex_1().min_w(px(320.0)).overflow_hidden().child(left))
+        .child(div().flex_1().min_w(px(320.0)).overflow_hidden().child(right))
 }
 
 pub fn modal_shell(
@@ -646,6 +742,7 @@ pub fn modal_shell(
         .w(px(width_px))
         .max_w_full()
         .max_h(px(680.0))
+        .overflow_hidden()
         .flex()
         .flex_col()
         .gap(px(SP_MD))
@@ -658,6 +755,7 @@ pub fn modal_shell(
         .child(
             div()
                 .w_full()
+                .min_w_0()
                 .flex()
                 .flex_col()
                 .gap(px(3.0))
@@ -666,6 +764,8 @@ pub fn modal_shell(
                 .border_color(t.hairline)
                 .child(
                     div()
+                        .w_full()
+                        .min_w_0()
                         .text_size(px(16.0))
                         .font_weight(gpui::FontWeight::BOLD)
                         .text_color(t.fg)
@@ -673,20 +773,24 @@ pub fn modal_shell(
                 )
                 .children(subtitle.map(|s| {
                     div()
+                        .w_full()
+                        .min_w_0()
                         .text_size(px(12.0))
                         .text_color(t.fg_muted)
                         .child(s.to_string())
                 })),
         )
-        .child(div().flex_1().overflow_hidden().child(body))
+        .child(div().flex_1().min_w_0().w_full().overflow_hidden().child(body))
         .child(
             div()
                 .w_full()
+                .min_w_0()
                 .pt(px(10.0))
                 .border_t_1()
                 .border_color(t.hairline)
                 .flex()
                 .flex_row()
+                .flex_wrap()
                 .justify_end()
                 .gap(px(SP_SM))
                 .child(footer),

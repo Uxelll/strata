@@ -337,6 +337,8 @@ impl StrataApp {
                     .child(eyebrow("TARGET DESTINATION PREVIEW", &t))
                     .child(
                         div()
+                            .w_full()
+                            .min_w_0()
                             .font_family("JetBrains Mono")
                             .text_size(px(11.5))
                             .text_color(t.fg)

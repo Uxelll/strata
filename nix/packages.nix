@@ -144,6 +144,10 @@ POLICY
 
     cargoBuildFlags = [ "-p" "strata-desktop" ];
     cargoTestFlags = [ "-p" "strata-desktop" ];
+    # Skip compiling the GPUI test binary during normal package installation (`install.sh` /
+    # `nixos-install`) to cut release build time nearly in half. Full unit tests still execute
+    # via `checks.${system}.app` (`strataDesktopCheck`) and `cargo test --workspace`.
+    doCheck = false;
 
     nativeBuildInputs = [
       pkgs.pkg-config

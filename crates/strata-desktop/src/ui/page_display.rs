@@ -257,7 +257,7 @@ impl StrataApp {
             ))
             .child(mons_body);
 
-        let left_col = div().flex().flex_col().gap(px(14.0)).child(prefs_panel).child(list_panel);
+        let left_col = div().w_full().min_w_0().flex().flex_col().gap(px(14.0)).child(prefs_panel).child(list_panel);
 
         // Right Column: Detected Kernel DRM Connectors + Monitor Output Editor
         let det_body: AnyElement = if self.display.detected_outputs.is_empty() {
@@ -406,7 +406,7 @@ impl StrataApp {
             .child(kv_row("VRR Policy", vrr_sel, &t))
             .child(kv_row("Rotation", rot_sel, &t));
 
-        let right_col = div().flex().flex_col().gap(px(14.0)).child(det_panel).child(edit_panel);
+        let right_col = div().w_full().min_w_0().flex().flex_col().gap(px(14.0)).child(det_panel).child(edit_panel);
 
         div()
             .w_full()

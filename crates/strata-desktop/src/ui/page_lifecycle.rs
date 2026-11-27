@@ -125,11 +125,14 @@ impl StrataApp {
                         .child(
                             div()
                                 .flex_1()
+                                .min_w(px(200.0))
                                 .flex()
                                 .flex_col()
                                 .gap(px(3.0))
                                 .child(
                                     div()
+                                        .w_full()
+                                        .min_w_0()
                                         .flex()
                                         .flex_row()
                                         .flex_wrap()
@@ -156,6 +159,9 @@ impl StrataApp {
                                 )
                                 .child(
                                     div()
+                                        .w_full()
+                                        .min_w_0()
+                                        .overflow_hidden()
                                         .font_family("JetBrains Mono")
                                         .text_size(px(11.0))
                                         .text_color(t.fg_muted)
@@ -310,8 +316,11 @@ impl StrataApp {
                 d.child(
                     list_row(&t).child(
                         div()
+                            .flex_1()
+                            .min_w_0()
                             .flex()
                             .flex_row()
+                            .flex_wrap()
                             .items_center()
                             .gap(px(8.0))
                             .child(badge("NIX STORE", BadgeTone::Info, &t))
@@ -324,7 +333,7 @@ impl StrataApp {
                                 },
                                 &t,
                             ))
-                            .child(div().text_size(px(11.5)).text_color(t.fg_muted).child(
+                            .child(div().flex_1().min_w(px(150.0)).text_size(px(11.5)).text_color(t.fg_muted).child(
                                 format!(
                                     "{:.1} GiB used of {:.1} GiB ({:.1} GiB free)",
                                     nix_m.used_gib, nix_m.total_gib, nix_m.avail_gib
@@ -436,8 +445,10 @@ impl StrataApp {
             .child(
                 div()
                     .w_full()
+                    .min_w_0()
                     .flex()
                     .flex_row()
+                    .flex_wrap()
                     .items_center()
                     .justify_between()
                     .gap(px(10.0))
@@ -489,6 +500,8 @@ impl StrataApp {
             );
 
         let right_col = div()
+            .w_full()
+            .min_w_0()
             .flex()
             .flex_col()
             .gap(px(14.0))

@@ -63,6 +63,7 @@ pub struct DesignTokens {
     pub hover_wash: Hsla,
     pub active_wash: Hsla,
     pub primary: Hsla,
+    pub primary_solid_hover: Hsla,
     pub primary_soft: Hsla,
     pub primary_hover: Hsla,
     pub primary_border: Hsla,
@@ -170,6 +171,16 @@ pub fn tokens_for_theme(meta: &ThemeMeta) -> DesignTokens {
     let fg_muted = hex_color(meta.muted);
     let fg_on_primary = bg;
     let primary = hex_color(meta.primary);
+    let primary_solid_hover = hsla(
+        primary.h,
+        primary.s,
+        if is_light {
+            (primary.l - 0.06).clamp(0.15, 0.90)
+        } else {
+            (primary.l + 0.07).clamp(0.20, 0.88)
+        },
+        1.0,
+    );
 
     DesignTokens {
         is_light,
@@ -190,6 +201,7 @@ pub fn tokens_for_theme(meta: &ThemeMeta) -> DesignTokens {
         hover_wash: hex_alpha(meta.fg0, if is_light { 0.05 } else { 0.07 }),
         active_wash: hex_alpha(meta.fg0, if is_light { 0.09 } else { 0.12 }),
         primary,
+        primary_solid_hover,
         primary_soft: hex_alpha(meta.primary, if is_light { 0.10 } else { 0.14 }),
         primary_hover: hex_alpha(meta.primary, if is_light { 0.17 } else { 0.22 }),
         primary_border: hex_alpha(meta.primary, if is_light { 0.38 } else { 0.44 }),

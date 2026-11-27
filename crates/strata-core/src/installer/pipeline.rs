@@ -17,7 +17,7 @@ use std::io::{BufRead, BufReader, BufWriter, Read, Write};
 use std::os::unix::fs::{chown, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const INSTALL_LOG_PATH: &str = "/tmp/strata-install.log";
 const O_NOFOLLOW: i32 = 0x20000;
@@ -404,6 +404,70 @@ fn append_install_log(line: &str) {
     logger.flush();
 }
 
+fn parse_install_milestone(
+    trimmed: &str,
+    copied_count: &mut usize,
+    built_count: &mut usize,
+    stage_floor_pct: &mut usize,
+    base_pct: usize,
+    max_pct: usize,
+    elapsed_secs: u64,
+) -> Option<String> {
+    let span = max_pct.saturating_sub(base_pct);
+    let bump = |floor: &mut usize, frac_num: usize, frac_den: usize| {
+        let target = base_pct + (span * frac_num) / frac_den;
+        if target > *floor {
+            *floor = target.min(max_pct);
+        }
+    };
+
+    if let Some(rest) = trimmed.strip_prefix("copying path '") {
+        *copied_count += 1;
+        let pkg = rest
+            .split('\'')
+            .next()
+            .and_then(|s| s.rsplit('/').next())
+            .unwrap_or("store path");
+        bump(stage_floor_pct, 1, 10);
+        Some(format!("Copying {} ({} paths copied)", pkg, *copied_count))
+    } else if let Some(rest) = trimmed.strip_prefix("building '") {
+        *built_count += 1;
+        let drv = rest
+            .split('\'')
+            .next()
+            .and_then(|s| s.rsplit('/').next())
+            .unwrap_or("derivation");
+        bump(stage_floor_pct, 5, 10);
+        Some(format!("Building {} ({} built)", drv, *built_count))
+    } else if trimmed.starts_with("downloading '") || trimmed.starts_with("fetching ") {
+        bump(stage_floor_pct, 1, 10);
+        Some(format!("Fetching binary substitutes ({}s elapsed)", elapsed_secs))
+    } else if trimmed.starts_with("building the flake") || trimmed.starts_with("evaluating ") {
+        Some(format!("Evaluating StrataOS flake configuration ({}s elapsed)", elapsed_secs))
+    } else if trimmed.contains("Created EFI boot entry") {
+        bump(stage_floor_pct, 95, 100);
+        Some(format!("EFI bootloader registered: {}", trimmed))
+    } else if trimmed.contains("installing the boot loader")
+        || trimmed.contains("systemd-boot")
+        || trimmed.contains("updating systemd-boot")
+        || trimmed.contains("Copied \"/nix/store/")
+    {
+        bump(stage_floor_pct, 88, 100);
+        Some("Installing systemd-boot EFI bootloader entries".to_string())
+    } else if trimmed.contains("installation finished!") {
+        bump(stage_floor_pct, 99, 100);
+        Some("nixos-install completed successfully; finalizing target...".to_string())
+    } else if trimmed.contains("setting up /etc") {
+        bump(stage_floor_pct, 82, 100);
+        Some("Activating stateless /etc & /persist layout".to_string())
+    } else if trimmed.contains("Formatting") || trimmed.contains("mkfs.") || trimmed.contains("btrfs") {
+        bump(stage_floor_pct, 4, 10);
+        Some("Formatting GPT partitions & Btrfs subvolumes".to_string())
+    } else {
+        None
+    }
+}
+
 fn run_logged_command_with_progress(
     cmd: &mut Command,
     phase_label: &str,
@@ -411,7 +475,9 @@ fn run_logged_command_with_progress(
     max_pct: usize,
     on_progress: &mut dyn FnMut(ProgressEvent),
 ) -> Result<(), (i32, Vec<String>)> {
-    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     let mut logger = BufferedInstallLogger::open();
     let mut child = cmd.spawn().map_err(|e| {
         let msg = format!("failed to spawn {}: {}", phase_label, e);
@@ -429,7 +495,9 @@ fn run_logged_command_with_progress(
         std::thread::spawn(move || {
             let reader = BufReader::new(out);
             for l in reader.lines().map_while(Result::ok) {
-                let _ = tx_out.send(l);
+                if tx_out.send(l).is_err() {
+                    break;
+                }
             }
         });
     }
@@ -438,7 +506,9 @@ fn run_logged_command_with_progress(
         std::thread::spawn(move || {
             let reader = BufReader::new(err);
             for l in reader.lines().map_while(Result::ok) {
-                let _ = tx_err.send(l);
+                if tx_err.send(l).is_err() {
+                    break;
+                }
             }
         });
     }
@@ -448,10 +518,24 @@ fn run_logged_command_with_progress(
     let mut line_count: usize = 0;
     let mut copied_count: usize = 0;
     let mut built_count: usize = 0;
+    let mut stage_floor_pct: usize = base_pct;
+    let mut last_detail = format!("Running {}...", phase_label);
     let start = Instant::now();
+    let mut last_emit = Instant::now();
+    let mut exit_status: Option<std::process::ExitStatus> = None;
+    let mut exited_at: Option<Instant> = None;
 
-    for line in rx {
-        line_count += 1;
+    let handle_line = |line: String,
+                       logger: &mut BufferedInstallLogger,
+                       recent_lines: &mut VecDeque<String>,
+                       line_count: &mut usize,
+                       copied_count: &mut usize,
+                       built_count: &mut usize,
+                       stage_floor_pct: &mut usize,
+                       last_detail: &mut String,
+                       last_emit: &mut Instant,
+                       emit: &mut dyn FnMut(ProgressEvent)| {
+        *line_count += 1;
         logger.write_line(&line);
         if recent_lines.len() >= 60 {
             recent_lines.pop_front();
@@ -459,61 +543,122 @@ fn run_logged_command_with_progress(
         recent_lines.push_back(line.clone());
 
         let trimmed = line.trim();
-        let milestone = if let Some(rest) = trimmed.strip_prefix("copying path '") {
-            copied_count += 1;
-            let pkg = rest
-                .split('\'')
-                .next()
-                .and_then(|s| s.rsplit('/').next())
-                .unwrap_or("store path");
-            Some(format!("Copying {} ({} paths copied)", pkg, copied_count))
-        } else if let Some(rest) = trimmed.strip_prefix("building '") {
-            built_count += 1;
-            let drv = rest
-                .split('\'')
-                .next()
-                .and_then(|s| s.rsplit('/').next())
-                .unwrap_or("derivation");
-            Some(format!("Building {} ({} built)", drv, built_count))
-        } else if trimmed.starts_with("downloading '") || trimmed.starts_with("fetching ") {
-            Some(format!("Fetching binary substitutes ({}s elapsed)", start.elapsed().as_secs()))
-        } else if trimmed.contains("installing the boot loader") || trimmed.contains("systemd-boot") {
+        let milestone = parse_install_milestone(
+            trimmed,
+            copied_count,
+            built_count,
+            stage_floor_pct,
+            base_pct,
+            max_pct,
+            start.elapsed().as_secs(),
+        );
+        if milestone.is_some() {
             logger.flush();
-            Some("Installing systemd-boot EFI bootloader entries".to_string())
-        } else if trimmed.contains("setting up /etc") {
-            logger.flush();
-            Some("Activating stateless /etc & /persist layout".to_string())
-        } else if trimmed.contains("Formatting") || trimmed.contains("mkfs.") || trimmed.contains("btrfs") {
-            logger.flush();
-            Some("Formatting GPT partitions & Btrfs subvolumes".to_string())
-        } else {
-            None
-        };
+        }
 
         let span = max_pct.saturating_sub(base_pct);
-        let pct = base_pct + ((line_count.min(4000) * span) / 4000).min(span);
+        // Smooth asymptotic curve based on copied/built/lines, anchored by real milestones.
+        let activity = (*copied_count * 2) + (*built_count * 8) + (*line_count / 4);
+        let curve_pct = base_pct + ((activity * span) / (activity + 350).max(1)).min(span.saturating_sub(1));
+        let pct = curve_pct.max(*stage_floor_pct).min(max_pct);
+
         let detail = milestone.unwrap_or_else(|| {
-            format!(
-                "{} lines · {} copied · {}s elapsed",
-                line_count,
-                copied_count,
-                start.elapsed().as_secs()
-            )
+            if *copied_count > 0 || *built_count > 0 {
+                format!(
+                    "{} copied · {} built · {}s elapsed",
+                    *copied_count,
+                    *built_count,
+                    start.elapsed().as_secs()
+                )
+            } else {
+                format!(
+                    "{} log lines · {}s elapsed",
+                    *line_count,
+                    start.elapsed().as_secs()
+                )
+            }
         });
-        on_progress(ProgressEvent {
+        *last_detail = detail.clone();
+        *last_emit = Instant::now();
+        emit(ProgressEvent {
             percent: pct,
             phase: phase_label.to_string(),
             detail,
             log_line: Some(line),
         });
+    };
+
+    loop {
+        match rx.recv_timeout(Duration::from_millis(200)) {
+            Ok(line) => {
+                handle_line(
+                    line,
+                    &mut logger,
+                    &mut recent_lines,
+                    &mut line_count,
+                    &mut copied_count,
+                    &mut built_count,
+                    &mut stage_floor_pct,
+                    &mut last_detail,
+                    &mut last_emit,
+                    on_progress,
+                );
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                if exit_status.is_none() {
+                    if let Ok(Some(st)) = child.try_wait() {
+                        exit_status = Some(st);
+                        exited_at = Some(Instant::now());
+                    }
+                }
+                if let Some(ex_at) = exited_at {
+                    // Drain any remaining buffered lines for up to 500ms after child exits,
+                    // then break even if a background grandchild inherited stdout/stderr FDs.
+                    if ex_at.elapsed() >= Duration::from_millis(500) {
+                        while let Ok(line) = rx.try_recv() {
+                            handle_line(
+                                line,
+                                &mut logger,
+                                &mut recent_lines,
+                                &mut line_count,
+                                &mut copied_count,
+                                &mut built_count,
+                                &mut stage_floor_pct,
+                                &mut last_detail,
+                                &mut last_emit,
+                                on_progress,
+                            );
+                        }
+                        break;
+                    }
+                } else if last_emit.elapsed() >= Duration::from_secs(2) {
+                    let span = max_pct.saturating_sub(base_pct);
+                    let activity = (copied_count * 2) + (built_count * 8) + (line_count / 4);
+                    let curve_pct = base_pct
+                        + ((activity * span) / (activity + 350).max(1)).min(span.saturating_sub(1));
+                    let pct = curve_pct.max(stage_floor_pct).min(max_pct);
+                    last_emit = Instant::now();
+                    on_progress(ProgressEvent {
+                        percent: pct,
+                        phase: phase_label.to_string(),
+                        detail: format!("{} ({}s elapsed)", last_detail, start.elapsed().as_secs()),
+                        log_line: None,
+                    });
+                }
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+        }
     }
 
-    let status = child.wait().map_err(|e| {
-        let msg = format!("failed waiting for {}: {}", phase_label, e);
-        logger.write_line(&msg);
-        logger.flush();
-        (1, recent_lines.iter().cloned().collect::<Vec<_>>())
-    })?;
+    let status = match exit_status {
+        Some(st) => st,
+        None => child.wait().map_err(|e| {
+            let msg = format!("failed waiting for {}: {}", phase_label, e);
+            logger.write_line(&msg);
+            logger.flush();
+            (1, recent_lines.iter().cloned().collect::<Vec<_>>())
+        })?,
+    };
     logger.flush();
 
     if status.success() {
@@ -528,6 +673,185 @@ fn run_logged_command_with_progress(
         Err((
             status.code().unwrap_or(1),
             recent_lines.into_iter().collect(),
+        ))
+    }
+}
+
+/// Runs a command that prints a result path on stdout while streaming stderr progress lines live.
+fn run_capture_stdout_streaming_stderr(
+    cmd: &mut Command,
+    phase_label: &str,
+    base_pct: usize,
+    max_pct: usize,
+    on_progress: &mut dyn FnMut(ProgressEvent),
+) -> Result<String, (i32, Vec<String>)> {
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut logger = BufferedInstallLogger::open();
+    let mut child = cmd.spawn().map_err(|e| {
+        let msg = format!("failed to spawn {}: {}", phase_label, e);
+        logger.write_line(&msg);
+        logger.flush();
+        (1, vec![msg])
+    })?;
+
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let (tx, rx) = std::sync::mpsc::channel::<(bool, String)>();
+
+    if let Some(out) = stdout {
+        let tx_out = tx.clone();
+        std::thread::spawn(move || {
+            for l in BufReader::new(out).lines().map_while(Result::ok) {
+                if tx_out.send((true, l)).is_err() {
+                    break;
+                }
+            }
+        });
+    }
+    if let Some(err) = stderr {
+        let tx_err = tx.clone();
+        std::thread::spawn(move || {
+            for l in BufReader::new(err).lines().map_while(Result::ok) {
+                if tx_err.send((false, l)).is_err() {
+                    break;
+                }
+            }
+        });
+    }
+    drop(tx);
+
+    let mut stdout_lines: Vec<String> = Vec::new();
+    let mut recent_err: VecDeque<String> = VecDeque::with_capacity(64);
+    let mut line_count: usize = 0;
+    let start = Instant::now();
+    let mut last_emit = Instant::now();
+    let mut exit_status: Option<std::process::ExitStatus> = None;
+    let mut exited_at: Option<Instant> = None;
+
+    loop {
+        match rx.recv_timeout(Duration::from_millis(200)) {
+            Ok((is_out, line)) => {
+                if is_out {
+                    stdout_lines.push(line);
+                } else {
+                    line_count += 1;
+                    logger.write_line(&line);
+                    if recent_err.len() >= 60 {
+                        recent_err.pop_front();
+                    }
+                    recent_err.push_back(line.clone());
+                    let span = max_pct.saturating_sub(base_pct);
+                    let pct = base_pct + ((line_count * span) / (line_count + 80).max(1)).min(span);
+                    let detail = if line.trim().is_empty() {
+                        format!("Evaluating {} ({}s elapsed)", phase_label, start.elapsed().as_secs())
+                    } else {
+                        line.trim().chars().take(120).collect()
+                    };
+                    last_emit = Instant::now();
+                    on_progress(ProgressEvent {
+                        percent: pct,
+                        phase: phase_label.to_string(),
+                        detail,
+                        log_line: Some(line),
+                    });
+                }
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                if exit_status.is_none() {
+                    if let Ok(Some(st)) = child.try_wait() {
+                        exit_status = Some(st);
+                        exited_at = Some(Instant::now());
+                    }
+                }
+                if let Some(ex_at) = exited_at {
+                    if ex_at.elapsed() >= Duration::from_millis(400) {
+                        while let Ok((is_out, line)) = rx.try_recv() {
+                            if is_out {
+                                stdout_lines.push(line);
+                            } else {
+                                logger.write_line(&line);
+                                recent_err.push_back(line);
+                            }
+                        }
+                        break;
+                    }
+                } else if last_emit.elapsed() >= Duration::from_secs(2) {
+                    last_emit = Instant::now();
+                    on_progress(ProgressEvent {
+                        percent: base_pct,
+                        phase: phase_label.to_string(),
+                        detail: format!("Evaluating partition plan ({}s elapsed)...", start.elapsed().as_secs()),
+                        log_line: None,
+                    });
+                }
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+    }
+
+    let status = match exit_status {
+        Some(st) => st,
+        None => child
+            .wait()
+            .map_err(|e| (1, vec![format!("failed waiting for {}: {}", phase_label, e)]))?,
+    };
+    logger.flush();
+
+    if status.success() {
+        Ok(stdout_lines.join("\n").trim().to_string())
+    } else {
+        Err((status.code().unwrap_or(1), recent_err.into_iter().collect()))
+    }
+}
+
+/// Verifies essential post-install artifacts on the target mount root.
+pub fn verify_installed_target(target_root: &Path) -> Result<Vec<String>, String> {
+    let mut verified = Vec::new();
+    let mut missing = Vec::new();
+
+    let system_profile = target_root.join("nix/var/nix/profiles/system");
+    if fs::symlink_metadata(&system_profile).is_ok() {
+        verified.push("NixOS system profile (/nix/var/nix/profiles/system)".to_string());
+    } else {
+        missing.push(format!("Missing NixOS system profile at {}", system_profile.display()));
+    }
+
+    let manifest_file = target_root.join("persist/etc/nixos/manifest.json");
+    if manifest_file.is_file() {
+        verified.push("Declarative manifest (/persist/etc/nixos/manifest.json)".to_string());
+    } else {
+        missing.push(format!("Missing staged manifest at {}", manifest_file.display()));
+    }
+
+    let mid_file = target_root.join("persist/etc/machine-id");
+    let mid_ok = fs::read_to_string(&mid_file)
+        .map(|s| is_valid_machine_id_content(&s))
+        .unwrap_or(false);
+    if mid_ok {
+        verified.push("Persistent machine-id (/persist/etc/machine-id)".to_string());
+    } else {
+        missing.push(format!("Missing or invalid machine-id at {}", mid_file.display()));
+    }
+
+    let loader_conf = target_root.join("boot/loader/loader.conf");
+    let efi_dir = target_root.join("boot/EFI");
+    if loader_conf.is_file() || efi_dir.is_dir() {
+        verified.push("UEFI systemd-boot bootloader (/boot/loader)".to_string());
+    } else {
+        missing.push(format!(
+            "UEFI bootloader artifacts not found under {}/boot",
+            target_root.display()
+        ));
+    }
+
+    if missing.is_empty() {
+        Ok(verified)
+    } else {
+        Err(format!(
+            "Post-install verification detected incomplete target state:\n• {}",
+            missing.join("\n• ")
         ))
     }
 }
@@ -869,22 +1193,26 @@ pub fn execute_install_pipeline(
     build_cmd.arg(&disko_attr);
 
     let mut disko_done = false;
-    if let Ok(build_out) = build_cmd.output() {
-        if build_out.status.success() {
-            let script_path = String::from_utf8_lossy(&build_out.stdout).trim().to_string();
-            if !script_path.is_empty() && Path::new(&script_path).exists() {
-                let mut script_cmd = Command::new(&script_path);
-                if let Err((_, recent)) = run_logged_command_with_progress(
-                    &mut script_cmd,
-                    "Phase 2/5: Disko Partitioning",
-                    20,
-                    40,
-                    on_progress,
-                ) {
-                    return Err(format_install_diagnosis("Disko script", &recent, target_root));
-                }
-                disko_done = true;
+    if let Ok(script_path) = run_capture_stdout_streaming_stderr(
+        &mut build_cmd,
+        "Phase 2/5: Preparing Partition Plan",
+        16,
+        24,
+        on_progress,
+    ) {
+        let first_path = script_path.lines().next().unwrap_or("").trim();
+        if !first_path.is_empty() && Path::new(first_path).exists() {
+            let mut script_cmd = Command::new(first_path);
+            if let Err((_, recent)) = run_logged_command_with_progress(
+                &mut script_cmd,
+                "Phase 2/5: Disko Partitioning",
+                25,
+                42,
+                on_progress,
+            ) {
+                return Err(format_install_diagnosis("Disko script", &recent, target_root));
             }
+            disko_done = true;
         }
     }
 
@@ -902,8 +1230,8 @@ pub fn execute_install_pipeline(
         if let Err((_, recent)) = run_logged_command_with_progress(
             &mut disko_cmd,
             "Phase 2/5: Disko Partitioning",
-            20,
-            40,
+            25,
+            42,
             on_progress,
         ) {
             return Err(format_install_diagnosis("Disko partitioning", &recent, target_root));
@@ -972,17 +1300,17 @@ pub fn execute_install_pipeline(
     // Redirect Nix build scratch & cache off RAM-backed `/mnt` tmpfs onto Btrfs `/mnt/nix`.
     let disk_build_dir = prepare_disk_backed_build_dir(target_root);
 
-    let phase5_start = Instant::now();
+    let phase4_start = Instant::now();
     on_progress(ProgressEvent {
-        percent: 60,
-        phase: "Phase 5/5: nixos-install".into(),
+        percent: 58,
+        phase: "Phase 4/5: Installing NixOS & Bootloader".into(),
         detail: format!(
-            "Installing StrataOS closure (mid={}, {})",
+            "Installing StrataOS packages & systemd-boot EFI entries (mid={}, {})",
             &machine_id[..8],
             res_profile.summary
         ),
         log_line: Some(format!(
-            ":: Phase 5/5: Running nixos-install (mid={}, {}, build-dir={})...",
+            ":: Phase 4/5: Running nixos-install (mid={}, {}, build-dir={})...",
             machine_id,
             res_profile.summary,
             disk_build_dir
@@ -1002,11 +1330,16 @@ pub fn execute_install_pipeline(
             .arg(target_root)
             .args(["--flake", &flake_uri]);
         apply_nix_resource_args(&mut cmd, &res_profile, disk_build_dir.as_deref());
+        let phase_lbl = if attempt == 1 {
+            "Phase 4/5: Installing NixOS & Bootloader".to_string()
+        } else {
+            format!("Phase 4/5: Installing NixOS & Bootloader (attempt {}/3)", attempt)
+        };
         match run_logged_command_with_progress(
             &mut cmd,
-            &format!("Phase 5/5: nixos-install (attempt {}/3)", attempt),
+            &phase_lbl,
             60,
-            98,
+            95,
             on_progress,
         ) {
             Ok(()) => {
@@ -1018,7 +1351,7 @@ pub fn execute_install_pipeline(
                 if attempt < 3 && is_transient_network_failure(&last_err_lines) {
                     on_progress(ProgressEvent {
                         percent: 60,
-                        phase: "Phase 5/5: Retry".into(),
+                        phase: "Phase 4/5: Retrying Download".into(),
                         detail: format!("Transient network failure on attempt {}/3; retrying...", attempt),
                         log_line: Some(format!("warning: transient network error on attempt {}; retrying", attempt)),
                     });
@@ -1029,11 +1362,10 @@ pub fn execute_install_pipeline(
         }
     }
 
-    if let Some(ref bdir) = disk_build_dir {
-        cleanup_disk_build_dir(bdir);
-    }
-
     if !installed {
+        if let Some(ref bdir) = disk_build_dir {
+            cleanup_disk_build_dir(bdir);
+        }
         return Err(format_install_diagnosis(
             "nixos-install system closure & bootloader",
             &last_err_lines,
@@ -1043,6 +1375,29 @@ pub fn execute_install_pipeline(
 
     timings.push(StageTiming {
         stage: "nixos-install".into(),
+        elapsed_ms: phase4_start.elapsed().as_millis() as u64,
+    });
+
+    // Phase 5/5: Verification, scratch cleanup & log persistence
+    let phase5_start = Instant::now();
+    on_progress(ProgressEvent {
+        percent: 96,
+        phase: "Phase 5/5: Verification & Finalization".into(),
+        detail: "Verifying system profile, manifest, machine-id, and EFI bootloader...".into(),
+        log_line: Some(":: Phase 5/5: Verifying installed target and cleaning temporary build scratch...".into()),
+    });
+
+    if let Some(ref bdir) = disk_build_dir {
+        cleanup_disk_build_dir(bdir);
+    }
+
+    let verified_items = verify_installed_target(target_root)?;
+    for item in &verified_items {
+        append_install_log(&format!("✓ Verified: {}", item));
+    }
+
+    timings.push(StageTiming {
+        stage: "Verify".into(),
         elapsed_ms: phase5_start.elapsed().as_millis() as u64,
     });
 
@@ -1079,11 +1434,12 @@ pub fn execute_install_pipeline(
     });
 
     Ok(format!(
-        "StrataOS 2.0 installed onto {} (mounted at {}) in {:.1}s [{}].",
+        "StrataOS 2.0 installed onto {} (mounted at {}) in {:.1}s [{}]. Verified: {}.",
         disk,
         target_root.display(),
         total_start.elapsed().as_secs_f64(),
-        timing_summary
+        timing_summary,
+        verified_items.join(", ")
     ))
 }
 
@@ -1314,9 +1670,124 @@ pub fn apply_nix_resource_args(
         "true",
     ]);
     if let Some(bdir) = disk_build_dir {
-        let cache_dir = bdir.join("cache");
         cmd.env("TMPDIR", bdir);
-        cmd.env("XDG_CACHE_HOME", &cache_dir);
         cmd.args(["--option", "build-dir", &bdir.display().to_string()]);
+        // Preserve host Nix eval/narinfo cache when available so Phase 4 reuses Phase 2 & install.sh cache;
+        // only redirect XDG_CACHE_HOME to disk-backed target if no host cache exists.
+        let host_cache_exists = env::var_os("XDG_CACHE_HOME")
+            .map(PathBuf::from)
+            .or_else(|| env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
+            .is_some_and(|p| p.join("nix").is_dir());
+        if !host_cache_exists {
+            let cache_dir = bdir.join("cache");
+            cmd.env("XDG_CACHE_HOME", &cache_dir);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn test_parse_install_milestone_tracks_real_nixos_install_stages() {
+        let mut copied = 0usize;
+        let mut built = 0usize;
+        let mut floor = 45usize;
+
+        let m1 = parse_install_milestone(
+            "copying path '/nix/store/abc-foo' from 'https://cache.nixos.org'...",
+            &mut copied,
+            &mut built,
+            &mut floor,
+            45,
+            92,
+            10,
+        );
+        assert!(m1.as_deref().is_some_and(|s| s.contains("Copying abc-foo")));
+        assert_eq!(copied, 1);
+
+        let m2 = parse_install_milestone(
+            "building '/nix/store/abc-bar.drv'...",
+            &mut copied,
+            &mut built,
+            &mut floor,
+            45,
+            92,
+            25,
+        );
+        assert!(m2.as_deref().is_some_and(|s| s.contains("Building abc-bar.drv")));
+        assert_eq!(built, 1);
+
+        let m3 = parse_install_milestone(
+            "setting up /etc...",
+            &mut copied,
+            &mut built,
+            &mut floor,
+            45,
+            92,
+            60,
+        );
+        assert!(m3.as_deref().is_some_and(|s| s.contains("/etc")));
+        assert!(floor >= 80);
+
+        let m4 = parse_install_milestone(
+            "Created EFI boot entry \"fallback linux boot manager\"",
+            &mut copied,
+            &mut built,
+            &mut floor,
+            45,
+            92,
+            80,
+        );
+        assert!(m4.as_deref().is_some_and(|s| s.contains("EFI")));
+        assert!(floor >= 88);
+
+        let m5 = parse_install_milestone(
+            "installation finished!",
+            &mut copied,
+            &mut built,
+            &mut floor,
+            45,
+            92,
+            90,
+        );
+        assert!(m5.as_deref().is_some_and(|s| s.contains("completed")));
+        assert!(floor >= 91);
+    }
+
+    #[test]
+    fn test_logged_command_exits_cleanly_even_with_leaked_child_fd() {
+        // Spawn a command that prints the EFI boot entry line, leaves a background
+        // grandchild holding stdout open for 8s, and exits immediately with status 0.
+        let mut cmd = Command::new("sh");
+        cmd.args([
+            "-c",
+            "echo 'Created EFI boot entry \"fallback linux boot manager\"'; (sleep 8) & exit 0",
+        ]);
+
+        let mut events = Vec::new();
+        let start = Instant::now();
+        let res = run_logged_command_with_progress(
+            &mut cmd,
+            "Phase 4/5: NixOS Install",
+            45,
+            92,
+            &mut |ev| events.push(ev),
+        );
+        let elapsed = start.elapsed();
+
+        assert!(res.is_ok(), "command exited 0 and must succeed: {:?}", res);
+        assert!(
+            elapsed < Duration::from_secs(3),
+            "must NOT hang waiting on leaked grandchild stdout FD (took {:?})",
+            elapsed
+        );
+        assert!(events.iter().any(|e| {
+            e.log_line
+                .as_deref()
+                .is_some_and(|l| l.contains("Created EFI boot entry"))
+        }));
     }
 }

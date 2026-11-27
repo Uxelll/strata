@@ -10,6 +10,7 @@ use std::fs;
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::Stdio;
+use std::time::{Duration, Instant};
 
 pub const IPC_PROGRESS_PREFIX: &str = "@@STRATA_PROGRESS@@";
 pub const IPC_OK_PREFIX: &str = "@@STRATA_RESULT_OK@@";
@@ -77,22 +78,29 @@ fn run_elevated_helper_ipc(
     let mut recent: VecDeque<String> = VecDeque::with_capacity(32);
     let mut last_pct: usize = 5;
     let mut last_phase = default_phase.to_string();
+    let mut exit_status: Option<std::process::ExitStatus> = None;
+    let mut exited_at: Option<Instant> = None;
 
-    for line in rx {
+    let mut process_line = |line: String,
+                            ok_result: &mut Option<String>,
+                            err_result: &mut Option<String>,
+                            recent: &mut VecDeque<String>,
+                            last_pct: &mut usize,
+                            last_phase: &mut String| {
         if let Some(rest) = line.strip_prefix(IPC_PROGRESS_PREFIX) {
             let mut parts = rest.splitn(4, '|');
             let pct = parts
                 .next()
                 .and_then(|s| s.parse::<usize>().ok())
-                .unwrap_or(last_pct);
-            let phase = parts.next().unwrap_or(&last_phase).to_string();
+                .unwrap_or(*last_pct);
+            let phase = parts.next().unwrap_or(last_phase.as_str()).to_string();
             let detail = parts.next().unwrap_or("").to_string();
             let log_line = parts
                 .next()
                 .filter(|s| !s.is_empty())
                 .map(|s| s.to_string());
-            last_pct = pct;
-            last_phase = phase.clone();
+            *last_pct = pct;
+            *last_phase = phase.clone();
             on_progress(ProgressEvent {
                 percent: pct,
                 phase,
@@ -100,26 +108,71 @@ fn run_elevated_helper_ipc(
                 log_line,
             });
         } else if let Some(msg) = line.strip_prefix(IPC_OK_PREFIX) {
-            ok_result = Some(msg.replace("\\n", "\n"));
+            *ok_result = Some(msg.replace("\\n", "\n"));
         } else if let Some(msg) = line.strip_prefix(IPC_ERR_PREFIX) {
-            err_result = Some(msg.replace("\\n", "\n"));
+            *err_result = Some(msg.replace("\\n", "\n"));
         } else {
             if recent.len() >= 30 {
                 recent.pop_front();
             }
             recent.push_back(line.clone());
             on_progress(ProgressEvent {
-                percent: last_pct,
+                percent: *last_pct,
                 phase: last_phase.clone(),
                 detail: line.chars().take(120).collect(),
                 log_line: Some(line),
             });
         }
+    };
+
+    loop {
+        match rx.recv_timeout(Duration::from_millis(200)) {
+            Ok(line) => {
+                process_line(
+                    line,
+                    &mut ok_result,
+                    &mut err_result,
+                    &mut recent,
+                    &mut last_pct,
+                    &mut last_phase,
+                );
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                if exit_status.is_none() {
+                    if let Ok(Some(st)) = child.try_wait() {
+                        exit_status = Some(st);
+                        exited_at = Some(Instant::now());
+                    }
+                }
+                if let Some(ex_at) = exited_at {
+                    if ex_at.elapsed() >= Duration::from_millis(400)
+                        || ok_result.is_some()
+                        || err_result.is_some()
+                    {
+                        while let Ok(line) = rx.try_recv() {
+                            process_line(
+                                line,
+                                &mut ok_result,
+                                &mut err_result,
+                                &mut recent,
+                                &mut last_pct,
+                                &mut last_phase,
+                            );
+                        }
+                        break;
+                    }
+                }
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+        }
     }
 
-    let status = child
-        .wait()
-        .map_err(|e| format!("failed waiting for privileged installer helper: {}", e))?;
+    let status = match exit_status {
+        Some(st) => st,
+        None => child
+            .wait()
+            .map_err(|e| format!("failed waiting for privileged installer helper: {}", e))?,
+    };
 
     if let Some(err) = err_result {
         return Err(err);

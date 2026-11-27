@@ -1,9 +1,16 @@
 # StrataOS Desktop Application Integration: Installs Zero-GUI Polkit Helper (`strata-priv-helper`)
-# on all systems, and Native GTK 4 `strata-desktop` Control Center & Installer on desktop profiles.
-{ config, lib, pkgs, ... }:
+# on all systems, and Native GPUI `strata-desktop` Control Center & Installer on desktop profiles.
+{ config, lib, pkgs, strataDiskoPkg ? null, ... }:
 
 let
-  strataPkgs = import ../nix/packages.nix { inherit pkgs; };
+  # Pass the identical `diskoPkg` used by `flake.nix` & `modules/iso.nix` so
+  # `strata-desktop` and `strata-priv-helper` share the EXACT same `/nix/store`
+  # derivation hash and are substituted directly from the host store during
+  # `nixos-install` instead of being recompiled from scratch.
+  strataPkgs = import ../nix/packages.nix {
+    inherit pkgs;
+    diskoPkg = strataDiskoPkg;
+  };
   contract = import ./contract.nix;
   cfg = config.strata;
   activatedManifest = {

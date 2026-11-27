@@ -119,18 +119,18 @@ pub fn compute_nix_resource_profile(mem: &MemoryTelemetry, cpu_count: usize) -> 
     let cpus = (cpu_count.max(1) as u32).min(64);
     let total_gib = mem.total_gib_rounded();
     let (mut max_jobs, mut cores, max_sub, http_conn, dl_buf, low_mem) = if total_gib <= 4 {
-        (1u32, cpus.min(2), 4u32, 12u32, 32 * 1024 * 1024u64, true)
+        (1u32, cpus.min(2), 6u32, 16u32, 32 * 1024 * 1024u64, true)
     } else if total_gib <= 8 {
-        (1u32, cpus.min(3), 8u32, 20u32, 32 * 1024 * 1024u64, true)
+        (1u32, cpus.min(4), 12u32, 24u32, 48 * 1024 * 1024u64, true)
     } else if total_gib <= 16 {
-        (2u32, cpus.min(6), 16u32, 32u32, 64 * 1024 * 1024u64, false)
+        (2u32, cpus.min(8), 24u32, 48u32, 64 * 1024 * 1024u64, false)
     } else {
         (
-            (cpus / 2).clamp(2, 4),
-            cpus.min(8),
-            24u32,
-            50u32,
-            64 * 1024 * 1024u64,
+            (cpus / 2).clamp(2, 6),
+            cpus.min(12),
+            32u32,
+            64u32,
+            128 * 1024 * 1024u64,
             false,
         )
     };

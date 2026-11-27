@@ -192,6 +192,7 @@ impl StrataApp {
                     list_row(&t).child(
                         div()
                             .flex_1()
+                            .min_w_0()
                             .flex()
                             .flex_row()
                             .flex_wrap()
@@ -200,13 +201,14 @@ impl StrataApp {
                             .child(
                                 div()
                                     .w(px(120.0))
+                                    .flex_shrink_0()
                                     .text_size(px(12.0))
                                     .font_weight(gpui::FontWeight::BOLD)
                                     .text_color(t.fg)
                                     .child(e.key),
                             )
                             .child(code_pill(e.env_var, &t))
-                            .child(div().flex_1().font_family("JetBrains Mono").text_size(px(11.5)).text_color(t.fg_muted).child(e.value))
+                            .child(div().flex_1().min_w(px(180.0)).font_family("JetBrains Mono").text_size(px(11.5)).text_color(t.fg_muted).child(e.value))
                             .child(badge(e.origin.as_str(), BadgeTone::Info, &t)),
                     )
                 }))

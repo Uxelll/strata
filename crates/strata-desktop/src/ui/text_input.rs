@@ -763,6 +763,8 @@ impl Render for TextInput {
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .w_full()
+            .min_w_0()
+            .overflow_hidden()
             .bg(t.inset_bg)
             .border_1()
             .border_color(border)

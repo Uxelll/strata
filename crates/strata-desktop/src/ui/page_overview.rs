@@ -173,12 +173,15 @@ impl StrataApp {
                         list_row(&t).child(
                             div()
                                 .flex_1()
+                                .min_w_0()
                                 .flex()
                                 .flex_col()
                                 .gap(px(3.0))
                                 .child(div().flex().child(code_pill(ch.key.clone(), &t)))
                                 .child(
                                     div()
+                                        .w_full()
+                                        .min_w_0()
                                         .font_family("JetBrains Mono")
                                         .text_size(px(11.5))
                                         .text_color(t.fg_muted)
@@ -186,6 +189,8 @@ impl StrataApp {
                                 )
                                 .child(
                                     div()
+                                        .w_full()
+                                        .min_w_0()
                                         .font_family("JetBrains Mono")
                                         .text_size(px(11.5))
                                         .text_color(t.fg)
@@ -239,14 +244,17 @@ impl StrataApp {
             .children(meta_rows.into_iter().map(|(k, v)| {
                 div()
                     .w_full()
+                    .min_w_0()
                     .flex()
                     .flex_row()
+                    .flex_wrap()
                     .items_center()
-                    .gap(px(10.0))
-                    .child(div().w(px(130.0)).text_size(px(12.0)).text_color(t.fg_muted).child(k))
+                    .gap(px(8.0))
+                    .child(div().w(px(130.0)).flex_shrink_0().text_size(px(12.0)).text_color(t.fg_muted).child(k))
                     .child(
                         div()
                             .flex_1()
+                            .min_w(px(150.0))
                             .font_family("JetBrains Mono")
                             .text_size(px(11.5))
                             .text_color(t.fg)
@@ -288,6 +296,8 @@ impl StrataApp {
             );
 
         let right_col = div()
+            .w_full()
+            .min_w_0()
             .flex()
             .flex_col()
             .gap(px(14.0))
@@ -356,7 +366,7 @@ impl StrataApp {
             col = col.child(
                 inset_box(&t)
                     .child(super::design_system::eyebrow("HOST HARDWARE & NETWORK TOPOLOGY", &t))
-                    .child(div().text_size(px(11.5)).text_color(t.fg).child(format!(
+                    .child(div().w_full().min_w_0().text_size(px(11.5)).line_height(px(17.0)).text_color(t.fg).child(format!(
                         "CPU: {} ({} cores · {})\nGPUs: {}\nDisplays: {}\nNetwork: {}",
                         tel.cpu.model_name,
                         tel.cpu.core_count,
@@ -371,7 +381,7 @@ impl StrataApp {
                     ))),
             );
 
-            col = col.child(inset_box(&t).child(div().text_size(px(11.5)).text_color(t.fg_muted).child(
+            col = col.child(inset_box(&t).child(div().w_full().min_w_0().text_size(px(11.5)).line_height(px(17.0)).text_color(t.fg_muted).child(
                 format!(
                     "Load Avg: {} · {} · {}   |   Uptime: {}   |   Kernel {} · scx {} ({})",
                     tel.load.load1,
@@ -386,14 +396,20 @@ impl StrataApp {
 
             let mk_meter = |label: String, pct: u8, detail: String| {
                 div()
+                    .w_full()
+                    .min_w_0()
                     .flex()
                     .flex_col()
                     .gap(px(4.0))
                     .child(
                         div()
+                            .w_full()
+                            .min_w_0()
                             .flex()
                             .flex_row()
+                            .flex_wrap()
                             .justify_between()
+                            .gap(px(6.0))
                             .child(div().text_size(px(12.0)).text_color(t.fg).child(label))
                             .child(
                                 div()
@@ -496,8 +512,11 @@ impl StrataApp {
                     list_row(&t)
                         .child(
                             div()
+                                .flex_1()
+                                .min_w(px(180.0))
                                 .flex()
                                 .flex_row()
+                                .flex_wrap()
                                 .items_center()
                                 .gap(px(8.0))
                                 .child(badge("NIX PROFILES", BadgeTone::Info, &t))
@@ -516,8 +535,11 @@ impl StrataApp {
                 )
                 .child(list_row(&t).child(
                     div()
+                        .flex_1()
+                        .min_w_0()
                         .flex()
                         .flex_row()
+                        .flex_wrap()
                         .items_center()
                         .gap(px(8.0))
                         .child(badge(
@@ -525,7 +547,7 @@ impl StrataApp {
                             if fc == 0 { BadgeTone::Ok } else { BadgeTone::Err },
                             &t,
                         ))
-                        .child(div().text_size(px(12.0)).text_color(t.fg_muted).child(
+                        .child(div().flex_1().min_w(px(160.0)).text_size(px(12.0)).text_color(t.fg_muted).child(
                             if tel.failed_units.is_empty() {
                                 "All active systemd units nominal.".to_string()
                             } else {
@@ -618,8 +640,10 @@ impl StrataApp {
                         .child(
                             div()
                                 .flex_1()
+                                .min_w(px(220.0))
                                 .flex()
                                 .flex_row()
+                                .flex_wrap()
                                 .items_center()
                                 .gap(px(8.0))
                                 .child(badge(
@@ -628,10 +652,10 @@ impl StrataApp {
                                     &t,
                                 ))
                                 .child(code_pill(rec.category, &t))
-                                .child(div().text_size(px(12.0)).text_color(t.fg).child(rec.action))
-                                .child(div().text_size(px(11.5)).text_color(t.fg_muted).child(rec.summary)),
+                                .child(div().text_size(px(12.0)).font_weight(gpui::FontWeight::MEDIUM).text_color(t.fg).child(rec.action))
+                                .child(div().flex_1().min_w(px(160.0)).text_size(px(11.5)).text_color(t.fg_muted).child(rec.summary)),
                         )
-                        .child(div().text_size(px(11.0)).text_color(t.fg_muted).child(rec.timestamp_utc))
+                        .child(div().flex_shrink_0().text_size(px(11.0)).text_color(t.fg_muted).child(rec.timestamp_utc))
                 }))
                 .into_any_element()
         };

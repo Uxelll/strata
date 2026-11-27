@@ -20,7 +20,7 @@ use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub use crate::ProgressEvent;
 
@@ -736,7 +736,9 @@ pub fn run_streaming_command(
     max_pct: usize,
     on_progress: &mut dyn FnMut(ProgressEvent),
 ) -> Result<Vec<String>, (String, Vec<String>)> {
-    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     let mut child = cmd
         .spawn()
         .map_err(|e| (format!("failed to spawn {}: {}", phase, e), Vec::new()))?;
@@ -750,7 +752,9 @@ pub fn run_streaming_command(
         std::thread::spawn(move || {
             let reader = BufReader::new(out);
             for line in reader.lines().map_while(Result::ok) {
-                let _ = tx_out.send(line);
+                if tx_out.send(line).is_err() {
+                    break;
+                }
             }
         });
     }
@@ -759,7 +763,9 @@ pub fn run_streaming_command(
         std::thread::spawn(move || {
             let reader = BufReader::new(err);
             for line in reader.lines().map_while(Result::ok) {
-                let _ = tx_err.send(line);
+                if tx_err.send(line).is_err() {
+                    break;
+                }
             }
         });
     }
@@ -768,37 +774,81 @@ pub fn run_streaming_command(
     let mut recent: Vec<String> = Vec::new();
     let mut line_count = 0usize;
     let start = Instant::now();
+    let mut last_emit = Instant::now();
+    let mut exit_status: Option<std::process::ExitStatus> = None;
+    let mut exited_at: Option<Instant> = None;
 
-    for line in rx {
-        line_count += 1;
+    let push_line = |line: String,
+                     recent: &mut Vec<String>,
+                     line_count: &mut usize,
+                     last_emit: &mut Instant,
+                     emit: &mut dyn FnMut(ProgressEvent)| {
+        *line_count += 1;
         if recent.len() >= 60 {
             recent.remove(0);
         }
         recent.push(line.clone());
 
         let span = max_pct.saturating_sub(base_pct);
-        let pct = base_pct + ((line_count.min(400) * span) / 400).min(span);
+        let pct = base_pct + ((*line_count * span) / (*line_count + 120).max(1)).min(span);
         let detail = if line.trim().is_empty() {
             format!("Running {} ({}s)", phase, start.elapsed().as_secs())
         } else {
             line.trim().chars().take(120).collect()
         };
-        on_progress(ProgressEvent {
+        *last_emit = Instant::now();
+        emit(ProgressEvent {
             percent: pct,
             phase: phase.to_string(),
             detail,
             log_line: Some(line),
         });
+    };
+
+    loop {
+        match rx.recv_timeout(Duration::from_millis(200)) {
+            Ok(line) => push_line(line, &mut recent, &mut line_count, &mut last_emit, on_progress),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                if exit_status.is_none() {
+                    if let Ok(Some(st)) = child.try_wait() {
+                        exit_status = Some(st);
+                        exited_at = Some(Instant::now());
+                    }
+                }
+                if let Some(ex_at) = exited_at {
+                    if ex_at.elapsed() >= Duration::from_millis(400) {
+                        while let Ok(line) = rx.try_recv() {
+                            push_line(line, &mut recent, &mut line_count, &mut last_emit, on_progress);
+                        }
+                        break;
+                    }
+                } else if last_emit.elapsed() >= Duration::from_secs(2) {
+                    let span = max_pct.saturating_sub(base_pct);
+                    let pct = base_pct + ((line_count * span) / (line_count + 120).max(1)).min(span);
+                    last_emit = Instant::now();
+                    on_progress(ProgressEvent {
+                        percent: pct,
+                        phase: phase.to_string(),
+                        detail: format!("Working on {} ({}s elapsed)...", phase, start.elapsed().as_secs()),
+                        log_line: None,
+                    });
+                }
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+        }
     }
 
-    let status = child
-        .wait()
-        .map_err(|e| (format!("failed waiting for {}: {}", phase, e), recent.clone()))?;
+    let status = match exit_status {
+        Some(st) => st,
+        None => child
+            .wait()
+            .map_err(|e| (format!("failed waiting for {}: {}", phase, e), recent.clone()))?,
+    };
     if status.success() {
         on_progress(ProgressEvent {
             percent: max_pct,
             phase: phase.to_string(),
-            detail: format!("Completed in {}s", start.elapsed().as_secs()),
+            detail: format!("Completed in {:.1}s", start.elapsed().as_secs_f64()),
             log_line: None,
         });
         Ok(recent)

@@ -160,9 +160,6 @@ pub enum ConfirmAction {
         packages: Vec<String>,
     },
     ClearAllPackages,
-    DeleteNixProfile {
-        name: String,
-    },
     UpgradeAllProfilePackages {
         name: String,
         path: PathBuf,
@@ -319,12 +316,14 @@ pub struct PackagesState {
 }
 
 pub struct NixProfilesState {
-    pub create_name: Entity<TextInput>,
-    pub create_pkg: Entity<TextInput>,
+    pub custom_path: Entity<TextInput>,
     pub pkg_add: Entity<TextInput>,
     pub pkg_filter: Entity<TextInput>,
     pub wipe_older: Entity<TextInput>,
-    pub selected_profile: String,
+    pub selected_profile_path: Option<PathBuf>,
+    pub active_tab: usize, // 0 = Packages, 1 = History & Rollback, 2 = Closure Diffs
+    pub compare_from_gen: Option<u64>,
+    pub compare_to_gen: Option<u64>,
     pub snapshot: Option<NixProfilesSnapshot>,
     pub loading: bool,
     pub show_history: bool,
@@ -477,6 +476,7 @@ pub struct InstallerState {
     pub job_summary: String,
     pub job_log_lines: Vec<String>,
     pub show_tech_log: bool,
+    pub show_advanced_target: bool,
     pub disk: Entity<TextInput>,
     pub target_root: Entity<TextInput>,
     pub encryption: bool,

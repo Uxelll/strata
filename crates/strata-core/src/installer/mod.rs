@@ -859,7 +859,7 @@ mod tests {
         let p4 = compute_nix_resource_profile(&m4, 8);
         assert_eq!(p4.max_jobs, 1);
         assert_eq!(p4.cores, 2);
-        assert_eq!(p4.max_substitution_jobs, 4);
+        assert_eq!(p4.max_substitution_jobs, 6);
         assert!(p4.low_memory_mode);
 
         let sample_16g = "MemTotal: 16777216 kB\nMemAvailable: 12582912 kB\nSwapTotal: 4194304 kB\nSwapFree: 4194304 kB\n";
@@ -867,21 +867,49 @@ mod tests {
         assert_eq!(m16.total_gib_rounded(), 16);
         let p16 = compute_nix_resource_profile(&m16, 12);
         assert_eq!(p16.max_jobs, 2);
-        assert_eq!(p16.cores, 6);
-        assert_eq!(p16.max_substitution_jobs, 16);
+        assert_eq!(p16.cores, 8);
+        assert_eq!(p16.max_substitution_jobs, 24);
         assert!(!p16.low_memory_mode);
 
         let sample_32g = "MemTotal: 33554432 kB\nMemAvailable: 25165824 kB\nSwapTotal: 0 kB\nSwapFree: 0 kB\n";
         let m32 = parse_meminfo(sample_32g);
         let p32 = compute_nix_resource_profile(&m32, 16);
-        assert_eq!(p32.max_jobs, 4);
-        assert_eq!(p32.cores, 8);
-        assert_eq!(p32.max_substitution_jobs, 24);
+        assert_eq!(p32.max_jobs, 6);
+        assert_eq!(p32.cores, 12);
+        assert_eq!(p32.max_substitution_jobs, 32);
         assert!(!p32.low_memory_mode);
 
         let live = "none / tmpfs rw 0 0\n/dev/sr0 /iso iso9660 ro 0 0\n";
         assert!(is_live_cd_mounts(live));
         let installed = "/dev/nvme0n1p2 / btrfs rw 0 0\n/dev/nvme0n1p1 /boot vfat rw 0 0\n";
         assert!(!is_live_cd_mounts(installed));
+    }
+
+    #[test]
+    fn test_verify_installed_target_checks_all_artifacts() {
+        let dir = env::temp_dir().join(format!("strata-verify-target-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        // Empty target must fail verification with actionable errors
+        let err = verify_installed_target(&dir).unwrap_err();
+        assert!(err.contains("system profile"));
+        assert!(err.contains("manifest"));
+        assert!(err.contains("machine-id"));
+        assert!(err.contains("bootloader"));
+
+        // Populate all required post-install artifacts
+        fs::create_dir_all(dir.join("nix/var/nix/profiles")).unwrap();
+        std::os::unix::fs::symlink("/nix/store/fake-system", dir.join("nix/var/nix/profiles/system")).unwrap();
+        fs::create_dir_all(dir.join("persist/etc/nixos")).unwrap();
+        fs::write(dir.join("persist/etc/nixos/manifest.json"), "{}\n").unwrap();
+        ensure_target_machine_id(&dir).unwrap();
+        fs::create_dir_all(dir.join("boot/loader")).unwrap();
+        fs::write(dir.join("boot/loader/loader.conf"), "timeout 2\n").unwrap();
+
+        let verified = verify_installed_target(&dir).expect("complete target passes verification");
+        assert_eq!(verified.len(), 4);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

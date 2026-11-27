@@ -343,6 +343,8 @@ impl StrataApp {
         };
 
         let user_col = div()
+            .w_full()
+            .min_w_0()
             .flex()
             .flex_col()
             .gap(px(12.0))
@@ -364,6 +366,8 @@ impl StrataApp {
             ));
 
         let sys_col = div()
+            .w_full()
+            .min_w_0()
             .flex()
             .flex_col()
             .gap(px(12.0))

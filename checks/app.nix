@@ -7,6 +7,9 @@ let
   assets = import ../modules/design/assets.nix { inherit lib; };
   strataPkgs = import ../nix/packages.nix { inherit pkgs diskoPkg; };
   strataDesktop = strataPkgs.strata-desktop;
+  strataDesktopTested = strataDesktop.overrideAttrs (_: {
+    doCheck = true;
+  });
   strataPrivHelper = strataPkgs.strata-priv-helper;
 
   contractJson = pkgs.writeText "strata-contract.json" (builtins.toJSON contract);
@@ -65,6 +68,7 @@ pkgs.runCommandCC "check-strata-app" {
   ./work/priv_helper_tests
 
   echo ":: 3. Verifying privilege boundary & zero GTK/GLib linkage in strata-desktop and strata-priv-helper..."
+  test -x "${strataDesktopTested}/bin/strata-desktop"
   test -x "${strataDesktop}/bin/strata-desktop"
   test -x "${strataPrivHelper}/bin/strata-priv-helper"
   test ! -e "${strataDesktop}/bin/strata-priv-helper"

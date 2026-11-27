@@ -204,8 +204,10 @@ impl StrataApp {
                     list_row(&t).child(
                         div()
                             .flex_1()
+                            .min_w_0()
                             .flex()
                             .flex_row()
+                            .flex_wrap()
                             .items_center()
                             .gap(px(8.0))
                             .child(badge(
@@ -217,6 +219,7 @@ impl StrataApp {
                             .child(
                                 div()
                                     .w(px(155.0))
+                                    .flex_shrink_0()
                                     .text_size(px(12.0))
                                     .font_weight(gpui::FontWeight::BOLD)
                                     .text_color(t.fg)
@@ -225,6 +228,7 @@ impl StrataApp {
                             .child(
                                 div()
                                     .flex_1()
+                                    .min_w(px(200.0))
                                     .text_size(px(12.0))
                                     .text_color(t.fg_muted)
                                     .child(c.detail.clone()),
@@ -320,12 +324,15 @@ impl StrataApp {
                 .children(rep.suggestions.iter().map(|s| {
                     list_row(&t).child(
                         div()
+                            .flex_1()
+                            .min_w_0()
                             .flex()
                             .flex_row()
+                            .flex_wrap()
                             .items_center()
                             .gap(px(8.0))
                             .child(badge("TIP", BadgeTone::Info, &t))
-                            .child(div().text_size(px(12.0)).text_color(t.fg).child(s.clone())),
+                            .child(div().flex_1().min_w(px(180.0)).text_size(px(12.0)).text_color(t.fg).child(s.clone())),
                     )
                 }))
                 .into_any_element()

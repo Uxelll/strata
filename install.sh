@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # StrataOS 2.0 One-Command Graphical Installer Launcher (`./install.sh`).
 # - Auto-enables Nix flakes on stock NixOS LiveCDs
-# - Builds `strata-desktop` (bundling `disko`, `mkpasswd`, and GTK 4 wrappers)
-# - Throttles Nix build parallelism according to host RAM and reclaims build-time
-#   compiler cache on RAM-backed LiveCDs to prevent OOM freezes
-# - Keeps the GTK 4 GUI unprivileged in the native Wayland/X11 session while
+# - Builds or reuses `strata-desktop` (Native GPUI 0.2.2 Control Center & Installer
+#   bundling `disko`, `mkpasswd`, and `strata-priv-helper` with identical store hash
+#   to `nixosConfigurations.strata` so `nixos-install` never recompiles it)
+# - Scales Nix build parallelism safely according to host RAM and reclaims build-time
+#   cache on RAM-backed LiveCDs only when store headroom is low
+# - Keeps the GPUI interface unprivileged in the native Wayland/X11 session while
 #   elevating only the headless partitioning & `nixos-install` backend automatically
 set -euo pipefail
 
@@ -40,8 +42,18 @@ export NIX_CONFIG="${NIX_CONFIG:+$NIX_CONFIG$'\n'}extra-experimental-features = 
 export STRATA_FLAKE_DIR="${STRATA_FLAKE_DIR:-$REPO_DIR}"
 export STRATA_INSTALLER_MODE="1"
 
-if [[ -n "${XDG_RUNTIME_DIR:-}" && -d "${XDG_RUNTIME_DIR}" && -w "${XDG_RUNTIME_DIR}" ]]; then
-  LINK_DIR="${XDG_RUNTIME_DIR}/strata-installer"
+# Use a deterministic cache directory for the GC-root out-link so repeated runs
+# (including via `sudo ./install.sh`) reuse the store path instead of leaking temp dirs.
+if [[ "${EUID:-$(id -u)}" -eq 0 ]]; then
+  LINK_DIR="/var/cache/strata-installer"
+  mkdir -p "$LINK_DIR"
+  chmod 0755 "$LINK_DIR"
+elif [[ -n "${XDG_CACHE_HOME:-}" ]]; then
+  LINK_DIR="${XDG_CACHE_HOME}/strata-installer"
+  mkdir -p "$LINK_DIR"
+  chmod 0700 "$LINK_DIR"
+elif [[ -n "${HOME:-}" && -d "${HOME}" && -w "${HOME}" ]]; then
+  LINK_DIR="${HOME}/.cache/strata-installer"
   mkdir -p "$LINK_DIR"
   chmod 0700 "$LINK_DIR"
 else
@@ -49,22 +61,30 @@ else
   chmod 0700 "$LINK_DIR"
 fi
 
-# Throttle Nix build parallelism safely on low-RAM LiveCDs to prevent freezes
+# Scale Nix parallelism safely according to host RAM while maximizing CPU utilization.
 MEM_KB="$(awk '/^MemTotal:/ { print $2; exit }' /proc/meminfo 2>/dev/null || echo 8388608)"
 MEM_GIB="$(( (MEM_KB + 524288) / 1048576 ))"
 CPU_COUNT="$(nproc 2>/dev/null || echo 2)"
 if [[ "$MEM_GIB" -le 4 ]]; then
   SAFE_JOBS="${STRATA_MAX_JOBS:-1}"
   SAFE_CORES="$(( CPU_COUNT < 2 ? CPU_COUNT : 2 ))"
-  SAFE_SUBS="4"
+  SAFE_SUBS="6"
+  HTTP_CONNS="16"
 elif [[ "$MEM_GIB" -le 8 ]]; then
   SAFE_JOBS="${STRATA_MAX_JOBS:-1}"
-  SAFE_CORES="$(( CPU_COUNT < 3 ? CPU_COUNT : 3 ))"
-  SAFE_SUBS="8"
-else
+  SAFE_CORES="$(( CPU_COUNT < 4 ? CPU_COUNT : 4 ))"
+  SAFE_SUBS="12"
+  HTTP_CONNS="24"
+elif [[ "$MEM_GIB" -le 16 ]]; then
   SAFE_JOBS="${STRATA_MAX_JOBS:-2}"
-  SAFE_CORES="$(( CPU_COUNT < 6 ? CPU_COUNT : 6 ))"
-  SAFE_SUBS="16"
+  SAFE_CORES="$(( CPU_COUNT < 8 ? CPU_COUNT : 8 ))"
+  SAFE_SUBS="24"
+  HTTP_CONNS="48"
+else
+  SAFE_JOBS="${STRATA_MAX_JOBS:-4}"
+  SAFE_CORES="$(( CPU_COUNT < 12 ? CPU_COUNT : 12 ))"
+  SAFE_SUBS="32"
+  HTTP_CONNS="64"
 fi
 SAFE_CORES="${STRATA_BUILD_CORES:-$SAFE_CORES}"
 
@@ -77,25 +97,47 @@ fi
 
 INSTALL_BIN=""
 BUILT_LOCALLY=0
-if command -v strata-desktop >/dev/null 2>&1; then
-  INSTALL_BIN="$(command -v strata-desktop)"
-elif [[ -x "$LINK_DIR/strata-desktop/bin/strata-desktop" ]]; then
-  INSTALL_BIN="$LINK_DIR/strata-desktop/bin/strata-desktop"
-else
-  echo ":: Preparing StrataOS 2.0 Installer (${MEM_GIB} GiB RAM; max-jobs=${SAFE_JOBS}, cores=${SAFE_CORES}, subs=${SAFE_SUBS})..." >&2
+
+# On StrataOS Live ISO or installed systems where `strata-desktop` is preinstalled
+# and matches the bundled flake (or when explicitly requested), launch immediately.
+if [[ "${STRATA_FORCE_REBUILD:-0}" != "1" ]] && command -v strata-desktop >/dev/null 2>&1; then
+  if [[ "$REPO_DIR" == "/etc/strata/flake" || "$REPO_DIR" == /nix/store/* || "${STRATA_USE_SYSTEM_BIN:-0}" == "1" ]]; then
+    INSTALL_BIN="$(command -v strata-desktop)"
+  fi
+fi
+
+if [[ -z "$INSTALL_BIN" ]]; then
+  # Choose `git+file://` on clean Git repositories to avoid copying untracked `target/`
+  # build artifacts into `/nix/store`; fall back to `path:` when dirty or non-Git.
+  FLAKE_URI="path:${REPO_DIR}#strata-desktop"
+  if [[ -d "$REPO_DIR/.git" ]] && command -v git >/dev/null 2>&1; then
+    if git -c "safe.directory=$REPO_DIR" -C "$REPO_DIR" status --porcelain --untracked-files=no 2>/dev/null | grep -q .; then
+      FLAKE_URI="path:${REPO_DIR}#strata-desktop"
+    elif [[ ! -d "$REPO_DIR/target" ]] || ! git -c "safe.directory=$REPO_DIR" -C "$REPO_DIR" status --porcelain 2>/dev/null | grep -q .; then
+      FLAKE_URI="git+file://${REPO_DIR}#strata-desktop"
+    fi
+  fi
+
+  START_TS="$(date +%s)"
+  echo ":: Preparing StrataOS 2.0 Installer (${MEM_GIB} GiB RAM; jobs=${SAFE_JOBS}, cores=${SAFE_CORES}, subs=${SAFE_SUBS})..." >&2
   OUT_PATH="$(
     nix --extra-experimental-features "nix-command flakes" build \
       --max-jobs "$SAFE_JOBS" \
       --cores "$SAFE_CORES" \
       --option max-substitution-jobs "$SAFE_SUBS" \
+      --option http-connections "$HTTP_CONNS" \
       --option eval-cache true \
+      --option substitute true \
+      --option fallback true \
       --option warn-dirty false \
       --out-link "$LINK_DIR/strata-desktop" \
       --print-out-paths \
-      "path:$REPO_DIR#strata-desktop" | head -n 1
+      "$FLAKE_URI" | head -n 1
   )"
   INSTALL_BIN="$OUT_PATH/bin/strata-desktop"
   BUILT_LOCALLY=1
+  END_TS="$(date +%s)"
+  echo ":: Installer ready in $((END_TS - START_TS))s ($INSTALL_BIN)." >&2
 fi
 
 # On RAM-backed LiveCDs, reclaim unreferenced build-time compilers only when store headroom is low.

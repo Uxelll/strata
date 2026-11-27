@@ -32,7 +32,7 @@ use crate::lifecycle::{
     rebuild_direct, rollback_generation,
 };
 use crate::nix_profiles::{
-    collect_nix_profiles_snapshot, delete_nix_profile, profile_remove_package, profile_rollback,
+    collect_nix_profiles_snapshot, profile_remove_package, profile_rollback,
     profile_upgrade_packages, profile_wipe_history,
 };
 use crate::packages::{
@@ -296,11 +296,23 @@ impl StrataApp {
                 show_history: false,
             },
             nix_profiles: NixProfilesState {
-                create_name: mk_input("Profile name (e.g. dev, media)", "", cx),
-                create_pkg: mk_input("Optional starter pkg (e.g. ripgrep)", "", cx),
+                custom_path: {
+                    let ent = mk_input(
+                        "Open or create profile path (e.g. dev or ~/.local/state/nix/profiles/dev)",
+                        "",
+                        cx,
+                    );
+                    cx.subscribe(&ent, |this, _, ev: &TextInputEvent, cx| {
+                        if matches!(ev, TextInputEvent::Submit(_)) {
+                            this.action_open_custom_nix_profile(cx);
+                        }
+                    })
+                    .detach();
+                    ent
+                },
                 pkg_add: {
                     let ent = mk_input(
-                        "Installable or nixpkgs attr (e.g. ripgrep, nixpkgs#jq)",
+                        "Package or flake installable (e.g. ripgrep, nixpkgs#jq, github:owner/repo#pkg)",
                         "",
                         cx,
                     );
@@ -312,9 +324,12 @@ impl StrataApp {
                     .detach();
                     ent
                 },
-                pkg_filter: mk_input("Filter profile packages...", "", cx),
-                wipe_older: mk_input("Retention (e.g. 14d or blank = all old)", "", cx),
-                selected_profile: String::new(),
+                pkg_filter: mk_input("Filter installed packages...", "", cx),
+                wipe_older: mk_input("e.g. 14d (blank = all non-current)", "", cx),
+                selected_profile_path: None,
+                active_tab: 0,
+                compare_from_gen: None,
+                compare_to_gen: None,
                 snapshot: None,
                 loading: false,
                 show_history: false,
@@ -460,6 +475,7 @@ impl StrataApp {
                 job_summary: String::new(),
                 job_log_lines: Vec::new(),
                 show_tech_log: false,
+                show_advanced_target: false,
                 disk: mk_input("/dev/nvme0n1", "/dev/vda", cx),
                 target_root: mk_input("/mnt (live) or staging path", "/mnt", cx),
                 encryption: true,
@@ -500,8 +516,7 @@ impl StrataApp {
             &self.packages.add_input,
             &self.packages.nix_search_input,
             &self.packages.filter_input,
-            &self.nix_profiles.create_name,
-            &self.nix_profiles.create_pkg,
+            &self.nix_profiles.custom_path,
             &self.nix_profiles.pkg_add,
             &self.nix_profiles.pkg_filter,
             &self.nix_profiles.wipe_older,
@@ -793,25 +808,14 @@ impl StrataApp {
             return;
         }
         self.nix_profiles.loading = true;
-        let hint = if self.nix_profiles.selected_profile.is_empty() {
-            None
-        } else {
-            Some(self.nix_profiles.selected_profile.clone())
-        };
+        let hint = self.nix_profiles.selected_profile_path.clone();
         let done_msg = msg.map(str::to_string);
         cx.notify();
         self.run_bg(
             move || collect_nix_profiles_snapshot(hint.as_deref()),
             move |this, snap, cx| {
                 this.nix_profiles.loading = false;
-                if this.nix_profiles.selected_profile.is_empty()
-                    || !snap
-                        .profiles
-                        .iter()
-                        .any(|p| p.name == this.nix_profiles.selected_profile)
-                {
-                    this.nix_profiles.selected_profile = snap.selected_name.clone();
-                }
+                this.nix_profiles.selected_profile_path = Some(snap.selected_path.clone());
                 this.nix_profiles.snapshot = Some(snap);
                 if let Some(m) = done_msg {
                     this.set_status(true, m, cx);
@@ -987,28 +991,20 @@ impl StrataApp {
                     .timer(Duration::from_millis(65))
                     .await;
                 let mut msgs = Vec::new();
+                let mut disconnected = false;
                 loop {
                     match rx.try_recv() {
                         Ok(m) => msgs.push(m),
                         Err(mpsc::TryRecvError::Empty) => break,
                         Err(mpsc::TryRecvError::Disconnected) => {
-                            let _ = this.update(cx, |app, cx| {
-                                if app.worker_busy {
-                                    app.worker_busy = false;
-                                    app.worker_progress = None;
-                                    app.worker_title = "Idle".into();
-                                    cx.notify();
-                                }
-                            });
-                            return;
+                            disconnected = true;
+                            break;
                         }
                     }
                 }
-                if msgs.is_empty() {
-                    continue;
-                }
                 let mut stop = false;
                 let _ = this.update(cx, |app, cx| {
+                    let mut saw_terminal = false;
                     for msg in msgs {
                         match msg {
                             WorkerMsg::Progress(ev) => {
@@ -1030,6 +1026,7 @@ impl StrataApp {
                                     preview: prev,
                                     boot_only,
                                 });
+                                saw_terminal = true;
                                 stop = true;
                             }
                             WorkerMsg::Finished { ok, summary } => {
@@ -1044,13 +1041,36 @@ impl StrataApp {
                                 let p = app.active_page.clone();
                                 app.refresh_page_state(&p, cx);
                                 app.set_status(ok, summary, cx);
+                                saw_terminal = true;
                                 stop = true;
+                            }
+                        }
+                    }
+                    if disconnected && !saw_terminal {
+                        if app.worker_busy {
+                            app.worker_busy = false;
+                            app.worker_progress = None;
+                            app.worker_title = "Idle".into();
+                        }
+                        if app.installer.job_active {
+                            app.on_installer_finished_ev(
+                                false,
+                                "Background worker terminated unexpectedly before reporting completion. Check /tmp/strata-install.log.",
+                            );
+                        }
+                        stop = true;
+                    } else if !stop && app.installer.job_active {
+                        if let Some(t0) = app.installer.job_started {
+                            let elapsed = t0.elapsed().as_secs_f64();
+                            let prev_sec = app.installer.job_elapsed_secs.unwrap_or(-1.0).floor();
+                            if elapsed.floor() != prev_sec {
+                                app.installer.job_elapsed_secs = Some(elapsed);
                             }
                         }
                     }
                     cx.notify();
                 });
-                if stop {
+                if stop || disconnected {
                     break;
                 }
             }
@@ -1293,15 +1313,6 @@ impl StrataApp {
             ConfirmAction::ClearAllPackages => {
                 self.run_save(None, move || clear_packages(&cfg), cx);
             }
-            ConfirmAction::DeleteNixProfile { name } => {
-                self.run_action(
-                    &format!("Deleting Nix profile '{}'...", name),
-                    None,
-                    true,
-                    move || delete_nix_profile(&cfg, &name),
-                    cx,
-                );
-            }
             ConfirmAction::UpgradeAllProfilePackages { name, path } => {
                 self.spawn_worker(
                     &format!("Upgrading packages in Nix profile '{}'...", name),
@@ -1517,6 +1528,8 @@ impl StrataApp {
 
         div()
             .w_full()
+            .min_w_0()
+            .overflow_hidden()
             .h(px(46.0))
             .px(px(12.0))
             .bg(t.header_bg)
@@ -1529,6 +1542,7 @@ impl StrataApp {
             .gap(px(10.0))
             .child(
                 div()
+                    .flex_shrink_0()
                     .flex()
                     .flex_row()
                     .items_center()
@@ -1570,9 +1584,12 @@ impl StrataApp {
                 d.child(
                     div()
                         .id("hdr-cmd-palette")
-                        .w(px(300.0))
+                        .flex_1()
+                        .max_w(px(300.0))
+                        .min_w(px(140.0))
                         .h(px(30.0))
                         .px(px(10.0))
+                        .overflow_hidden()
                         .rounded(px(6.0))
                         .bg(t.inset_bg)
                         .border_1()
@@ -1583,11 +1600,16 @@ impl StrataApp {
                         .flex_row()
                         .items_center()
                         .justify_between()
+                        .gap(px(6.0))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.open_command_palette(window, cx);
                         }))
                         .child(
                             div()
+                                .flex_1()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
                                 .text_size(px(12.0))
                                 .text_color(t.fg_muted)
                                 .child("Jump to workspace or action..."),
@@ -1597,6 +1619,7 @@ impl StrataApp {
             })
             .child(
                 div()
+                    .flex_shrink_0()
                     .flex()
                     .flex_row()
                     .items_center()
@@ -1863,8 +1886,13 @@ impl StrataApp {
                     .flex_row()
                     .items_center()
                     .justify_between()
+                    .gap(px(8.0))
                     .child(
                         div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
                             .text_size(px(11.0))
                             .text_color(t.fg_muted)
                             .child(if self.worker_busy {
@@ -1888,6 +1916,8 @@ impl StrataApp {
         let t = self.tokens;
         div()
             .w_full()
+            .min_w_0()
+            .overflow_hidden()
             .bg(t.surface)
             .border_t_1()
             .border_color(t.hairline)
@@ -1899,6 +1929,7 @@ impl StrataApp {
             .child(
                 div()
                     .w_full()
+                    .min_w_0()
                     .flex()
                     .flex_row()
                     .items_center()
@@ -1907,6 +1938,8 @@ impl StrataApp {
                     .child(
                         div()
                             .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
                             .flex()
                             .flex_row()
                             .items_center()
@@ -1922,16 +1955,21 @@ impl StrataApp {
                             ))
                             .child(
                                 div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
                                     .text_size(px(11.5))
                                     .text_color(t.fg_muted)
                                     .child(self.worker_detail.clone()),
                             ),
                     )
                     .children(self.worker_progress.map(|frac| {
-                        div().w(px(180.0)).child(progress_bar(frac, None, &t))
+                        div().w(px(160.0)).flex_shrink_0().child(progress_bar(frac, None, &t))
                     }))
                     .child(
                         div()
+                            .flex_shrink_0()
                             .flex()
                             .flex_row()
                             .items_center()
@@ -2407,8 +2445,10 @@ impl Render for StrataApp {
         let status_strip = self.status_banner.as_ref().map(|(ok, msg)| {
             div()
                 .w_full()
+                .min_w_0()
+                .overflow_hidden()
                 .px(px(16.0))
-                .py(px(7.0))
+                .py(px(8.0))
                 .bg(if *ok { t.ok_bg } else { t.err_bg })
                 .border_b_1()
                 .border_color(if *ok { t.ok_border } else { t.err_border })
@@ -2419,6 +2459,8 @@ impl Render for StrataApp {
                 .gap(px(10.0))
                 .child(
                     div()
+                        .flex_1()
+                        .min_w_0()
                         .flex()
                         .flex_row()
                         .items_center()
@@ -2428,7 +2470,15 @@ impl Render for StrataApp {
                             if *ok { BadgeTone::Ok } else { BadgeTone::Err },
                             &t,
                         ))
-                        .child(div().text_size(px(12.0)).text_color(t.fg).child(msg.clone())),
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_size(px(12.0))
+                                .line_height(px(17.0))
+                                .text_color(t.fg)
+                                .child(msg.clone()),
+                        ),
                 )
                 .child(
                     design_system::icon_btn("status-dismiss", "✕", &t).on_click(
@@ -2488,6 +2538,7 @@ impl Render for StrataApp {
                     .child(
                         div()
                             .flex_1()
+                            .min_w_0()
                             .h_full()
                             .overflow_hidden()
                             .flex()
@@ -2497,11 +2548,19 @@ impl Render for StrataApp {
                                 div()
                                     .id("workspace-scroll")
                                     .flex_1()
+                                    .min_w_0()
                                     .w_full()
                                     .overflow_y_scroll()
                                     .px(px(24.0))
                                     .py(px(18.0))
-                                    .child(page_body),
+                                    .child(
+                                        div()
+                                            .w_full()
+                                            .max_w(px(1360.0))
+                                            .mx_auto()
+                                            .min_w_0()
+                                            .child(page_body),
+                                    ),
                             )
                             .when(self.console_visible, |d| d.child(self.render_console(cx))),
                     ),

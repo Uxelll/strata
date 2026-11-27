@@ -299,14 +299,26 @@ impl StrataApp {
                 .gap(px(6.0))
                 .children(ss.authorized_keys.into_iter().enumerate().map(|(ix, key)| {
                     let k_rm = key.clone();
+                    let display_key = if key.len() > 64 {
+                        let parts: Vec<&str> = key.split_whitespace().collect();
+                        if parts.len() >= 3 {
+                            format!("{} {}… {}", parts[0], &parts[1][..parts[1].len().min(20)], parts[2])
+                        } else {
+                            format!("{}…{}", &key[..36], &key[key.len().saturating_sub(16)..])
+                        }
+                    } else {
+                        key.clone()
+                    };
                     list_row(&t)
                         .child(
                             div()
                                 .flex_1()
+                                .min_w(px(180.0))
+                                .overflow_hidden()
                                 .font_family("JetBrains Mono")
                                 .text_size(px(11.5))
                                 .text_color(t.fg)
-                                .child(key),
+                                .child(display_key),
                         )
                         .child(
                             btn(format!("sec-rmk-{}", ix), "Remove", BtnVariant::Danger, false, &t)
@@ -347,7 +359,7 @@ impl StrataApp {
             )
             .child(keys_body);
 
-        let left_col = div().flex().flex_col().gap(px(14.0)).child(pol_panel).child(keys_panel);
+        let left_col = div().w_full().min_w_0().flex().flex_col().gap(px(14.0)).child(pol_panel).child(keys_panel);
 
         let pw_panel = panel(&t)
             .child(section_header(
@@ -486,7 +498,7 @@ impl StrataApp {
             )
             .child(extra_body);
 
-        let right_col = div().flex().flex_col().gap(px(14.0)).child(pw_panel).child(users_panel);
+        let right_col = div().w_full().min_w_0().flex().flex_col().gap(px(14.0)).child(pw_panel).child(users_panel);
 
         div()
             .w_full()

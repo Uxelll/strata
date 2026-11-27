@@ -66,12 +66,15 @@ impl StrataApp {
 
             let card = if is_active { panel_active(&t) } else { panel(&t) };
             card.flex_1()
-                .min_w(px(340.0))
+                .min_w(px(290.0))
                 .child(swatch_bar)
                 .child(
                     div()
+                        .w_full()
+                        .min_w_0()
                         .flex()
                         .flex_row()
+                        .flex_wrap()
                         .items_center()
                         .justify_between()
                         .gap(px(8.0))
@@ -86,6 +89,7 @@ impl StrataApp {
                             div()
                                 .flex()
                                 .flex_row()
+                                .flex_wrap()
                                 .gap(px(6.0))
                                 .child(code_pill(format!("AAA {}", m.contrast), &t))
                                 .when(is_active, |d| d.child(badge("ACTIVE", BadgeTone::Ok, &t))),
@@ -93,14 +97,20 @@ impl StrataApp {
                 )
                 .child(
                     div()
+                        .w_full()
+                        .min_w_0()
                         .text_size(px(12.0))
+                        .line_height(px(17.0))
                         .text_color(t.fg_muted)
                         .child(format!("{} — {}", m.family, m.description)),
                 )
                 .child(
                     div()
+                        .w_full()
+                        .min_w_0()
                         .flex()
                         .flex_row()
+                        .flex_wrap()
                         .items_center()
                         .justify_between()
                         .gap(px(8.0))

@@ -332,10 +332,12 @@ impl StrataApp {
             .child(
                 div()
                     .w_full()
+                    .min_w_0()
                     .flex()
                     .flex_row()
+                    .flex_wrap()
                     .gap(px(8.0))
-                    .child(div().flex_1().child(self.packages.add_input.clone()))
+                    .child(div().flex_1().min_w(px(220.0)).child(self.packages.add_input.clone()))
                     .child(
                         btn("pkg-add-btn", "Add to Manifest", BtnVariant::Primary, false, &t)
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -347,10 +349,12 @@ impl StrataApp {
             .child(
                 div()
                     .w_full()
+                    .min_w_0()
                     .flex()
                     .flex_row()
+                    .flex_wrap()
                     .gap(px(8.0))
-                    .child(div().flex_1().child(self.packages.nix_search_input.clone()))
+                    .child(div().flex_1().min_w(px(220.0)).child(self.packages.nix_search_input.clone()))
                     .child(
                         btn(
                             "pkg-nix-search",
@@ -420,11 +424,14 @@ impl StrataApp {
                                     .child(
                                         div()
                                             .flex_1()
+                                            .min_w(px(220.0))
                                             .flex()
                                             .flex_col()
                                             .gap(px(3.0))
                                             .child(
                                                 div()
+                                                    .w_full()
+                                                    .min_w_0()
                                                     .flex()
                                                     .flex_row()
                                                     .flex_wrap()
@@ -448,13 +455,15 @@ impl StrataApp {
                                                     }),
                                             )
                                             .when(!hit.description.is_empty(), |d| {
-                                                d.child(div().text_size(px(11.5)).text_color(t.fg_muted).child(hit.description.clone()))
+                                                d.child(div().w_full().min_w_0().text_size(px(11.5)).text_color(t.fg_muted).child(hit.description.clone()))
                                             }),
                                     )
                                     .child(
                                         div()
+                                            .flex_shrink_0()
                                             .flex()
                                             .flex_row()
+                                            .flex_wrap()
                                             .gap(px(6.0))
                                             .child(
                                                 btn(format!("pks-in-{}", ix), "Inspect", BtnVariant::Secondary, false, &t)
@@ -699,6 +708,7 @@ impl StrataApp {
                         .child(
                             div()
                                 .flex_1()
+                                .min_w(px(220.0))
                                 .flex()
                                 .flex_row()
                                 .items_center()
@@ -720,11 +730,14 @@ impl StrataApp {
                                 .child(
                                     div()
                                         .flex_1()
+                                        .min_w_0()
                                         .flex()
                                         .flex_col()
                                         .gap(px(3.0))
                                         .child(
                                             div()
+                                                .w_full()
+                                                .min_w_0()
                                                 .flex()
                                                 .flex_row()
                                                 .flex_wrap()
@@ -741,14 +754,16 @@ impl StrataApp {
                                                 .children(v_bdg),
                                         )
                                         .when_some(desc, |d, ds| {
-                                            d.child(div().text_size(px(11.5)).text_color(t.fg_muted).child(ds))
+                                            d.child(div().w_full().min_w_0().text_size(px(11.5)).text_color(t.fg_muted).child(ds))
                                         }),
                                 ),
                         )
                         .child(
                             div()
+                                .flex_shrink_0()
                                 .flex()
                                 .flex_row()
+                                .flex_wrap()
                                 .gap(px(6.0))
                                 .child(
                                     btn(format!("pkg-insp-{}", ix), "Inspect", BtnVariant::Secondary, false, &t)
@@ -1100,15 +1115,18 @@ impl StrataApp {
                             list_row(&t)
                                 .child(
                                     div()
+                                        .flex_1()
+                                        .min_w(px(200.0))
                                         .flex()
                                         .flex_row()
+                                        .flex_wrap()
                                         .items_center()
                                         .gap(px(8.0))
                                         .child(code_pill(pkg.element_name.clone(), &t))
                                         .when(!pkg.version.is_empty(), |d| {
                                             d.child(badge(format!("v{}", pkg.version), BadgeTone::Info, &t))
                                         })
-                                        .child(div().font_family("JetBrains Mono").text_size(px(11.0)).text_color(t.fg_muted).child(pkg.attr_path.clone())),
+                                        .child(div().flex_1().min_w(px(140.0)).font_family("JetBrains Mono").text_size(px(11.0)).text_color(t.fg_muted).child(pkg.attr_path.clone())),
                                 )
                                 .when(in_sys, |d| d.child(badge("ALSO DECLARED", BadgeTone::Warn, &t)))
                                 .when(!in_sys && valid, |d| {
@@ -1198,14 +1216,17 @@ impl StrataApp {
                 hist_panel = hist_panel.children(recs.into_iter().map(|r| {
                     list_row(&t).child(
                         div()
+                            .flex_1()
+                            .min_w_0()
                             .flex()
                             .flex_row()
+                            .flex_wrap()
                             .items_center()
                             .gap(px(8.0))
                             .child(badge(if r.ok { "OK" } else { "ERR" }, if r.ok { BadgeTone::Ok } else { BadgeTone::Err }, &t))
                             .child(code_pill(r.category, &t))
                             .child(div().text_size(px(11.0)).text_color(t.fg_muted).child(r.timestamp_utc))
-                            .child(div().text_size(px(12.0)).text_color(t.fg).child(r.summary)),
+                            .child(div().flex_1().min_w(px(180.0)).text_size(px(12.0)).text_color(t.fg).child(r.summary)),
                     )
                 }));
             }

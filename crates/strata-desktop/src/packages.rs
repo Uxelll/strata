@@ -1118,6 +1118,7 @@ mod tests {
                 version: "14.1.1".into(),
                 priority: 5,
                 active: true,
+                upgradable: true,
             }],
         )];
         let overlaps = find_profile_package_overlaps(&["ripgrep".into(), "jq".into()], &prof_pkgs);
