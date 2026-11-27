@@ -30,8 +30,17 @@ use strata_core::intelligence::{
     HEALTH_SNAPSHOT_PATH,
 };
 use strata_core::lock::format_unix_timestamp_utc;
+use strata_core::resilience::{
+    assess_disaster_recovery_in, correlate_security_incidents, detect_runtime_config_drift_in,
+    evaluate_hardware_reliability, evaluate_network_resilience, predict_resource_contention,
+    read_activation_verify_from, read_net_interface_stats_in, read_resilience_snapshot_from,
+    synthesize_resilience_decisions, verify_post_activation, ActivationVerifyReport,
+    ConfigDriftReport, HardwareReliabilityReport, HardwareTrendSample, ResilienceSnapshot,
+    ResilienceState, ACTIVATION_VERIFY_PATH, DEFAULT_HARDWARE_TREND_CAP, DEFAULT_INCIDENT_CAP,
+    RESILIENCE_SNAPSHOT_PATH,
+};
 use strata_core::state::{
-    get_intelligence_policy, get_orchestration_policy, get_recovery_policy,
+    get_intelligence_policy, get_orchestration_policy, get_recovery_policy, get_resilience_policy,
     load_or_default_manifest, IntelligencePolicy,
 };
 use strata_core::VERSION;
@@ -63,6 +72,7 @@ struct ParsedArgs {
     unit: Option<String>,
     proposal_id: Option<String>,
     action: Option<String>,
+    strict: bool,
 }
 
 fn now_epoch_secs() -> u64 {
@@ -246,6 +256,25 @@ fn load_integrity_baseline(path: &Path) -> IntegrityBaseline {
         .ok()
         .and_then(|raw| serde_json::from_str::<IntegrityBaseline>(&raw).ok())
         .unwrap_or_default()
+}
+
+fn load_resilience_state(path: &Path) -> ResilienceState {
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<ResilienceState>(&raw).ok())
+        .unwrap_or_default()
+}
+
+fn load_activated_manifest() -> Option<strata_core::json::JsonValue> {
+    let raw = fs::read_to_string("/etc/strata/activated-manifest.json").ok()?;
+    strata_core::json::JsonValue::parse(&raw).ok()
+}
+
+fn read_current_nixos_generation() -> String {
+    fs::read_link("/nix/var/nix/profiles/system")
+        .ok()
+        .and_then(|p| p.file_name().and_then(|s| s.to_str()).map(str::to_string))
+        .unwrap_or_else(|| "current-system".into())
 }
 
 fn run_emergency_snapshot_reclaim(persist_root: &Path, dry_run: bool) -> Option<String> {
@@ -733,7 +762,143 @@ fn run_tick(paths: &TickPaths) -> Result<HealthSnapshot, String> {
         recent_actions,
     };
 
-    // 8. Cross-Subsystem Decision Engine & Rollback Intelligence
+    // 8. Round 4 Predictive Resilience, Drift, Incident Correlation, DR & Contention
+    let res_pol = get_resilience_policy(&doc);
+    let res_state_path = paths.state_dir.join("resilience-state.json");
+    let res_snap_path = paths.state_dir.join("resilience-snapshot.json");
+    let hw_trend_path = paths.log_dir.join("strata-hardware-trends.jsonl");
+    let incident_ledger_path = paths.log_dir.join("strata-incidents.jsonl");
+
+    let mut res_state = load_resilience_state(&res_state_path);
+    let activated_doc = load_activated_manifest();
+    let mounts_raw = fs::read_to_string("/proc/mounts").unwrap_or_default();
+
+    let config_drift = if res_pol.enable && res_pol.config_drift_check {
+        detect_runtime_config_drift_in(
+            &doc,
+            activated_doc.as_ref(),
+            Path::new("/proc/sys"),
+            &mounts_raw,
+            Path::new("/sys/module/apparmor/parameters/enabled"),
+            &failed_units,
+        )
+    } else {
+        ConfigDriftReport::default()
+    };
+
+    for df in &config_drift.findings {
+        if df.attribution == strata_core::resilience::DriftAttribution::UnexpectedRuntimeDrift {
+            events.push(HealthEvent::new(
+                now,
+                EventDomain::Security,
+                df.severity,
+                "runtime_config_drift",
+                df.detail.clone(),
+                None,
+            ));
+        }
+    }
+
+    let incidents = if res_pol.enable && res_pol.incident_correlation {
+        correlate_security_incidents(now, &snapshot.security, &runtime_audit, &config_drift)
+    } else {
+        Vec::new()
+    };
+    for inc in &incidents {
+        events.push(HealthEvent::new(
+            now,
+            EventDomain::Security,
+            inc.severity,
+            inc.rule_id.clone(),
+            inc.title.clone(),
+            None,
+        ));
+        let _ = append_ring_jsonl(&incident_ledger_path, inc, DEFAULT_INCIDENT_CAP);
+    }
+
+    let max_nvme_temp_c = snapshot
+        .storage
+        .disks
+        .iter()
+        .filter_map(|d| d.temperature_c)
+        .reduce(f32::max);
+    let nvme_unhealthy_count = snapshot.storage.disks.iter().filter(|d| !d.healthy).count();
+    let hw_sample = HardwareTrendSample {
+        epoch_secs: now,
+        timestamp_utc: format_unix_timestamp_utc(now),
+        peak_temp_c: thermal.peak_temp_c,
+        max_nvme_temp_c,
+        nvme_unhealthy_count,
+        edac_ce_count: runtime_audit.hardware_errors.edac_ce_count,
+        edac_ue_count: runtime_audit.hardware_errors.edac_ue_count,
+    };
+    let hardware_reliability = if res_pol.enable && res_pol.hardware_trends {
+        let hw_hist: Vec<HardwareTrendSample> =
+            read_ring_jsonl(&hw_trend_path, DEFAULT_HARDWARE_TREND_CAP);
+        let rep =
+            evaluate_hardware_reliability(&hw_hist, &hw_sample, intel_pol.thermal_guard_c as f32);
+        let _ = append_ring_jsonl(&hw_trend_path, &hw_sample, DEFAULT_HARDWARE_TREND_CAP);
+        rep
+    } else {
+        HardwareReliabilityReport {
+            reliability_score: 100,
+            ..Default::default()
+        }
+    };
+
+    let persist_used_pct = sample
+        .persist_used_mib
+        .saturating_mul(100)
+        .checked_div(sample.persist_total_mib)
+        .unwrap_or(0)
+        .min(100) as u8;
+    let disaster_recovery =
+        assess_disaster_recovery_in(&paths.persist_root, now, &res_pol, persist_used_pct);
+
+    let net_ifaces = read_net_interface_stats_in(Path::new("/sys/class/net"));
+    let vpn_expected = doc
+        .get_path(&["network", "tailscale"])
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let vpn_sock = Path::new("/run/tailscale/tailscaled.sock").exists();
+    let network_resilience = evaluate_network_resilience(
+        now,
+        snapshot.network.state,
+        &net_ifaces,
+        vpn_expected,
+        vpn_sock,
+        res_pol.network_flap_threshold,
+        &mut res_state,
+    );
+    if network_resilience.flapping {
+        events.push(HealthEvent::new(
+            now,
+            EventDomain::Network,
+            EventSeverity::Warn,
+            "network_resilience_flapping",
+            network_resilience
+                .warnings
+                .first()
+                .cloned()
+                .unwrap_or_else(|| "Recurring network instability detected".into()),
+            None,
+        ));
+    }
+
+    let resource_contention = predict_resource_contention(&history, &sample);
+
+    let resilience_snap = ResilienceSnapshot {
+        epoch_secs: now,
+        timestamp_utc: format_unix_timestamp_utc(now),
+        config_drift,
+        incidents,
+        hardware_reliability,
+        disaster_recovery,
+        network_resilience,
+        resource_contention,
+    };
+
+    // 9. Cross-Subsystem Decision Engine & Rollback Intelligence
     let boot_health_raw = fs::read_to_string(&boot_health_log_path).unwrap_or_default();
     let recent_degraded_boots = count_recent_degraded_boots(&boot_health_raw);
     let prev_gen = read_previous_nixos_generation();
@@ -745,12 +910,17 @@ fn run_tick(paths: &TickPaths) -> Result<HealthSnapshot, String> {
         prev_gen,
         &mut decision_queue,
     );
+    if res_pol.enable {
+        synthesize_resilience_decisions(now, &resilience_snap, &mut decision_queue);
+    }
 
     // Persist state & bounded ring buffers (best-effort on log_dir if unprivileged)
     write_json_atomic(&heal_state_path, &heal_state)?;
     write_json_atomic(&baseline_path, &baseline)?;
     write_json_atomic(&snapshot_path, &snapshot)?;
     write_json_atomic(&runtime_audit_path, &runtime_audit)?;
+    write_json_atomic(&res_state_path, &res_state)?;
+    write_json_atomic(&res_snap_path, &resilience_snap)?;
     write_json_atomic(&decision_queue_path, &decision_queue)?;
     let _ = append_ring_jsonl(&telemetry_ring_path, &sample, DEFAULT_TELEMETRY_CAP);
     for ev in &events {
@@ -758,6 +928,88 @@ fn run_tick(paths: &TickPaths) -> Result<HealthSnapshot, String> {
     }
 
     Ok(snapshot)
+}
+
+fn run_verify_activation(paths: &TickPaths) -> Result<ActivationVerifyReport, String> {
+    let now = now_epoch_secs();
+    let mut cfg = AppConfig::resolve(&ConfigOverrides::default()).map_err(|e| e.to_string())?;
+    if let Some(ref mp) = paths.manifest_override {
+        cfg.manifest_path.value = mp.clone();
+    }
+    let doc = load_or_default_manifest(&cfg);
+    let activated_doc = load_activated_manifest();
+    let failed_units = query_failed_units();
+    let mounts_raw = fs::read_to_string("/proc/mounts").unwrap_or_default();
+    let drift = detect_runtime_config_drift_in(
+        &doc,
+        activated_doc.as_ref(),
+        Path::new("/proc/sys"),
+        &mounts_raw,
+        Path::new("/sys/module/apparmor/parameters/enabled"),
+        &failed_units,
+    );
+    let persist_ok = paths.persist_root.exists() && fs::read_dir(&paths.persist_root).is_ok();
+    let audit_path = paths.state_dir.join("runtime-audit.json");
+    let posture = read_runtime_audit_from(&audit_path)
+        .map(|a| a.security_posture_score)
+        .unwrap_or_else(|| assess_security_posture(&doc, &[], 0).0);
+    let gen = read_current_nixos_generation();
+
+    let report = verify_post_activation(now, &gen, &failed_units, &drift, persist_ok, posture);
+    let out_path = if paths.state_dir == Path::new("/run/strata") {
+        PathBuf::from(ACTIVATION_VERIFY_PATH)
+    } else {
+        paths.state_dir.join("activation-verify.json")
+    };
+    write_json_atomic(&out_path, &report)?;
+
+    if !report.passed {
+        let q_path = if paths.state_dir == Path::new("/run/strata") {
+            PathBuf::from(DECISION_QUEUE_PATH)
+        } else {
+            paths.state_dir.join("decision-queue.json")
+        };
+        let mut q = read_decision_queue_from(&q_path);
+        let prev_gen = read_previous_nixos_generation();
+        q.upsert(
+            DecisionProposal {
+                id: "rollback-failed-activation".into(),
+                created_epoch: now,
+                timestamp_utc: format_unix_timestamp_utc(now),
+                domain: EventDomain::SelfHeal,
+                action: ProposalActionKind::RollbackGeneration,
+                title: format!("Post-Activation Failed for {} — Recommend Rollback", gen),
+                summary: report.summary.clone(),
+                confidence_pct: 94,
+                risk: RiskTier::High,
+                requires_human_approval: true,
+                reversible: true,
+                evidence: report.failed_checks.clone(),
+                recommended_command: Some(match prev_gen {
+                    Some(g) => format!("strata-priv-helper rollback --generation {}", g),
+                    None => "strata-priv-helper rollback".into(),
+                }),
+                status: ProposalStatus::Pending,
+            },
+            now,
+        );
+        let _ = write_json_atomic(&q_path, &q);
+        let ev = HealthEvent::new(
+            now,
+            EventDomain::SelfHeal,
+            EventSeverity::Critical,
+            "activation_verify_failed",
+            report.summary.clone(),
+            None,
+        );
+        let _ = append_ring_jsonl(
+            &paths.log_dir.join("strata-events.jsonl"),
+            &ev,
+            DEFAULT_EVENT_CAP,
+        );
+    }
+
+    Ok(report)
 }
 
 fn run_heal_unit(unit: &str, paths: &TickPaths) -> Result<String, String> {
@@ -940,6 +1192,7 @@ fn parse_common_flags(args: &[String]) -> Result<ParsedArgs, String> {
     let mut unit = None;
     let mut proposal_id = None;
     let mut action = None;
+    let mut strict = false;
     let mut i = 0usize;
     while i < args.len() {
         match args[i].as_str() {
@@ -980,6 +1233,7 @@ fn parse_common_flags(args: &[String]) -> Result<ParsedArgs, String> {
             }
             "--dry-run" => paths.dry_run = true,
             "--json" => paths.json_out = true,
+            "--strict" => strict = true,
             other => return Err(format!("unknown flag '{}'", other)),
         }
         i += 1;
@@ -989,15 +1243,18 @@ fn parse_common_flags(args: &[String]) -> Result<ParsedArgs, String> {
         unit,
         proposal_id,
         action,
+        strict,
     })
 }
 
 fn run_self_test() -> Result<String, String> {
     let dir = env::temp_dir().join(format!("strata-watch-selftest-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
+    let persist_dir = dir.join("persist");
+    fs::create_dir_all(&persist_dir).map_err(|e| e.to_string())?;
     let paths = TickPaths {
         manifest_override: None,
-        persist_root: dir.join("persist"),
+        persist_root: persist_dir,
         state_dir: dir.join("run"),
         log_dir: dir.join("log"),
         dry_run: true,
@@ -1011,6 +1268,15 @@ fn run_self_test() -> Result<String, String> {
     let audit = read_runtime_audit_from(&paths.state_dir.join("runtime-audit.json"))
         .ok_or("failed to reload written runtime-audit.json")?;
     assert!(audit.security_posture_score <= 100);
+
+    let res_snap = read_resilience_snapshot_from(&paths.state_dir.join("resilience-snapshot.json"))
+        .ok_or("failed to reload written resilience-snapshot.json")?;
+    assert!(res_snap.hardware_reliability.reliability_score <= 100);
+
+    let act_rep = run_verify_activation(&paths)?;
+    let reloaded_act = read_activation_verify_from(&paths.state_dir.join("activation-verify.json"))
+        .ok_or("failed to reload written activation-verify.json")?;
+    assert_eq!(reloaded_act.generation, act_rep.generation);
 
     // Seed synthetic decision proposal and exercise human `decide` override roundtrip
     let q_path = paths.state_dir.join("decision-queue.json");
@@ -1042,10 +1308,11 @@ fn run_self_test() -> Result<String, String> {
     let heal_msg = run_heal_unit("chronyd.service", &paths)?;
     let _ = fs::remove_dir_all(&dir);
     Ok(format!(
-        "strata-watch {} self-test OK (score={}, posture={}/100, procs={}, workload={}, net={}, gate='{}', heal='{}')",
+        "strata-watch {} self-test OK (score={}, posture={}/100, hw={}/100, procs={}, workload={}, net={}, gate='{}', heal='{}')",
         VERSION,
         snap.health_score,
         audit.security_posture_score,
+        res_snap.hardware_reliability.reliability_score,
         audit.scanned_processes,
         snap.performance.workload.as_str(),
         snap.network.state.as_str(),
@@ -1058,7 +1325,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     let Some(cmd) = args.first().map(String::as_str) else {
         eprintln!(
-            "Usage: strata-watch <tick|heal-unit|status|maintenance-gate|decisions|decide|self-test> [flags]"
+            "Usage: strata-watch <tick|heal-unit|status|resilience|verify-activation|maintenance-gate|decisions|decide|self-test> [flags]"
         );
         return ExitCode::from(2);
     };
@@ -1181,6 +1448,73 @@ fn main() -> ExitCode {
             }
             Err(e) => {
                 eprintln!("strata-watch decide error: {}", e);
+                ExitCode::FAILURE
+            }
+        },
+        "resilience" => match parse_common_flags(&args[1..]) {
+            Ok(parsed) => {
+                let r_path = if parsed.paths.state_dir == Path::new("/run/strata") {
+                    PathBuf::from(RESILIENCE_SNAPSHOT_PATH)
+                } else {
+                    parsed.paths.state_dir.join("resilience-snapshot.json")
+                };
+                match read_resilience_snapshot_from(&r_path) {
+                    Some(res) => {
+                        if parsed.paths.json_out {
+                            println!(
+                                "{}",
+                                serde_json::to_string_pretty(&res).unwrap_or_else(|_| "{}".into())
+                            );
+                        } else {
+                            println!(
+                                "StrataOS Resilience ({})\nConfig Drift: {} unexpected / {} expected pending\nIncidents: {} | Hardware Reliability: {}/100 | DR Coverage: {}/100 (RPO met={})\nNetwork Flapping: {} (transitions/1h={}) | Contention Risk: {}",
+                                res.timestamp_utc,
+                                res.config_drift.unexpected_count,
+                                res.config_drift.expected_count,
+                                res.incidents.len(),
+                                res.hardware_reliability.reliability_score,
+                                res.disaster_recovery.coverage_score,
+                                res.disaster_recovery.rpo_met,
+                                res.network_resilience.flapping,
+                                res.network_resilience.transitions_last_hour,
+                                res.resource_contention.pressure_risk.as_str()
+                            );
+                        }
+                        ExitCode::SUCCESS
+                    }
+                    None => {
+                        eprintln!("No resilience snapshot found at {}", r_path.display());
+                        ExitCode::FAILURE
+                    }
+                }
+            }
+            Err(e) => {
+                eprintln!("strata-watch resilience error: {}", e);
+                ExitCode::FAILURE
+            }
+        },
+        "verify-activation" => match parse_common_flags(&args[1..]).and_then(|parsed| {
+            let json_out = parsed.paths.json_out;
+            let strict = parsed.strict;
+            run_verify_activation(&parsed.paths).map(|r| (r, json_out, strict))
+        }) {
+            Ok((rep, json_out, strict)) => {
+                if json_out {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&rep).unwrap_or_else(|_| "{}".into())
+                    );
+                } else {
+                    println!("{}", rep.summary);
+                }
+                if strict && !rep.passed {
+                    ExitCode::FAILURE
+                } else {
+                    ExitCode::SUCCESS
+                }
+            }
+            Err(e) => {
+                eprintln!("strata-watch verify-activation error: {}", e);
                 ExitCode::FAILURE
             }
         },

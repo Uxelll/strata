@@ -7,9 +7,7 @@ use super::design_system::{
 use super::state::{ConfirmAction, ModalState, PathTarget, WorkerMsg};
 use super::StrataApp;
 use crate::lifecycle::check_flake_inputs;
-use crate::nix_profiles::{
-    discover_nix_profiles, list_profile_packages, profile_add_package,
-};
+use crate::nix_profiles::{discover_nix_profiles, list_profile_packages, profile_add_package};
 use crate::packages::{
     builtin_package_group, builtin_packages_for_manifest, catalog_description,
     compute_package_sync_for_config, curated_categories, find_profile_package_overlaps,
@@ -28,7 +26,11 @@ fn sorted_declared_packages(declared: &[String], sort_asc: bool) -> Vec<String> 
             .to_ascii_lowercase()
             .cmp(&b.to_ascii_lowercase())
             .then_with(|| a.cmp(b));
-        if sort_asc { ord } else { ord.reverse() }
+        if sort_asc {
+            ord
+        } else {
+            ord.reverse()
+        }
     });
     out
 }
@@ -70,7 +72,9 @@ impl StrataApp {
         let doc = self.cached_doc();
         let declared_set: HashSet<String> = list_packages(&doc).into_iter().collect();
         self.packages.selected.retain(|p| declared_set.contains(p));
-        self.packages.verify_cache.retain(|p, _| declared_set.contains(p));
+        self.packages
+            .verify_cache
+            .retain(|p, _| declared_set.contains(p));
         self.packages.nixpkgs_pill = check_flake_inputs(&self.cfg)
             .ok()
             .and_then(|v| {
@@ -204,8 +208,9 @@ impl StrataApp {
             .map(|s| s.pkg_sync.clone())
             .unwrap_or_else(|| compute_package_sync_for_config(&self.cfg, &doc));
         let builtins = builtin_packages_for_manifest(&doc);
-        let overlap_set: HashSet<String> =
-            redundant_builtin_packages(&doc, &all_pkgs).into_iter().collect();
+        let overlap_set: HashSet<String> = redundant_builtin_packages(&doc, &all_pkgs)
+            .into_iter()
+            .collect();
         let prof_overlaps =
             find_profile_package_overlaps(&all_pkgs, &self.packages.profile_pkgs_cache);
 
@@ -255,33 +260,64 @@ impl StrataApp {
             )
             .when(sync.has_baseline && sync.pending_count() > 0, |d| {
                 d.child(
-                    btn("pkg-rebuild", "Rebuild & Switch →", BtnVariant::Primary, false, &t)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.switch_to_page("lifecycle", cx);
-                        })),
+                    btn(
+                        "pkg-rebuild",
+                        "Rebuild & Switch →",
+                        BtnVariant::Primary,
+                        false,
+                        &t,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.switch_to_page("lifecycle", cx);
+                    })),
                 )
             })
             .into_any_element();
 
         // 1. Summary Tiles
-        let (sync_val, sync_sub, sync_tone): (String, &'static str, BadgeTone) = if !sync.has_baseline {
-            ("No Baseline".into(), "All entries await first rebuild", BadgeTone::Muted)
-        } else if sync.pending_count() == 0 {
-            (format!("{} Active", sync.active.len()), "Matches running generation", BadgeTone::Ok)
-        } else {
-            (
-                format!("+{} / -{}", sync.pending_add.len(), sync.pending_remove.len()),
-                "Rebuild & Switch to apply",
-                BadgeTone::Warn,
-            )
-        };
+        let (sync_val, sync_sub, sync_tone): (String, &'static str, BadgeTone) =
+            if !sync.has_baseline {
+                (
+                    "No Baseline".into(),
+                    "All entries await first rebuild",
+                    BadgeTone::Muted,
+                )
+            } else if sync.pending_count() == 0 {
+                (
+                    format!("{} Active", sync.active.len()),
+                    "Matches running generation",
+                    BadgeTone::Ok,
+                )
+            } else {
+                (
+                    format!(
+                        "+{} / -{}",
+                        sync.pending_add.len(),
+                        sync.pending_remove.len()
+                    ),
+                    "Rebuild & Switch to apply",
+                    BadgeTone::Warn,
+                )
+            };
 
         let (ver_val, ver_sub, ver_tone) = if self.packages.verify_loading {
-            ("Checking...".into(), "Evaluating flake nixpkgs".into(), BadgeTone::Info)
+            (
+                "Checking...".into(),
+                "Evaluating flake nixpkgs".into(),
+                BadgeTone::Info,
+            )
         } else if all_pkgs.is_empty() {
-            ("None".into(), "Declare packages to verify".into(), BadgeTone::Muted)
+            (
+                "None".into(),
+                "Declare packages to verify".into(),
+                BadgeTone::Muted,
+            )
         } else if self.packages.verify_cache.is_empty() {
-            ("Unchecked".into(), "Click Verify Attributes".into(), BadgeTone::Muted)
+            (
+                "Unchecked".into(),
+                "Click Verify Attributes".into(),
+                BadgeTone::Muted,
+            )
         } else {
             let checked: Vec<_> = all_pkgs
                 .iter()
@@ -290,11 +326,23 @@ impl StrataApp {
             let issues = checked.iter().filter(|i| i.status.is_issue()).count();
             let ok_n = checked.len().saturating_sub(issues);
             if issues > 0 {
-                (format!("{} Issue(s)", issues), format!("{}/{} verified", ok_n, all_pkgs.len()), BadgeTone::Err)
+                (
+                    format!("{} Issue(s)", issues),
+                    format!("{}/{} verified", ok_n, all_pkgs.len()),
+                    BadgeTone::Err,
+                )
             } else if checked.len() < all_pkgs.len() {
-                (format!("{}/{} OK", ok_n, all_pkgs.len()), "Re-verify recent adds".into(), BadgeTone::Warn)
+                (
+                    format!("{}/{} OK", ok_n, all_pkgs.len()),
+                    "Re-verify recent adds".into(),
+                    BadgeTone::Warn,
+                )
             } else {
-                (format!("{}/{} OK", ok_n, all_pkgs.len()), "All attributes resolve".into(), BadgeTone::Ok)
+                (
+                    format!("{}/{} OK", ok_n, all_pkgs.len()),
+                    "All attributes resolve".into(),
+                    BadgeTone::Ok,
+                )
             }
         };
 
@@ -312,10 +360,20 @@ impl StrataApp {
                 } else {
                     format!("{} already in base OS", overlap_set.len())
                 },
-                if overlap_set.is_empty() { BadgeTone::Info } else { BadgeTone::Warn },
+                if overlap_set.is_empty() {
+                    BadgeTone::Info
+                } else {
+                    BadgeTone::Warn
+                },
                 &t,
             ))
-            .child(metric_tile("GENERATION SYNC", sync_val, sync_sub, sync_tone, &t))
+            .child(metric_tile(
+                "GENERATION SYNC",
+                sync_val,
+                sync_sub,
+                sync_tone,
+                &t,
+            ))
             .child(metric_tile("VERIFICATION", ver_val, ver_sub, ver_tone, &t))
             .child(metric_tile(
                 "BUILT-IN SUITE",
@@ -637,7 +695,13 @@ impl StrataApp {
         };
 
         // 4. Configured extraPackages Inventory
-        let filter_txt = self.packages.filter_input.read(cx).text().trim().to_ascii_lowercase();
+        let filter_txt = self
+            .packages
+            .filter_input
+            .read(cx)
+            .text()
+            .trim()
+            .to_ascii_lowercase();
         let ordered = sorted_declared_packages(&all_pkgs, self.packages.sort_asc);
         let visible_pkgs: Vec<String> = ordered
             .into_iter()
@@ -661,22 +725,42 @@ impl StrataApp {
             })
             .collect();
 
-        let active_n = all_pkgs.iter().filter(|p| sync.state_for(p) == PackageSyncState::Active).count();
-        let pending_n = all_pkgs.iter().filter(|p| sync.state_for(p) == PackageSyncState::PendingAdd).count();
+        let active_n = all_pkgs
+            .iter()
+            .filter(|p| sync.state_for(p) == PackageSyncState::Active)
+            .count();
+        let pending_n = all_pkgs
+            .iter()
+            .filter(|p| sync.state_for(p) == PackageSyncState::PendingAdd)
+            .count();
         let issues_n = all_pkgs
             .iter()
             .filter(|p| {
-                matches_status_filter(p, "issues", &sync, &self.packages.verify_cache, &overlap_set, &prof_overlaps)
+                matches_status_filter(
+                    p,
+                    "issues",
+                    &sync,
+                    &self.packages.verify_cache,
+                    &overlap_set,
+                    &prof_overlaps,
+                )
             })
             .count();
 
         let invalid_pkgs: Vec<String> = sorted_declared_packages(&all_pkgs, true)
             .into_iter()
-            .filter(|p| self.packages.verify_cache.get(p).is_some_and(|i| i.status.is_issue()))
+            .filter(|p| {
+                self.packages
+                    .verify_cache
+                    .get(p)
+                    .is_some_and(|i| i.status.is_issue())
+            })
             .collect();
 
         let all_vis_selected = !visible_pkgs.is_empty()
-            && visible_pkgs.iter().all(|p| self.packages.selected.contains(p));
+            && visible_pkgs
+                .iter()
+                .all(|p| self.packages.selected.contains(p));
         let vis_clone = visible_pkgs.clone();
         let sel_count = self.packages.selected.len();
 
@@ -720,9 +804,15 @@ impl StrataApp {
                                 },
                                 BadgeTone::Ok,
                             ),
-                            VerifyStatus::Broken => (VerifyStatus::Broken.label().into(), BadgeTone::Warn),
-                            VerifyStatus::NotDerivation => (VerifyStatus::NotDerivation.label().into(), BadgeTone::Err),
-                            VerifyStatus::NotFound => (VerifyStatus::NotFound.label().into(), BadgeTone::Err),
+                            VerifyStatus::Broken => {
+                                (VerifyStatus::Broken.label().into(), BadgeTone::Warn)
+                            }
+                            VerifyStatus::NotDerivation => {
+                                (VerifyStatus::NotDerivation.label().into(), BadgeTone::Err)
+                            }
+                            VerifyStatus::NotFound => {
+                                (VerifyStatus::NotFound.label().into(), BadgeTone::Err)
+                            }
                         };
                         badge(lbl, tone, &t)
                     });
@@ -771,13 +861,30 @@ impl StrataApp {
                                                 .when(overlap_set.contains(&pkg), |d| {
                                                     d.child(badge("BUILT-IN", BadgeTone::Warn, &t))
                                                 })
-                                                .when_some(prof_overlaps.get(&pkg).cloned(), |d, profs| {
-                                                    d.child(badge(format!("IN PROFILE ({})", profs.join(", ")), BadgeTone::Warn, &t))
-                                                })
+                                                .when_some(
+                                                    prof_overlaps.get(&pkg).cloned(),
+                                                    |d, profs| {
+                                                        d.child(badge(
+                                                            format!(
+                                                                "IN PROFILE ({})",
+                                                                profs.join(", ")
+                                                            ),
+                                                            BadgeTone::Warn,
+                                                            &t,
+                                                        ))
+                                                    },
+                                                )
                                                 .children(v_bdg),
                                         )
                                         .when_some(desc, |d, ds| {
-                                            d.child(div().w_full().min_w_0().text_size(px(11.5)).text_color(t.fg_muted).child(ds))
+                                            d.child(
+                                                div()
+                                                    .w_full()
+                                                    .min_w_0()
+                                                    .text_size(px(11.5))
+                                                    .text_color(t.fg_muted)
+                                                    .child(ds),
+                                            )
                                         }),
                                 ),
                         )
@@ -789,18 +896,38 @@ impl StrataApp {
                                 .flex_wrap()
                                 .gap(px(6.0))
                                 .child(
-                                    btn(format!("pkg-insp-{}", ix), "Inspect", BtnVariant::Secondary, false, &t)
-                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                    btn(
+                                        format!("pkg-insp-{}", ix),
+                                        "Inspect",
+                                        BtnVariant::Secondary,
+                                        false,
+                                        &t,
+                                    )
+                                    .on_click(cx.listener(
+                                        move |this, _, _, cx| {
                                             this.inspect_package_async(pkg_ins.clone(), cx);
-                                        })),
+                                        },
+                                    )),
                                 )
                                 .child(
-                                    btn(format!("pkg-rm-{}", ix), "Remove", BtnVariant::Danger, false, &t)
-                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                    btn(
+                                        format!("pkg-rm-{}", ix),
+                                        "Remove",
+                                        BtnVariant::Danger,
+                                        false,
+                                        &t,
+                                    )
+                                    .on_click(cx.listener(
+                                        move |this, _, _, cx| {
                                             let cfg = this.cfg.clone();
                                             let p = pkg_rm.clone();
-                                            this.run_save(None, move || remove_packages(&cfg, &[p]), cx);
-                                        })),
+                                            this.run_save(
+                                                None,
+                                                move || remove_packages(&cfg, &[p]),
+                                                cx,
+                                            );
+                                        },
+                                    )),
                                 ),
                         )
                 }))
@@ -993,28 +1120,42 @@ impl StrataApp {
 
         if !invalid_pkgs.is_empty() {
             let cnt = invalid_pkgs.len();
-            let preview = invalid_pkgs.iter().take(5).cloned().collect::<Vec<_>>().join(", ");
+            let preview = invalid_pkgs
+                .iter()
+                .take(5)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", ");
             inv_panel = inv_panel.child(callout(
                 BadgeTone::Err,
                 format!("{} Verification Issue(s) Will Block NixOS Rebuild", cnt),
                 format!("Flagged attributes: {}", preview),
                 Some(
-                    btn("pkg-rm-inv", format!("Remove Invalid ({})", cnt), BtnVariant::Danger, false, &t)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            let det = invalid_pkgs.join("\n");
-                            this.open_confirm(
-                                "Remove Invalid / Broken Packages",
-                                format!("Remove {} failing package attribute(s) from extraPackages?", cnt),
-                                Some(det),
-                                format!("Remove ({})", cnt),
-                                true,
-                                ConfirmAction::RemovePackages {
-                                    packages: invalid_pkgs.clone(),
-                                },
-                                cx,
-                            );
-                        }))
-                        .into_any_element(),
+                    btn(
+                        "pkg-rm-inv",
+                        format!("Remove Invalid ({})", cnt),
+                        BtnVariant::Danger,
+                        false,
+                        &t,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let det = invalid_pkgs.join("\n");
+                        this.open_confirm(
+                            "Remove Invalid / Broken Packages",
+                            format!(
+                                "Remove {} failing package attribute(s) from extraPackages?",
+                                cnt
+                            ),
+                            Some(det),
+                            format!("Remove ({})", cnt),
+                            true,
+                            ConfirmAction::RemovePackages {
+                                packages: invalid_pkgs.clone(),
+                            },
+                            cx,
+                        );
+                    }))
+                    .into_any_element(),
                 ),
                 &t,
             ));
@@ -1044,15 +1185,24 @@ impl StrataApp {
             panel(&t)
                 .child(section_header(
                     "Pending Removals (Still Active Until Rebuild)",
-                    Some(&format!("Removed from manifest.json compared to {}", sync.baseline_label)),
+                    Some(&format!(
+                        "Removed from manifest.json compared to {}",
+                        sync.baseline_label
+                    )),
                     Some(
-                        btn("pkg-rest-all", format!("Restore All ({})", rm_all.len()), BtnVariant::Tonal, false, &t)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                let cfg = this.cfg.clone();
-                                let list = rm_all.clone();
-                                this.run_save(None, move || add_packages(&cfg, &list), cx);
-                            }))
-                            .into_any_element(),
+                        btn(
+                            "pkg-rest-all",
+                            format!("Restore All ({})", rm_all.len()),
+                            BtnVariant::Tonal,
+                            false,
+                            &t,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let cfg = this.cfg.clone();
+                            let list = rm_all.clone();
+                            this.run_save(None, move || add_packages(&cfg, &list), cx);
+                        }))
+                        .into_any_element(),
                     ),
                     &t,
                 ))
@@ -1069,12 +1219,20 @@ impl StrataApp {
                                 .child(badge("PENDING REMOVAL", BadgeTone::Warn, &t)),
                         )
                         .child(
-                            btn(format!("pkg-rest-{}", ix), "Restore", BtnVariant::Tonal, false, &t)
-                                .on_click(cx.listener(move |this, _, _, cx| {
+                            btn(
+                                format!("pkg-rest-{}", ix),
+                                "Restore",
+                                BtnVariant::Tonal,
+                                false,
+                                &t,
+                            )
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
                                     let cfg = this.cfg.clone();
                                     let p = pr.clone();
                                     this.run_save(None, move || add_packages(&cfg, &[p]), cx);
-                                })),
+                                },
+                            )),
                         )
                 }))
         });
@@ -1115,9 +1273,12 @@ impl StrataApp {
         ));
         if self.packages.show_profile_crossref {
             if self.packages.profile_pkgs_cache.is_empty() {
-                prof_panel = prof_panel.child(div().text_size(px(12.0)).text_color(t.fg_muted).child(
-                    "No packages installed in user Nix profiles.",
-                ));
+                prof_panel = prof_panel.child(
+                    div()
+                        .text_size(px(12.0))
+                        .text_color(t.fg_muted)
+                        .child("No packages installed in user Nix profiles."),
+                );
             } else {
                 for (prof_name, pkgs) in &self.packages.profile_pkgs_cache {
                     let sec = inset_box(&t)
@@ -1145,19 +1306,45 @@ impl StrataApp {
                                         .gap(px(8.0))
                                         .child(code_pill(pkg.element_name.clone(), &t))
                                         .when(!pkg.version.is_empty(), |d| {
-                                            d.child(badge(format!("v{}", pkg.version), BadgeTone::Info, &t))
+                                            d.child(badge(
+                                                format!("v{}", pkg.version),
+                                                BadgeTone::Info,
+                                                &t,
+                                            ))
                                         })
-                                        .child(div().flex_1().min_w(px(140.0)).font_family("JetBrains Mono").text_size(px(11.0)).text_color(t.fg_muted).child(pkg.attr_path.clone())),
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w(px(140.0))
+                                                .font_family("JetBrains Mono")
+                                                .text_size(px(11.0))
+                                                .text_color(t.fg_muted)
+                                                .child(pkg.attr_path.clone()),
+                                        ),
                                 )
-                                .when(in_sys, |d| d.child(badge("ALSO DECLARED", BadgeTone::Warn, &t)))
+                                .when(in_sys, |d| {
+                                    d.child(badge("ALSO DECLARED", BadgeTone::Warn, &t))
+                                })
                                 .when(!in_sys && valid, |d| {
                                     d.child(
-                                        btn(format!("pkg-prom-{}-{}", prof_name, ix), "Promote to System", BtnVariant::Tonal, false, &t)
-                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                        btn(
+                                            format!("pkg-prom-{}-{}", prof_name, ix),
+                                            "Promote to System",
+                                            BtnVariant::Tonal,
+                                            false,
+                                            &t,
+                                        )
+                                        .on_click(
+                                            cx.listener(move |this, _, _, cx| {
                                                 let cfg = this.cfg.clone();
                                                 let a = pa.clone();
-                                                this.run_save(None, move || add_packages(&cfg, &[a]), cx);
-                                            })),
+                                                this.run_save(
+                                                    None,
+                                                    move || add_packages(&cfg, &[a]),
+                                                    cx,
+                                                );
+                                            }),
+                                        ),
                                     )
                                 })
                         }));
@@ -1169,11 +1356,18 @@ impl StrataApp {
         // 7. Collapsible Built-In Packages Reference
         let mut bi_panel = panel(&t).child(section_header(
             "Built-In StrataOS System Packages (Core, Desktop & Active Features)",
-            Some(&format!("{} packages included automatically by modules", builtins.len())),
+            Some(&format!(
+                "{} packages included automatically by modules",
+                builtins.len()
+            )),
             Some(
                 btn(
                     "pkg-bi-tog",
-                    if self.packages.show_builtins { "Hide" } else { "Show" },
+                    if self.packages.show_builtins {
+                        "Hide"
+                    } else {
+                        "Show"
+                    },
                     BtnVariant::Secondary,
                     false,
                     &t,
@@ -1187,14 +1381,20 @@ impl StrataApp {
             &t,
         ));
         if self.packages.show_builtins {
-            let mut grouped: BTreeMap<&'static str, Vec<&crate::packages::BuiltinPackage>> = BTreeMap::new();
+            let mut grouped: BTreeMap<&'static str, Vec<&crate::packages::BuiltinPackage>> =
+                BTreeMap::new();
             for item in &builtins {
                 grouped.entry(item.group).or_default().push(item);
             }
             for (grp, items) in grouped {
                 bi_panel = bi_panel.child(
                     inset_box(&t)
-                        .child(section_header(grp, Some(&format!("{} package(s)", items.len())), None, &t))
+                        .child(section_header(
+                            grp,
+                            Some(&format!("{} package(s)", items.len())),
+                            None,
+                            &t,
+                        ))
                         .child(
                             div()
                                 .flex()
@@ -1214,7 +1414,11 @@ impl StrataApp {
             Some(
                 btn(
                     "pkg-hist-tog",
-                    if self.packages.show_history { "Hide" } else { "Show" },
+                    if self.packages.show_history {
+                        "Hide"
+                    } else {
+                        "Show"
+                    },
                     BtnVariant::Secondary,
                     false,
                     &t,
@@ -1230,9 +1434,12 @@ impl StrataApp {
         if self.packages.show_history {
             let recs = self.cached_history_for_categories(&["packages", "nix_profiles"], 12);
             if recs.is_empty() {
-                hist_panel = hist_panel.child(div().text_size(px(12.0)).text_color(t.fg_muted).child(
-                    "No package or Nix profile operations recorded yet.",
-                ));
+                hist_panel = hist_panel.child(
+                    div()
+                        .text_size(px(12.0))
+                        .text_color(t.fg_muted)
+                        .child("No package or Nix profile operations recorded yet."),
+                );
             } else {
                 hist_panel = hist_panel.children(recs.into_iter().map(|r| {
                     list_row(&t).child(
@@ -1244,10 +1451,26 @@ impl StrataApp {
                             .flex_wrap()
                             .items_center()
                             .gap(px(8.0))
-                            .child(badge(if r.ok { "OK" } else { "ERR" }, if r.ok { BadgeTone::Ok } else { BadgeTone::Err }, &t))
+                            .child(badge(
+                                if r.ok { "OK" } else { "ERR" },
+                                if r.ok { BadgeTone::Ok } else { BadgeTone::Err },
+                                &t,
+                            ))
                             .child(code_pill(r.category, &t))
-                            .child(div().text_size(px(11.0)).text_color(t.fg_muted).child(r.timestamp_utc))
-                            .child(div().flex_1().min_w(px(180.0)).text_size(px(12.0)).text_color(t.fg).child(r.summary)),
+                            .child(
+                                div()
+                                    .text_size(px(11.0))
+                                    .text_color(t.fg_muted)
+                                    .child(r.timestamp_utc),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(180.0))
+                                    .text_size(px(12.0))
+                                    .text_color(t.fg)
+                                    .child(r.summary),
+                            ),
                     )
                 }));
             }

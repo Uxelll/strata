@@ -47,6 +47,20 @@ impl StrataApp {
             None => "/persist: unmounted".into(),
         };
 
+        let dr_pill_txt = crate::resilience::read_resilience_snapshot()
+            .map(|r| {
+                format!(
+                    "DR {}/100 · RPO {}",
+                    r.disaster_recovery.coverage_score,
+                    if r.disaster_recovery.rpo_met {
+                        "OK"
+                    } else {
+                        "GAP"
+                    }
+                )
+            })
+            .unwrap_or_else(|| "DR standby".into());
+
         let top_panel = panel(&t)
             .child(section_header(
                 "Checkpoint Management",
@@ -57,6 +71,7 @@ impl StrataApp {
                         .flex_row()
                         .flex_wrap()
                         .gap(px(6.0))
+                        .child(code_pill(dr_pill_txt, &t))
                         .child(code_pill(cap_txt, &t))
                         .child(code_pill(dir_txt.clone(), &t))
                         .into_any_element(),
@@ -71,20 +86,31 @@ impl StrataApp {
                     .flex_row()
                     .flex_wrap()
                     .gap(px(8.0))
-                    .child(div().flex_1().min_w(px(200.0)).child(self.snapshots.label.clone()))
                     .child(
-                        btn("sn-create", "Create Snapshot", BtnVariant::Primary, false, &t)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                let cfg = this.cfg.clone();
-                                let label = this.snapshots.label.read(cx).text().to_string();
-                                this.run_action(
-                                    "Creating read-only Btrfs snapshot...",
-                                    None,
-                                    true,
-                                    move || create_snapshot(&cfg, &label),
-                                    cx,
-                                );
-                            })),
+                        div()
+                            .flex_1()
+                            .min_w(px(200.0))
+                            .child(self.snapshots.label.clone()),
+                    )
+                    .child(
+                        btn(
+                            "sn-create",
+                            "Create Snapshot",
+                            BtnVariant::Primary,
+                            false,
+                            &t,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let cfg = this.cfg.clone();
+                            let label = this.snapshots.label.read(cx).text().to_string();
+                            this.run_action(
+                                "Creating read-only Btrfs snapshot...",
+                                None,
+                                true,
+                                move || create_snapshot(&cfg, &label),
+                                cx,
+                            );
+                        })),
                     ),
             )
             .child(
@@ -104,9 +130,12 @@ impl StrataApp {
                             .flex_wrap()
                             .items_center()
                             .gap(px(10.0))
-                            .child(div().text_size(px(12.0)).text_color(t.fg_muted).child(
-                                "Retain newest N snapshots:",
-                            ))
+                            .child(
+                                div()
+                                    .text_size(px(12.0))
+                                    .text_color(t.fg_muted)
+                                    .child("Retain newest N snapshots:"),
+                            )
                             .child(number_stepper(
                                 "sn-keep",
                                 self.snapshots.keep_count,
@@ -134,7 +163,10 @@ impl StrataApp {
                             let keep = this.snapshots.keep_count.max(0) as usize;
                             this.open_confirm(
                                 "Confirm Snapshot Pruning",
-                                format!("Delete oldest Btrfs snapshots beyond the newest {}?", keep),
+                                format!(
+                                    "Delete oldest Btrfs snapshots beyond the newest {}?",
+                                    keep
+                                ),
                                 None,
                                 "Prune Snapshots",
                                 true,
@@ -156,7 +188,11 @@ impl StrataApp {
                 btn(
                     format!("sn-sc-{}", sc),
                     sc,
-                    if active { BtnVariant::ChipActive } else { BtnVariant::ChipIdle },
+                    if active {
+                        BtnVariant::ChipActive
+                    } else {
+                        BtnVariant::ChipIdle
+                    },
                     false,
                     &t,
                 )
@@ -291,7 +327,13 @@ impl StrataApp {
                     .into_any_element(),
             ));
 
-        let cur_restore_snap = self.snapshots.restore_snap.read(cx).text().trim().to_string();
+        let cur_restore_snap = self
+            .snapshots
+            .restore_snap
+            .read(cx)
+            .text()
+            .trim()
+            .to_string();
         let snaps_body: AnyElement = if self.snapshots.list.is_empty() {
             empty_state(
                 "No Btrfs Snapshots Found",
@@ -338,12 +380,14 @@ impl StrataApp {
                                 false,
                                 &t,
                             )
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.snapshots.restore_snap.update(cx, |i, cx| {
-                                    i.set_text(sname.clone(), cx);
-                                });
-                                cx.notify();
-                            })),
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    this.snapshots.restore_snap.update(cx, |i, cx| {
+                                        i.set_text(sname.clone(), cx);
+                                    });
+                                    cx.notify();
+                                },
+                            )),
                         )
                 }))
                 .into_any_element()
@@ -358,7 +402,13 @@ impl StrataApp {
             ))
             .child(snaps_body);
 
-        let s_trim = self.snapshots.restore_snap.read(cx).text().trim().to_string();
+        let s_trim = self
+            .snapshots
+            .restore_snap
+            .read(cx)
+            .text()
+            .trim()
+            .to_string();
         let r_trim = self
             .snapshots
             .restore_path

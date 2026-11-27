@@ -22,7 +22,7 @@ audit-design:
 test:
     nix build .#checks.x86_64-linux.app --no-link
 
-# Run all 11 NixOS architectural, stateless, storage, performance, security, intelligence, orchestration, and desktop app checks
+# Run all 12 NixOS architectural, stateless, storage, performance, security, intelligence, orchestration, resilience, and desktop app checks
 check:
     nix build \
       .#checks.x86_64-linux.stateless \
@@ -34,6 +34,7 @@ check:
       .#checks.x86_64-linux.design-system \
       .#checks.x86_64-linux.intelligence \
       .#checks.x86_64-linux.orchestration \
+      .#checks.x86_64-linux.resilience \
       .#checks.x86_64-linux.matrix \
       .#checks.x86_64-linux.app \
       --no-link

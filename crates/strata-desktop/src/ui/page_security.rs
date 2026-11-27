@@ -23,7 +23,10 @@ fn has_extra_user_ssh_keys(doc: &JsonValue) -> bool {
             arr.iter().any(|u| {
                 u.get("authorizedKeys")
                     .and_then(|k| k.as_array())
-                    .map(|keys| keys.iter().any(|k| !k.as_str().unwrap_or("").trim().is_empty()))
+                    .map(|keys| {
+                        keys.iter()
+                            .any(|k| !k.as_str().unwrap_or("").trim().is_empty())
+                    })
                     .unwrap_or(false)
             })
         })
@@ -98,7 +101,11 @@ impl StrataApp {
                 btn(
                     format!("sec-hard-{}", h),
                     h,
-                    if active { BtnVariant::ChipActive } else { BtnVariant::ChipIdle },
+                    if active {
+                        BtnVariant::ChipActive
+                    } else {
+                        BtnVariant::ChipIdle
+                    },
                     false,
                     &t,
                 )
@@ -348,12 +355,20 @@ impl StrataApp {
                                 .child(display_key),
                         )
                         .child(
-                            btn(format!("sec-rmk-{}", ix), "Remove", BtnVariant::Danger, false, &t)
-                                .on_click(cx.listener(move |this, _, _, cx| {
+                            btn(
+                                format!("sec-rmk-{}", ix),
+                                "Remove",
+                                BtnVariant::Danger,
+                                false,
+                                &t,
+                            )
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
                                     let cfg = this.cfg.clone();
                                     let k = k_rm.clone();
                                     this.run_save(None, move || remove_ssh_key(&cfg, &k), cx);
-                                })),
+                                },
+                            )),
                         )
                 }))
                 .into_any_element()
@@ -374,7 +389,12 @@ impl StrataApp {
                     .flex_row()
                     .flex_wrap()
                     .gap(px(8.0))
-                    .child(div().flex_1().min_w(px(200.0)).child(self.security.new_key.clone()))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(200.0))
+                            .child(self.security.new_key.clone()),
+                    )
                     .child(
                         btn("sec-add-key", "Add Key", BtnVariant::Primary, false, &t).on_click(
                             cx.listener(|this, _, _, cx| {
@@ -388,7 +408,14 @@ impl StrataApp {
             )
             .child(keys_body);
 
-        let left_col = div().w_full().min_w_0().flex().flex_col().gap(px(14.0)).child(pol_panel).child(keys_panel);
+        let left_col = div()
+            .w_full()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(14.0))
+            .child(pol_panel)
+            .child(keys_panel);
 
         let sec_p1 = self.security.pw1.read(cx).text();
         let sec_p2 = self.security.pw2.read(cx).text();
@@ -514,7 +541,12 @@ impl StrataApp {
                     .flex_wrap()
                     .items_center()
                     .gap(px(8.0))
-                    .child(div().flex_1().min_w(px(180.0)).child(self.security.extra_user.clone()))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(180.0))
+                            .child(self.security.extra_user.clone()),
+                    )
                     .child(checkbox(
                         "sec-eu-wheel",
                         self.security.extra_wheel,
@@ -526,8 +558,8 @@ impl StrataApp {
                         }),
                     ))
                     .child(
-                        btn("sec-eu-add", "Add / Update", BtnVariant::Primary, false, &t)
-                            .on_click(cx.listener(|this, _, _, cx| {
+                        btn("sec-eu-add", "Add / Update", BtnVariant::Primary, false, &t).on_click(
+                            cx.listener(|this, _, _, cx| {
                                 let uname =
                                     this.security.extra_user.read(cx).text().trim().to_string();
                                 if uname.is_empty() {
@@ -546,12 +578,20 @@ impl StrataApp {
                                     move || upsert_extra_user(&cfg, &uname, wheel),
                                     cx,
                                 );
-                            })),
+                            }),
+                        ),
                     ),
             )
             .child(extra_body);
 
-        let right_col = div().w_full().min_w_0().flex().flex_col().gap(px(14.0)).child(pw_panel).child(users_panel);
+        let right_col = div()
+            .w_full()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(14.0))
+            .child(pw_panel)
+            .child(users_panel);
 
         div()
             .w_full()

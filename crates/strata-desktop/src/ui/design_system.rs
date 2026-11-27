@@ -8,9 +8,7 @@
 //! inside cards and never bleeds past container or window boundaries at any resolution.
 
 use crate::theme::{DesignTokens, R_LG, R_MD, R_SM, SP_LG, SP_MD, SP_SM, SP_XS};
-use gpui::{
-    div, prelude::*, px, AnyElement, App, Div, ElementId, SharedString, Stateful, Window,
-};
+use gpui::{div, prelude::*, px, AnyElement, App, Div, ElementId, SharedString, Stateful, Window};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BadgeTone {
@@ -537,7 +535,11 @@ where
     } else {
         t.hover_wash
     };
-    let border = if checked { t.primary } else { t.hairline_strong };
+    let border = if checked {
+        t.primary
+    } else {
+        t.hairline_strong
+    };
     let knob_bg = if checked { t.fg_on_primary } else { t.fg };
 
     div()
@@ -588,7 +590,11 @@ where
                 .rounded(px(R_SM))
                 .bg(if checked { t.primary } else { t.inset_bg })
                 .border_1()
-                .border_color(if checked { t.primary } else { t.hairline_strong })
+                .border_color(if checked {
+                    t.primary
+                } else {
+                    t.hairline_strong
+                })
                 .flex()
                 .items_center()
                 .justify_center()
@@ -632,15 +638,27 @@ where
         .items_center()
         .gap(px(6.0))
         .child(
-            btn(format!("{}-dec", id_prefix), "−", BtnVariant::Secondary, false, t)
-                .px(px(9.0))
-                .on_click(on_dec),
+            btn(
+                format!("{}-dec", id_prefix),
+                "−",
+                BtnVariant::Secondary,
+                false,
+                t,
+            )
+            .px(px(9.0))
+            .on_click(on_dec),
         )
         .child(code_pill(val_str, t).min_w(px(62.0)).justify_center())
         .child(
-            btn(format!("{}-inc", id_prefix), "+", BtnVariant::Secondary, false, t)
-                .px(px(9.0))
-                .on_click(on_inc),
+            btn(
+                format!("{}-inc", id_prefix),
+                "+",
+                BtnVariant::Secondary,
+                false,
+                t,
+            )
+            .px(px(9.0))
+            .on_click(on_inc),
         )
 }
 

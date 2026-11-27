@@ -12,6 +12,7 @@ pub mod intelligence;
 pub mod json;
 pub mod lock;
 pub mod nix_log;
+pub mod resilience;
 pub mod schema;
 pub mod state;
 

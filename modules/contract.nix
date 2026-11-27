@@ -241,6 +241,7 @@
     "recovery"
     "selfHeal"
     "orchestration"
+    "resilience"
     "extraUsers"
     "extraPackages"
     "confirmDisk"

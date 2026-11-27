@@ -129,5 +129,19 @@ pkgs.testers.runNixOSTest {
     machine.succeed("${pkgs.jq}/bin/jq -e '.proposals | any(.id == \"rollback-degraded-generation\" and .status == \"deferred\")' /tmp/r3-inject/run/decision-queue.json")
     machine.succeed("rm -rf /tmp/r3-inject")
     machine.succeed("test -z \"$(systemctl --failed --no-legend)\"")
+
+    # 12. Verify Round 4 Predictive Resilience, Post-Activation Verification, Config Drift & Incident Correlation
+    machine.succeed("systemctl is-active strata-post-activation-verify.service || systemctl start strata-post-activation-verify.service")
+    machine.succeed("${pkgs.jq}/bin/jq -e '.passed == true and .rollbackRecommended == false' /run/strata/activation-verify.json")
+    machine.succeed("systemctl start strata-watch.service")
+    machine.succeed("strata-watch resilience --json | ${pkgs.jq}/bin/jq -e '.hardwareReliability.reliabilityScore >= 80 and .disasterRecovery.verifiedSnapshots >= 1 and .disasterRecovery.rpoMet == true and .configDrift.unexpectedCount == 0'")
+    machine.succeed("test -s /var/log/strata-hardware-trends.jsonl")
+    # Safe Round 4 failure-injection: verify-activation against missing persist root must fail cleanly & emit human-approved rollback proposal
+    machine.succeed("mkdir -p /tmp/r4-inject/run /tmp/r4-inject/log")
+    machine.fail("strata-watch verify-activation --strict --persist-root /tmp/r4-inject/nonexistent-persist --state-dir /tmp/r4-inject/run --log-dir /tmp/r4-inject/log")
+    machine.succeed("${pkgs.jq}/bin/jq -e '.passed == false and .rollbackRecommended == true' /tmp/r4-inject/run/activation-verify.json")
+    machine.succeed("${pkgs.jq}/bin/jq -e '.proposals | any(.id == \"rollback-failed-activation\" and .requiresHumanApproval == true and .status == \"pending\")' /tmp/r4-inject/run/decision-queue.json")
+    machine.succeed("rm -rf /tmp/r4-inject")
+    machine.succeed("test -z \"$(systemctl --failed --no-legend)\"")
   '';
 }

@@ -33,6 +33,7 @@ let
       recovery
       selfHeal
       orchestration
+      resilience
       extraUsers
       extraPackages
       ;

@@ -36,49 +36,63 @@ impl StrataApp {
             .flex_wrap()
             .gap(px(8.0))
             .child(
-                btn("lc-direct-rb", "Direct Rebuild", BtnVariant::Tonal, false, &t).on_click(
-                    cx.listener(|this, _, _, cx| {
-                        let boot_only = this.lifecycle.boot_only;
-                        let target = this.cfg.flake_dir.value.display().to_string();
-                        this.open_confirm(
-                            "Confirm System Rebuild",
-                            format!(
-                                "Run nixos-rebuild {} directly against {}?",
-                                if boot_only { "boot" } else { "switch" },
-                                target
-                            ),
-                            None,
-                            "Rebuild Now",
-                            false,
-                            ConfirmAction::DirectRebuild { boot_only },
-                            cx,
-                        );
-                    }),
-                ),
+                btn(
+                    "lc-direct-rb",
+                    "Direct Rebuild",
+                    BtnVariant::Tonal,
+                    false,
+                    &t,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    let boot_only = this.lifecycle.boot_only;
+                    let target = this.cfg.flake_dir.value.display().to_string();
+                    this.open_confirm(
+                        "Confirm System Rebuild",
+                        format!(
+                            "Run nixos-rebuild {} directly against {}?",
+                            if boot_only { "boot" } else { "switch" },
+                            target
+                        ),
+                        None,
+                        "Rebuild Now",
+                        false,
+                        ConfirmAction::DirectRebuild { boot_only },
+                        cx,
+                    );
+                })),
             )
             .child(
-                btn("lc-preview-rb", "Build & Preview Closure Diff", BtnVariant::Primary, false, &t)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        let cfg = this.cfg.clone();
-                        let boot_only = this.lifecycle.boot_only;
-                        this.spawn_worker(
-                            "Building system closure for diff preview...",
-                            move |tx| {
-                                let res = build_and_preview_closure(&cfg, boot_only, &mut |ev| {
-                                    let _ = tx.send(WorkerMsg::Progress(ev));
-                                });
-                                match res {
-                                    Ok(prev) => {
-                                        let _ = tx.send(WorkerMsg::PreviewReady(prev));
-                                    }
-                                    Err(e) => {
-                                        let _ = tx.send(WorkerMsg::Finished { ok: false, summary: e });
-                                    }
+                btn(
+                    "lc-preview-rb",
+                    "Build & Preview Closure Diff",
+                    BtnVariant::Primary,
+                    false,
+                    &t,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    let cfg = this.cfg.clone();
+                    let boot_only = this.lifecycle.boot_only;
+                    this.spawn_worker(
+                        "Building system closure for diff preview...",
+                        move |tx| {
+                            let res = build_and_preview_closure(&cfg, boot_only, &mut |ev| {
+                                let _ = tx.send(WorkerMsg::Progress(ev));
+                            });
+                            match res {
+                                Ok(prev) => {
+                                    let _ = tx.send(WorkerMsg::PreviewReady(prev));
                                 }
-                            },
-                            cx,
-                        );
-                    })),
+                                Err(e) => {
+                                    let _ = tx.send(WorkerMsg::Finished {
+                                        ok: false,
+                                        summary: e,
+                                    });
+                                }
+                            }
+                        },
+                        cx,
+                    );
+                })),
             )
             .into_any_element();
 
@@ -266,29 +280,38 @@ impl StrataApp {
                 "Flake Lockfile (flake.lock)",
                 Some("Pinned nixpkgs & disko revisions"),
                 Some(
-                    btn("lc-upd-flake", "Update Inputs", BtnVariant::Primary, false, &t)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            let cfg = this.cfg.clone();
-                            let commit = this.lifecycle.commit_flake;
-                            let rebuild = this.lifecycle.rebuild_after_flake;
-                            this.spawn_worker(
-                                "Updating flake.lock inputs...",
-                                move |tx| {
-                                    let res = update_flake_lock(&cfg, commit, rebuild, &mut |ev| {
-                                        let _ = tx.send(WorkerMsg::Progress(ev));
-                                    });
-                                    let _ = tx.send(match res {
-                                        Ok(rep) => WorkerMsg::Finished {
-                                            ok: true,
-                                            summary: rep.summary,
-                                        },
-                                        Err(e) => WorkerMsg::Finished { ok: false, summary: e },
-                                    });
-                                },
-                                cx,
-                            );
-                        }))
-                        .into_any_element(),
+                    btn(
+                        "lc-upd-flake",
+                        "Update Inputs",
+                        BtnVariant::Primary,
+                        false,
+                        &t,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        let cfg = this.cfg.clone();
+                        let commit = this.lifecycle.commit_flake;
+                        let rebuild = this.lifecycle.rebuild_after_flake;
+                        this.spawn_worker(
+                            "Updating flake.lock inputs...",
+                            move |tx| {
+                                let res = update_flake_lock(&cfg, commit, rebuild, &mut |ev| {
+                                    let _ = tx.send(WorkerMsg::Progress(ev));
+                                });
+                                let _ = tx.send(match res {
+                                    Ok(rep) => WorkerMsg::Finished {
+                                        ok: true,
+                                        summary: rep.summary,
+                                    },
+                                    Err(e) => WorkerMsg::Finished {
+                                        ok: false,
+                                        summary: e,
+                                    },
+                                });
+                            },
+                            cx,
+                        );
+                    }))
+                    .into_any_element(),
                 ),
                 &t,
             ))
@@ -341,12 +364,17 @@ impl StrataApp {
                                 },
                                 &t,
                             ))
-                            .child(div().flex_1().min_w(px(150.0)).text_size(px(11.5)).text_color(t.fg_muted).child(
-                                format!(
-                                    "{:.1} GiB used of {:.1} GiB ({:.1} GiB free)",
-                                    nix_m.used_gib, nix_m.total_gib, nix_m.avail_gib
-                                ),
-                            )),
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(150.0))
+                                    .text_size(px(11.5))
+                                    .text_color(t.fg_muted)
+                                    .child(format!(
+                                        "{:.1} GiB used of {:.1} GiB ({:.1} GiB free)",
+                                        nix_m.used_gib, nix_m.total_gib, nix_m.avail_gib
+                                    )),
+                            ),
                     ),
                 )
             })
@@ -597,6 +625,32 @@ impl StrataApp {
                     ),
                 );
             }
+        }
+
+        if let Some(av) = crate::resilience::read_activation_verify() {
+            risk_panel = risk_panel.child(
+                list_row(&t)
+                    .child(badge(
+                        if av.passed {
+                            "POST-ACTIVATION OK"
+                        } else {
+                            "POST-ACTIVATION FAILED"
+                        },
+                        if av.passed {
+                            BadgeTone::Ok
+                        } else {
+                            BadgeTone::Err
+                        },
+                        &t,
+                    ))
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_size(px(11.5))
+                            .text_color(t.fg_muted)
+                            .child(av.summary),
+                    ),
+            );
         }
 
         div()

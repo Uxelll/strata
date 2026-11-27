@@ -116,43 +116,150 @@ pub struct PackageDetailInfo {
 
 /// Matches `modules/core.nix` base utilities + user login shell (`pkgs.zsh`).
 pub const CORE_BUILTIN_PACKAGES: &[BuiltinPackage] = &[
-    BuiltinPackage { attr: "git", group: "Core Base", description: "Distributed version control system" },
-    BuiltinPackage { attr: "curl", group: "Core Base", description: "Command-line URL data transfer tool" },
-    BuiltinPackage { attr: "wget", group: "Core Base", description: "Non-interactive HTTP/FTP retriever" },
-    BuiltinPackage { attr: "btop", group: "Core Base", description: "Resource monitor for CPU, memory, disks & network" },
-    BuiltinPackage { attr: "fastfetch", group: "Core Base", description: "Fast system overview CLI tool" },
-    BuiltinPackage { attr: "ripgrep", group: "Core Base", description: "Fast line-oriented regex search (rg)" },
-    BuiltinPackage { attr: "fd", group: "Core Base", description: "Fast, user-friendly alternative to find" },
-    BuiltinPackage { attr: "tree", group: "Core Base", description: "Recursive directory listing utility" },
-    BuiltinPackage { attr: "unzip", group: "Core Base", description: "ZIP archive extraction utility" },
-    BuiltinPackage { attr: "zip", group: "Core Base", description: "ZIP archive compression utility" },
-    BuiltinPackage { attr: "file", group: "Core Base", description: "Magic byte file type analyzer" },
-    BuiltinPackage { attr: "pciutils", group: "Core Base", description: "PCI bus inspection utilities (lspci)" },
-    BuiltinPackage { attr: "usbutils", group: "Core Base", description: "USB device inspection utilities (lsusb)" },
-    BuiltinPackage { attr: "lm_sensors", group: "Core Base", description: "Hardware thermal & voltage sensor tools" },
-    BuiltinPackage { attr: "neovim", group: "Core Base", description: "Extensible modal terminal text editor" },
-    BuiltinPackage { attr: "zsh", group: "Core Base", description: "Default StrataOS interactive login shell" },
+    BuiltinPackage {
+        attr: "git",
+        group: "Core Base",
+        description: "Distributed version control system",
+    },
+    BuiltinPackage {
+        attr: "curl",
+        group: "Core Base",
+        description: "Command-line URL data transfer tool",
+    },
+    BuiltinPackage {
+        attr: "wget",
+        group: "Core Base",
+        description: "Non-interactive HTTP/FTP retriever",
+    },
+    BuiltinPackage {
+        attr: "btop",
+        group: "Core Base",
+        description: "Resource monitor for CPU, memory, disks & network",
+    },
+    BuiltinPackage {
+        attr: "fastfetch",
+        group: "Core Base",
+        description: "Fast system overview CLI tool",
+    },
+    BuiltinPackage {
+        attr: "ripgrep",
+        group: "Core Base",
+        description: "Fast line-oriented regex search (rg)",
+    },
+    BuiltinPackage {
+        attr: "fd",
+        group: "Core Base",
+        description: "Fast, user-friendly alternative to find",
+    },
+    BuiltinPackage {
+        attr: "tree",
+        group: "Core Base",
+        description: "Recursive directory listing utility",
+    },
+    BuiltinPackage {
+        attr: "unzip",
+        group: "Core Base",
+        description: "ZIP archive extraction utility",
+    },
+    BuiltinPackage {
+        attr: "zip",
+        group: "Core Base",
+        description: "ZIP archive compression utility",
+    },
+    BuiltinPackage {
+        attr: "file",
+        group: "Core Base",
+        description: "Magic byte file type analyzer",
+    },
+    BuiltinPackage {
+        attr: "pciutils",
+        group: "Core Base",
+        description: "PCI bus inspection utilities (lspci)",
+    },
+    BuiltinPackage {
+        attr: "usbutils",
+        group: "Core Base",
+        description: "USB device inspection utilities (lsusb)",
+    },
+    BuiltinPackage {
+        attr: "lm_sensors",
+        group: "Core Base",
+        description: "Hardware thermal & voltage sensor tools",
+    },
+    BuiltinPackage {
+        attr: "neovim",
+        group: "Core Base",
+        description: "Extensible modal terminal text editor",
+    },
+    BuiltinPackage {
+        attr: "zsh",
+        group: "Core Base",
+        description: "Default StrataOS interactive login shell",
+    },
 ];
 
 /// Matches `modules/desktop.nix` curated Plasma 6 Wayland application suite.
 pub const DESKTOP_BUILTIN_PACKAGES: &[BuiltinPackage] = &[
-    BuiltinPackage { attr: "kitty", group: "Desktop Suite", description: "GPU-accelerated Wayland terminal emulator" },
-    BuiltinPackage { attr: "mpv", group: "Desktop Suite", description: "Lightweight hardware-accelerated media player" },
-    BuiltinPackage { attr: "imv", group: "Desktop Suite", description: "Minimal Wayland image viewer" },
-    BuiltinPackage { attr: "firefox", group: "Desktop Suite", description: "Mozilla Firefox web browser (Wayland)" },
-    BuiltinPackage { attr: "pipewire.jack", group: "Desktop Suite", description: "PipeWire JACK compatibility layer (pw-jack)" },
-    BuiltinPackage { attr: "fzf", group: "Desktop Suite", description: "Interactive command-line fuzzy finder" },
-    BuiltinPackage { attr: "wl-clipboard", group: "Desktop Suite", description: "Wayland copy/paste CLI utilities" },
-    BuiltinPackage { attr: "playerctl", group: "Desktop Suite", description: "MPRIS media player CLI controller" },
-    BuiltinPackage { attr: "kdePackages.dolphin", group: "Desktop Suite", description: "KDE Plasma file manager" },
-    BuiltinPackage { attr: "kdePackages.ark", group: "Desktop Suite", description: "KDE Plasma archive manager" },
-    BuiltinPackage { attr: "kdePackages.spectacle", group: "Desktop Suite", description: "KDE Plasma screenshot capture utility" },
+    BuiltinPackage {
+        attr: "kitty",
+        group: "Desktop Suite",
+        description: "GPU-accelerated Wayland terminal emulator",
+    },
+    BuiltinPackage {
+        attr: "mpv",
+        group: "Desktop Suite",
+        description: "Lightweight hardware-accelerated media player",
+    },
+    BuiltinPackage {
+        attr: "imv",
+        group: "Desktop Suite",
+        description: "Minimal Wayland image viewer",
+    },
+    BuiltinPackage {
+        attr: "firefox",
+        group: "Desktop Suite",
+        description: "Mozilla Firefox web browser (Wayland)",
+    },
+    BuiltinPackage {
+        attr: "pipewire.jack",
+        group: "Desktop Suite",
+        description: "PipeWire JACK compatibility layer (pw-jack)",
+    },
+    BuiltinPackage {
+        attr: "fzf",
+        group: "Desktop Suite",
+        description: "Interactive command-line fuzzy finder",
+    },
+    BuiltinPackage {
+        attr: "wl-clipboard",
+        group: "Desktop Suite",
+        description: "Wayland copy/paste CLI utilities",
+    },
+    BuiltinPackage {
+        attr: "playerctl",
+        group: "Desktop Suite",
+        description: "MPRIS media player CLI controller",
+    },
+    BuiltinPackage {
+        attr: "kdePackages.dolphin",
+        group: "Desktop Suite",
+        description: "KDE Plasma file manager",
+    },
+    BuiltinPackage {
+        attr: "kdePackages.ark",
+        group: "Desktop Suite",
+        description: "KDE Plasma archive manager",
+    },
+    BuiltinPackage {
+        attr: "kdePackages.spectacle",
+        group: "Desktop Suite",
+        description: "KDE Plasma screenshot capture utility",
+    },
 ];
 
 pub fn builtin_packages_for_manifest(doc: &JsonValue) -> Vec<BuiltinPackage> {
-    let mut out = Vec::with_capacity(
-        CORE_BUILTIN_PACKAGES.len() + DESKTOP_BUILTIN_PACKAGES.len() + 8,
-    );
+    let mut out =
+        Vec::with_capacity(CORE_BUILTIN_PACKAGES.len() + DESKTOP_BUILTIN_PACKAGES.len() + 8);
     out.extend_from_slice(CORE_BUILTIN_PACKAGES);
 
     let profile = doc
@@ -244,69 +351,222 @@ pub fn redundant_builtin_packages(doc: &JsonValue, declared: &[String]) -> Vec<S
 // ── 2. Curated Categorized Package Bundles ──────────────────────────────────
 
 const CLI_PACKAGES: &[CatalogPackage] = &[
-    CatalogPackage { attr: "tmux", description: "Terminal multiplexer with detachable sessions & panes" },
-    CatalogPackage { attr: "htop", description: "Interactive process & resource viewer" },
-    CatalogPackage { attr: "jq", description: "Lightweight command-line JSON processor" },
-    CatalogPackage { attr: "yq-go", description: "Portable command-line YAML/JSON/XML processor" },
-    CatalogPackage { attr: "bat", description: "cat clone with syntax highlighting and Git integration" },
-    CatalogPackage { attr: "eza", description: "Modern, maintained replacement for ls" },
-    CatalogPackage { attr: "zoxide", description: "Smarter cd command that learns frequent directories" },
-    CatalogPackage { attr: "starship", description: "Minimal, fast, customizable cross-shell prompt" },
-    CatalogPackage { attr: "ncdu", description: "Interactive ncurses disk usage analyzer" },
-    CatalogPackage { attr: "tealdeer", description: "Fast tldr client for concise command examples" },
+    CatalogPackage {
+        attr: "tmux",
+        description: "Terminal multiplexer with detachable sessions & panes",
+    },
+    CatalogPackage {
+        attr: "htop",
+        description: "Interactive process & resource viewer",
+    },
+    CatalogPackage {
+        attr: "jq",
+        description: "Lightweight command-line JSON processor",
+    },
+    CatalogPackage {
+        attr: "yq-go",
+        description: "Portable command-line YAML/JSON/XML processor",
+    },
+    CatalogPackage {
+        attr: "bat",
+        description: "cat clone with syntax highlighting and Git integration",
+    },
+    CatalogPackage {
+        attr: "eza",
+        description: "Modern, maintained replacement for ls",
+    },
+    CatalogPackage {
+        attr: "zoxide",
+        description: "Smarter cd command that learns frequent directories",
+    },
+    CatalogPackage {
+        attr: "starship",
+        description: "Minimal, fast, customizable cross-shell prompt",
+    },
+    CatalogPackage {
+        attr: "ncdu",
+        description: "Interactive ncurses disk usage analyzer",
+    },
+    CatalogPackage {
+        attr: "tealdeer",
+        description: "Fast tldr client for concise command examples",
+    },
 ];
 
 const DEV_PACKAGES: &[CatalogPackage] = &[
-    CatalogPackage { attr: "gcc", description: "GNU C/C++ compiler collection" },
-    CatalogPackage { attr: "gnumake", description: "GNU Make build automation tool" },
-    CatalogPackage { attr: "cmake", description: "Cross-platform C/C++ build system generator" },
-    CatalogPackage { attr: "pkg-config", description: "Helper tool for compiling libraries cleanly" },
-    CatalogPackage { attr: "python3", description: "Python 3 interpreter and standard library" },
-    CatalogPackage { attr: "nodejs", description: "Node.js JavaScript runtime & npm" },
-    CatalogPackage { attr: "go", description: "Go programming language toolchain" },
-    CatalogPackage { attr: "rustup", description: "Rust toolchain installer & version manager" },
-    CatalogPackage { attr: "lazygit", description: "Simple terminal UI for git workflows" },
-    CatalogPackage { attr: "direnv", description: "Per-directory environment loader for dev shells" },
-    CatalogPackage { attr: "delta", description: "Syntax-highlighting pager for git and diff output" },
-    CatalogPackage { attr: "gh", description: "GitHub command-line client" },
+    CatalogPackage {
+        attr: "gcc",
+        description: "GNU C/C++ compiler collection",
+    },
+    CatalogPackage {
+        attr: "gnumake",
+        description: "GNU Make build automation tool",
+    },
+    CatalogPackage {
+        attr: "cmake",
+        description: "Cross-platform C/C++ build system generator",
+    },
+    CatalogPackage {
+        attr: "pkg-config",
+        description: "Helper tool for compiling libraries cleanly",
+    },
+    CatalogPackage {
+        attr: "python3",
+        description: "Python 3 interpreter and standard library",
+    },
+    CatalogPackage {
+        attr: "nodejs",
+        description: "Node.js JavaScript runtime & npm",
+    },
+    CatalogPackage {
+        attr: "go",
+        description: "Go programming language toolchain",
+    },
+    CatalogPackage {
+        attr: "rustup",
+        description: "Rust toolchain installer & version manager",
+    },
+    CatalogPackage {
+        attr: "lazygit",
+        description: "Simple terminal UI for git workflows",
+    },
+    CatalogPackage {
+        attr: "direnv",
+        description: "Per-directory environment loader for dev shells",
+    },
+    CatalogPackage {
+        attr: "delta",
+        description: "Syntax-highlighting pager for git and diff output",
+    },
+    CatalogPackage {
+        attr: "gh",
+        description: "GitHub command-line client",
+    },
 ];
 
 const NET_PACKAGES: &[CatalogPackage] = &[
-    CatalogPackage { attr: "nmap", description: "Network discovery and security auditing scanner" },
-    CatalogPackage { attr: "mtr", description: "Combined traceroute & ping live network diagnostic" },
-    CatalogPackage { attr: "dig", description: "DNS lookup & query diagnostic tool" },
-    CatalogPackage { attr: "iperf3", description: "Active network bandwidth & throughput benchmark" },
-    CatalogPackage { attr: "wireshark", description: "Graphical network protocol analyzer" },
-    CatalogPackage { attr: "tcpdump", description: "CLI packet capture and traffic analyzer" },
-    CatalogPackage { attr: "rsync", description: "Fast incremental file synchronization utility" },
-    CatalogPackage { attr: "rclone", description: "Cloud storage & remote filesystem sync tool" },
-    CatalogPackage { attr: "wireguard-tools", description: "WireGuard VPN userspace management CLI (wg)" },
-    CatalogPackage { attr: "ethtool", description: "Ethernet NIC speed, offloading & diagnostics CLI" },
+    CatalogPackage {
+        attr: "nmap",
+        description: "Network discovery and security auditing scanner",
+    },
+    CatalogPackage {
+        attr: "mtr",
+        description: "Combined traceroute & ping live network diagnostic",
+    },
+    CatalogPackage {
+        attr: "dig",
+        description: "DNS lookup & query diagnostic tool",
+    },
+    CatalogPackage {
+        attr: "iperf3",
+        description: "Active network bandwidth & throughput benchmark",
+    },
+    CatalogPackage {
+        attr: "wireshark",
+        description: "Graphical network protocol analyzer",
+    },
+    CatalogPackage {
+        attr: "tcpdump",
+        description: "CLI packet capture and traffic analyzer",
+    },
+    CatalogPackage {
+        attr: "rsync",
+        description: "Fast incremental file synchronization utility",
+    },
+    CatalogPackage {
+        attr: "rclone",
+        description: "Cloud storage & remote filesystem sync tool",
+    },
+    CatalogPackage {
+        attr: "wireguard-tools",
+        description: "WireGuard VPN userspace management CLI (wg)",
+    },
+    CatalogPackage {
+        attr: "ethtool",
+        description: "Ethernet NIC speed, offloading & diagnostics CLI",
+    },
 ];
 
 const MEDIA_PACKAGES: &[CatalogPackage] = &[
-    CatalogPackage { attr: "vlc", description: "Cross-platform multimedia player & streamer" },
-    CatalogPackage { attr: "ffmpeg", description: "Audio & video transcoding, muxing & streaming CLI" },
-    CatalogPackage { attr: "gimp", description: "GNU Image Manipulation Program (raster editor)" },
-    CatalogPackage { attr: "inkscape", description: "Vector graphics editor (SVG)" },
-    CatalogPackage { attr: "obs-studio", description: "Screen recording & live video broadcasting studio" },
-    CatalogPackage { attr: "audacity", description: "Multi-track audio recorder and waveform editor" },
-    CatalogPackage { attr: "blender", description: "3D modeling, animation, rendering & video suite" },
-    CatalogPackage { attr: "yt-dlp", description: "Feature-rich CLI media & subtitle downloader" },
-    CatalogPackage { attr: "imagemagick", description: "CLI image format converter and processor" },
+    CatalogPackage {
+        attr: "vlc",
+        description: "Cross-platform multimedia player & streamer",
+    },
+    CatalogPackage {
+        attr: "ffmpeg",
+        description: "Audio & video transcoding, muxing & streaming CLI",
+    },
+    CatalogPackage {
+        attr: "gimp",
+        description: "GNU Image Manipulation Program (raster editor)",
+    },
+    CatalogPackage {
+        attr: "inkscape",
+        description: "Vector graphics editor (SVG)",
+    },
+    CatalogPackage {
+        attr: "obs-studio",
+        description: "Screen recording & live video broadcasting studio",
+    },
+    CatalogPackage {
+        attr: "audacity",
+        description: "Multi-track audio recorder and waveform editor",
+    },
+    CatalogPackage {
+        attr: "blender",
+        description: "3D modeling, animation, rendering & video suite",
+    },
+    CatalogPackage {
+        attr: "yt-dlp",
+        description: "Feature-rich CLI media & subtitle downloader",
+    },
+    CatalogPackage {
+        attr: "imagemagick",
+        description: "CLI image format converter and processor",
+    },
 ];
 
 const DESKTOP_PACKAGES: &[CatalogPackage] = &[
-    CatalogPackage { attr: "kdePackages.okular", description: "KDE universal PDF & document viewer" },
-    CatalogPackage { attr: "kdePackages.kate", description: "KDE advanced multi-document text & code editor" },
-    CatalogPackage { attr: "kdePackages.gwenview", description: "KDE image viewer and photo organizer" },
-    CatalogPackage { attr: "libreoffice-qt6", description: "Full Qt6-integrated LibreOffice productivity suite" },
-    CatalogPackage { attr: "keepassxc", description: "Offline cross-platform encrypted password manager" },
-    CatalogPackage { attr: "thunderbird", description: "Mozilla Thunderbird email, RSS & calendar client" },
-    CatalogPackage { attr: "syncthing", description: "Continuous peer-to-peer file synchronization daemon" },
-    CatalogPackage { attr: "bitwarden-desktop", description: "Bitwarden desktop password & passkey vault" },
-    CatalogPackage { attr: "obsidian", description: "Markdown knowledge base & note-taking workspace" },
-    CatalogPackage { attr: "qalculate-qt", description: "Scientific desktop calculator with units & currency" },
+    CatalogPackage {
+        attr: "kdePackages.okular",
+        description: "KDE universal PDF & document viewer",
+    },
+    CatalogPackage {
+        attr: "kdePackages.kate",
+        description: "KDE advanced multi-document text & code editor",
+    },
+    CatalogPackage {
+        attr: "kdePackages.gwenview",
+        description: "KDE image viewer and photo organizer",
+    },
+    CatalogPackage {
+        attr: "libreoffice-qt6",
+        description: "Full Qt6-integrated LibreOffice productivity suite",
+    },
+    CatalogPackage {
+        attr: "keepassxc",
+        description: "Offline cross-platform encrypted password manager",
+    },
+    CatalogPackage {
+        attr: "thunderbird",
+        description: "Mozilla Thunderbird email, RSS & calendar client",
+    },
+    CatalogPackage {
+        attr: "syncthing",
+        description: "Continuous peer-to-peer file synchronization daemon",
+    },
+    CatalogPackage {
+        attr: "bitwarden-desktop",
+        description: "Bitwarden desktop password & passkey vault",
+    },
+    CatalogPackage {
+        attr: "obsidian",
+        description: "Markdown knowledge base & note-taking workspace",
+    },
+    CatalogPackage {
+        attr: "qalculate-qt",
+        description: "Scientific desktop calculator with units & currency",
+    },
 ];
 
 pub const CURATED_CATEGORIES: &[CatalogCategory] = &[
@@ -515,13 +775,22 @@ pub fn parse_verify_json(raw: &str) -> Result<Vec<PackageVerifyInfo>, String> {
         if attr.is_empty() {
             continue;
         }
-        let exists = item.get("exists").and_then(|v| v.as_bool()).unwrap_or(false);
+        let exists = item
+            .get("exists")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
         let is_drv = item
             .get("isDerivation")
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
-        let broken = item.get("broken").and_then(|v| v.as_bool()).unwrap_or(false);
-        let unfree = item.get("unfree").and_then(|v| v.as_bool()).unwrap_or(false);
+        let broken = item
+            .get("broken")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let unfree = item
+            .get("unfree")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
         let version = item
             .get("version")
             .and_then(|v| v.as_str())
@@ -669,8 +938,8 @@ pub fn build_search_nix_expr(query: &str, limit: usize) -> Result<String, String
 }
 
 pub fn parse_search_json(raw: &str) -> Result<Vec<PackageSearchHit>, String> {
-    let val = JsonValue::parse(raw)
-        .map_err(|e| format!("failed to parse Nix search JSON: {}", e))?;
+    let val =
+        JsonValue::parse(raw).map_err(|e| format!("failed to parse Nix search JSON: {}", e))?;
     let arr = val
         .as_array()
         .ok_or_else(|| "expected JSON array from Nix package search".to_string())?;
@@ -710,7 +979,11 @@ pub fn parse_search_json(raw: &str) -> Result<Vec<PackageSearchHit>, String> {
     Ok(out)
 }
 
-fn eval_strata_pkgs_json(cfg: &AppConfig, apply_expr: &str, action: &str) -> Result<String, String> {
+fn eval_strata_pkgs_json(
+    cfg: &AppConfig,
+    apply_expr: &str,
+    action: &str,
+) -> Result<String, String> {
     let flake_dir = &cfg.flake_dir.value;
     if !flake_dir.join("flake.nix").exists() {
         return Err(format!(
@@ -719,7 +992,10 @@ fn eval_strata_pkgs_json(cfg: &AppConfig, apply_expr: &str, action: &str) -> Res
             action
         ));
     }
-    let target = format!("path:{}#nixosConfigurations.strata.pkgs", flake_dir.display());
+    let target = format!(
+        "path:{}#nixosConfigurations.strata.pkgs",
+        flake_dir.display()
+    );
     let output = Command::new("nix")
         .args([
             "--extra-experimental-features",
@@ -747,8 +1023,12 @@ fn eval_strata_pkgs_json(cfg: &AppConfig, apply_expr: &str, action: &str) -> Res
         return Err(format!("Failed to {}: {}", action, summary));
     }
 
-    String::from_utf8(output.stdout)
-        .map_err(|e| format!("invalid UTF-8 from nix eval while trying to {}: {}", action, e))
+    String::from_utf8(output.stdout).map_err(|e| {
+        format!(
+            "invalid UTF-8 from nix eval while trying to {}: {}",
+            action, e
+        )
+    })
 }
 
 pub fn verify_declared_packages(
@@ -1062,10 +1342,7 @@ pub fn parse_inspect_json(raw: &str) -> Result<PackageDetailInfo, String> {
     })
 }
 
-pub fn inspect_package_metadata(
-    cfg: &AppConfig,
-    attr: &str,
-) -> Result<PackageDetailInfo, String> {
+pub fn inspect_package_metadata(cfg: &AppConfig, attr: &str) -> Result<PackageDetailInfo, String> {
     let expr = build_inspect_nix_expr(attr)?;
     let stdout = eval_strata_pkgs_json(cfg, &expr, &format!("inspect '{}'", attr.trim()))?;
     let mut info = parse_inspect_json(&stdout)?;
@@ -1315,9 +1592,7 @@ mod tests {
 
     #[test]
     fn test_attr_index_ranking_and_fast_search() {
-        let mut index: Vec<String> = (0..25_000)
-            .map(|i| format!("pkg-sample-{}", i))
-            .collect();
+        let mut index: Vec<String> = (0..25_000).map(|i| format!("pkg-sample-{}", i)).collect();
         index.push("ripgrep".into());
         index.push("ripgrep-all".into());
         index.push("kdePackages.okular".into());

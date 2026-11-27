@@ -14,9 +14,14 @@ use crate::intelligence::{
     read_health_snapshot, read_ring_jsonl, EventSeverity, HealthEvent, NetworkHealthKind,
     TelemetrySample, EVENT_LEDGER_PATH, TELEMETRY_RING_PATH,
 };
+use crate::resilience::{
+    read_activation_verify, read_resilience_snapshot, ResiliencePolicy, SecurityIncident,
+    INCIDENT_LEDGER_PATH,
+};
 use crate::state::{
-    get_intelligence_policy, get_orchestration_policy, load_or_default_manifest,
-    update_intelligence_policy, update_orchestration_policy, IntelligencePolicy,
+    get_intelligence_policy, get_orchestration_policy, get_resilience_policy,
+    load_or_default_manifest, update_intelligence_policy, update_orchestration_policy,
+    update_resilience_policy, IntelligencePolicy,
 };
 use crate::theme::DesignTokens;
 use gpui::{div, prelude::*, px, AnyElement, Context, Window};
@@ -48,7 +53,12 @@ fn intel_metric_card(
                 .items_center()
                 .justify_between()
                 .gap(px(6.0))
-                .child(div().text_size(px(11.5)).text_color(t.fg_muted).child(title))
+                .child(
+                    div()
+                        .text_size(px(11.5))
+                        .text_color(t.fg_muted)
+                        .child(title),
+                )
                 .child(badge(value, tone, t)),
         )
         .child(
@@ -118,9 +128,24 @@ impl StrataApp {
         self.intelligence.orch_defer_psi = orch.defer_maintenance_psi_limit;
         self.intelligence.sec_runtime_audit = orch.runtime_process_audit;
 
+        let res_pol = get_resilience_policy(&doc);
+        self.intelligence.res_enable = res_pol.enable;
+        self.intelligence.res_drift = res_pol.config_drift_check;
+        self.intelligence.res_incidents = res_pol.incident_correlation;
+        self.intelligence.res_hw_trends = res_pol.hardware_trends;
+        self.intelligence.res_post_verify = res_pol.post_activation_verify;
+        self.intelligence.res_max_rpo = res_pol.max_rpo_hours;
+        self.intelligence.res_min_snaps = res_pol.min_verified_snapshots;
+        self.intelligence.res_flap_thresh = res_pol.network_flap_threshold;
+        self.intelligence.res_off_host_target = res_pol.off_host_target;
+
         self.intelligence.snapshot = read_health_snapshot();
         self.intelligence.decision_queue = read_decision_queue();
         self.intelligence.runtime_audit = read_runtime_audit();
+        self.intelligence.resilience = read_resilience_snapshot();
+        self.intelligence.activation_verify = read_activation_verify();
+        self.intelligence.incidents =
+            read_ring_jsonl::<SecurityIncident>(Path::new(INCIDENT_LEDGER_PATH), 20);
         self.intelligence.history =
             read_ring_jsonl::<TelemetrySample>(Path::new(TELEMETRY_RING_PATH), 24);
         self.intelligence.events = read_ring_jsonl::<HealthEvent>(Path::new(EVENT_LEDGER_PATH), 40);
@@ -948,13 +973,16 @@ impl StrataApp {
                                                 format!("dec-rev-{}", pid),
                                                 match action_kind {
                                                     ProposalActionKind::RollbackGeneration
-                                                    | ProposalActionKind::RunStoreGc => {
+                                                    | ProposalActionKind::RunStoreGc
+                                                    | ProposalActionKind::RemediateDrift => {
                                                         "Open Lifecycle"
                                                     }
-                                                    ProposalActionKind::PruneSnapshots => {
+                                                    ProposalActionKind::PruneSnapshots
+                                                    | ProposalActionKind::CreateRecoveryPoint => {
                                                         "Open Snapshots"
                                                     }
-                                                    ProposalActionKind::HardenSecurityPolicy => {
+                                                    ProposalActionKind::HardenSecurityPolicy
+                                                    | ProposalActionKind::ContainIncident => {
                                                         "Open Security"
                                                     }
                                                     _ => "Acknowledge",
@@ -966,13 +994,16 @@ impl StrataApp {
                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                 match action_kind {
                                                     ProposalActionKind::RollbackGeneration
-                                                    | ProposalActionKind::RunStoreGc => {
+                                                    | ProposalActionKind::RunStoreGc
+                                                    | ProposalActionKind::RemediateDrift => {
                                                         this.switch_to_page("lifecycle", cx);
                                                     }
-                                                    ProposalActionKind::PruneSnapshots => {
+                                                    ProposalActionKind::PruneSnapshots
+                                                    | ProposalActionKind::CreateRecoveryPoint => {
                                                         this.switch_to_page("snapshots", cx);
                                                     }
-                                                    ProposalActionKind::HardenSecurityPolicy => {
+                                                    ProposalActionKind::HardenSecurityPolicy
+                                                    | ProposalActionKind::ContainIncident => {
                                                         this.switch_to_page("security", cx);
                                                     }
                                                     _ => {
@@ -1171,15 +1202,13 @@ impl StrataApp {
                 }
                 for rec in ra.posture_recommendations.iter().take(4) {
                     box_el = box_el.child(
-                        list_row(&t)
-                            .child(badge("tip", BadgeTone::Info, &t))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .text_size(px(11.5))
-                                    .text_color(t.fg_muted)
-                                    .child(rec.clone()),
-                            ),
+                        list_row(&t).child(badge("tip", BadgeTone::Info, &t)).child(
+                            div()
+                                .flex_1()
+                                .text_size(px(11.5))
+                                .text_color(t.fg_muted)
+                                .child(rec.clone()),
+                        ),
                     );
                 }
             } else {
@@ -1352,6 +1381,307 @@ impl StrataApp {
             ))
             .into_any_element();
 
+        // Round 4: Predictive Resilience, Config Drift, Incidents, Hardware & DR Panels
+        let resilience_telemetry_col = {
+            let mut box_el = panel(&t).child(section_header(
+                "Runtime Drift, Incident Correlation & Network Resilience",
+                Some("Live sysctl/mount/LSM drift with lifecycle attribution, multi-signal incidents & interface flap tracking"),
+                None,
+                &t,
+            ));
+            if let Some(ref res) = self.intelligence.resilience {
+                box_el = box_el
+                    .child(kv_row(
+                        "Runtime Config Drift",
+                        badge(
+                            format!(
+                                "{} unexpected · {} lifecycle pending",
+                                res.config_drift.unexpected_count, res.config_drift.expected_count
+                            ),
+                            if res.config_drift.unexpected_count == 0 {
+                                BadgeTone::Ok
+                            } else {
+                                BadgeTone::Err
+                            },
+                            &t,
+                        )
+                        .into_any_element(),
+                        &t,
+                    ))
+                    .child(kv_row(
+                        "Correlated Security Incidents",
+                        badge(
+                            format!(
+                                "{} active · {} in forensic ledger",
+                                res.incidents.len(),
+                                self.intelligence.incidents.len()
+                            ),
+                            if res.incidents.is_empty() {
+                                BadgeTone::Ok
+                            } else {
+                                BadgeTone::Err
+                            },
+                            &t,
+                        )
+                        .into_any_element(),
+                        &t,
+                    ))
+                    .child(kv_row(
+                        "Hardware Reliability Index",
+                        badge(
+                            format!(
+                                "{}/100 · EDAC 24h +{} CE",
+                                res.hardware_reliability.reliability_score,
+                                res.hardware_reliability.edac_ce_delta_24h
+                            ),
+                            if res.hardware_reliability.degraded {
+                                BadgeTone::Warn
+                            } else {
+                                BadgeTone::Ok
+                            },
+                            &t,
+                        )
+                        .into_any_element(),
+                        &t,
+                    ))
+                    .child(kv_row(
+                        "Disaster Recovery & RPO",
+                        badge(
+                            format!(
+                                "{}/100 · {} verified snap(s){}",
+                                res.disaster_recovery.coverage_score,
+                                res.disaster_recovery.verified_snapshots,
+                                res.disaster_recovery
+                                    .best_recovery_point
+                                    .as_ref()
+                                    .map(|n| format!(" · {}", n))
+                                    .unwrap_or_default()
+                            ),
+                            if res.disaster_recovery.rpo_met
+                                && res.disaster_recovery.gaps.is_empty()
+                            {
+                                BadgeTone::Ok
+                            } else {
+                                BadgeTone::Warn
+                            },
+                            &t,
+                        )
+                        .into_any_element(),
+                        &t,
+                    ))
+                    .child(kv_row(
+                        "Network Link & Transitions",
+                        badge(
+                            format!(
+                                "{} transitions/1h · +{} errs / +{} drops",
+                                res.network_resilience.transitions_last_hour,
+                                res.network_resilience.error_delta_total,
+                                res.network_resilience.drop_delta_total
+                            ),
+                            if res.network_resilience.flapping
+                                || !res.network_resilience.degraded_interfaces.is_empty()
+                            {
+                                BadgeTone::Warn
+                            } else {
+                                BadgeTone::Ok
+                            },
+                            &t,
+                        )
+                        .into_any_element(),
+                        &t,
+                    ))
+                    .child(kv_row(
+                        "Predicted Resource Contention",
+                        badge(
+                            format!(
+                                "{} · proj RAM {}%",
+                                res.resource_contention.pressure_risk.as_str(),
+                                res.resource_contention.projected_mem_pct
+                            ),
+                            if res.resource_contention.predicted_contention {
+                                BadgeTone::Warn
+                            } else {
+                                BadgeTone::Ok
+                            },
+                            &t,
+                        )
+                        .into_any_element(),
+                        &t,
+                    ));
+                for df in res.config_drift.findings.iter().take(3) {
+                    box_el = box_el.child(
+                        list_row(&t)
+                            .child(badge(df.attribution.as_str(), BadgeTone::Warn, &t))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .text_size(px(11.5))
+                                    .text_color(t.fg_muted)
+                                    .child(df.detail.clone()),
+                            ),
+                    );
+                }
+            } else {
+                box_el = box_el.child(empty_state(
+                    "No Resilience Snapshot Yet",
+                    "Populates after strata-watch.timer writes /run/strata/resilience-snapshot.json.",
+                    &t,
+                ));
+            }
+            box_el.into_any_element()
+        };
+
+        let resilience_policy_col = panel(&t)
+            .child(section_header(
+                "Predictive Resilience & Recovery SLA Policy",
+                Some("Declarative Schema v2 resilience controls (manifest.json -> strata.resilience.*)"),
+                Some(
+                    btn(
+                        "int-save-res",
+                        "Save Resilience Policy",
+                        BtnVariant::Primary,
+                        false,
+                        &t,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        let cfg = this.cfg.clone();
+                        let rp = ResiliencePolicy {
+                            enable: this.intelligence.res_enable,
+                            config_drift_check: this.intelligence.res_drift,
+                            incident_correlation: this.intelligence.res_incidents,
+                            hardware_trends: this.intelligence.res_hw_trends,
+                            post_activation_verify: this.intelligence.res_post_verify,
+                            max_rpo_hours: this.intelligence.res_max_rpo,
+                            min_verified_snapshots: this.intelligence.res_min_snaps,
+                            network_flap_threshold: this.intelligence.res_flap_thresh,
+                            off_host_target: this.intelligence.res_off_host_target.clone(),
+                        };
+                        this.run_save(None, move || update_resilience_policy(&cfg, &rp), cx);
+                    }))
+                    .into_any_element(),
+                ),
+                &t,
+            ))
+            .child(kv_row(
+                "Predictive Resilience Suite",
+                toggle_switch(
+                    "res-en",
+                    self.intelligence.res_enable,
+                    &t,
+                    cx.listener(|this, _, _, cx| {
+                        this.intelligence.res_enable = !this.intelligence.res_enable;
+                        cx.notify();
+                    }),
+                )
+                .into_any_element(),
+                &t,
+            ))
+            .child(kv_row(
+                "Runtime Config Drift Auditor",
+                toggle_switch(
+                    "res-drift",
+                    self.intelligence.res_drift,
+                    &t,
+                    cx.listener(|this, _, _, cx| {
+                        this.intelligence.res_drift = !this.intelligence.res_drift;
+                        cx.notify();
+                    }),
+                )
+                .into_any_element(),
+                &t,
+            ))
+            .child(kv_row(
+                "Multi-Signal Incident Correlation",
+                toggle_switch(
+                    "res-inc",
+                    self.intelligence.res_incidents,
+                    &t,
+                    cx.listener(|this, _, _, cx| {
+                        this.intelligence.res_incidents = !this.intelligence.res_incidents;
+                        cx.notify();
+                    }),
+                )
+                .into_any_element(),
+                &t,
+            ))
+            .child(kv_row(
+                "Post-Activation Health Guard",
+                toggle_switch(
+                    "res-post",
+                    self.intelligence.res_post_verify,
+                    &t,
+                    cx.listener(|this, _, _, cx| {
+                        this.intelligence.res_post_verify = !this.intelligence.res_post_verify;
+                        cx.notify();
+                    }),
+                )
+                .into_any_element(),
+                &t,
+            ))
+            .child(kv_row(
+                "Disaster Recovery RPO Ceiling",
+                number_stepper(
+                    "res-rpo",
+                    self.intelligence.res_max_rpo,
+                    "h",
+                    &t,
+                    cx.listener(|this, _, _, cx| {
+                        this.intelligence.res_max_rpo = (this.intelligence.res_max_rpo - 6).max(1);
+                        cx.notify();
+                    }),
+                    cx.listener(|this, _, _, cx| {
+                        this.intelligence.res_max_rpo =
+                            (this.intelligence.res_max_rpo + 6).min(720);
+                        cx.notify();
+                    }),
+                )
+                .into_any_element(),
+                &t,
+            ))
+            .child(kv_row(
+                "Min Verified Snapshots",
+                number_stepper(
+                    "res-snaps",
+                    self.intelligence.res_min_snaps,
+                    "",
+                    &t,
+                    cx.listener(|this, _, _, cx| {
+                        this.intelligence.res_min_snaps =
+                            (this.intelligence.res_min_snaps - 1).max(1);
+                        cx.notify();
+                    }),
+                    cx.listener(|this, _, _, cx| {
+                        this.intelligence.res_min_snaps =
+                            (this.intelligence.res_min_snaps + 1).min(30);
+                        cx.notify();
+                    }),
+                )
+                .into_any_element(),
+                &t,
+            ))
+            .child(kv_row(
+                "Network Flap Alert Threshold",
+                number_stepper(
+                    "res-flap",
+                    self.intelligence.res_flap_thresh,
+                    "/h",
+                    &t,
+                    cx.listener(|this, _, _, cx| {
+                        this.intelligence.res_flap_thresh =
+                            (this.intelligence.res_flap_thresh - 1).max(2);
+                        cx.notify();
+                    }),
+                    cx.listener(|this, _, _, cx| {
+                        this.intelligence.res_flap_thresh =
+                            (this.intelligence.res_flap_thresh + 1).min(20);
+                        cx.notify();
+                    }),
+                )
+                .into_any_element(),
+                &t,
+            ))
+            .into_any_element();
+
         div()
             .w_full()
             .flex()
@@ -1359,12 +1689,13 @@ impl StrataApp {
             .gap(px(16.0))
             .child(page_header(
                 "Autonomous System Intelligence",
-                "Closed-loop telemetry trends, cross-subsystem human-approved decision queue, zero-trust runtime posture, cgroup v2 orchestration, and dependency-aware self-healing.",
+                "Closed-loop telemetry trends, cross-subsystem human-approved decision queue, runtime drift & incident correlation, predictive resilience, cgroup v2 orchestration, and dependency-aware self-healing.",
                 Some(header_actions.into_any_element()),
                 &t,
             ))
             .child(metrics_row)
             .child(decision_panel)
+            .child(split_two_col(resilience_telemetry_col, resilience_policy_col))
             .child(split_two_col(runtime_audit_col, orchestration_col))
             .child(trend_panel)
             .child(split_two_col(storage_col, security_col))

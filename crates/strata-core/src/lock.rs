@@ -63,7 +63,8 @@ pub fn can_passwordless_sudo() -> bool {
     if is_root() {
         return true;
     }
-    let Some(sudo_bin) = find_in_path("/run/wrappers/bin/sudo").or_else(|| find_in_path("sudo")) else {
+    let Some(sudo_bin) = find_in_path("/run/wrappers/bin/sudo").or_else(|| find_in_path("sudo"))
+    else {
         return false;
     };
     Command::new(sudo_bin)
@@ -231,7 +232,11 @@ impl FileLock {
                 (f, fb, true)
             }
             Err(e) => {
-                return Err(format!("failed to open lock file {}: {}", path.display(), e));
+                return Err(format!(
+                    "failed to open lock file {}: {}",
+                    path.display(),
+                    e
+                ));
             }
         };
 
@@ -384,7 +389,10 @@ pub fn write_private_file_atomic(path: &Path, content: &[u8]) -> io::Result<()> 
         if meta.file_type().is_symlink() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                format!("refusing to write private file through symlink {}", path.display()),
+                format!(
+                    "refusing to write private file through symlink {}",
+                    path.display()
+                ),
             ));
         }
     }
@@ -554,9 +562,8 @@ pub fn ensure_subtree_has_no_symlinks(root: &Path) -> Result<(), String> {
         let entries = fs::read_dir(root)
             .map_err(|e| format!("failed to scan directory '{}': {}", root.display(), e))?;
         for entry in entries {
-            let entry = entry.map_err(|e| {
-                format!("failed to read entry in '{}': {}", root.display(), e)
-            })?;
+            let entry = entry
+                .map_err(|e| format!("failed to read entry in '{}': {}", root.display(), e))?;
             ensure_subtree_has_no_symlinks(&entry.path())?;
         }
     }
@@ -616,7 +623,10 @@ mod tests {
         let p = env::temp_dir().join(format!("strata-core-lock-test-{}.lock", std::process::id()));
         {
             let _l1 = FileLock::acquire_strict(&p, true).expect("first lock succeeds");
-            assert!(FileLock::acquire_strict(&p, true).is_err(), "second non-blocking lock must fail");
+            assert!(
+                FileLock::acquire_strict(&p, true).is_err(),
+                "second non-blocking lock must fail"
+            );
         }
         let _l2 = FileLock::acquire_strict(&p, true).expect("lock succeeds after drop");
         let _ = fs::remove_file(&p);
@@ -630,8 +640,14 @@ mod tests {
         let target = secrets.join("alice.passwd");
         write_secret_file_direct(&target, b"$y$j9T$salt$hash\n").unwrap();
 
-        assert_eq!(fs::metadata(&secrets).unwrap().permissions().mode() & 0o777, 0o700);
-        assert_eq!(fs::metadata(&target).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(
+            fs::metadata(&secrets).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        assert_eq!(
+            fs::metadata(&target).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
 
         let link = secrets.join("link.passwd");
         std::os::unix::fs::symlink(&target, &link).unwrap();
@@ -643,8 +659,14 @@ mod tests {
         fs::set_permissions(&shared_dir, fs::Permissions::from_mode(0o755)).unwrap();
         let preseed = shared_dir.join("preseed.json");
         write_private_file_atomic(&preseed, b"{}\n").unwrap();
-        assert_eq!(fs::metadata(&shared_dir).unwrap().permissions().mode() & 0o777, 0o755);
-        assert_eq!(fs::metadata(&preseed).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(
+            fs::metadata(&shared_dir).unwrap().permissions().mode() & 0o777,
+            0o755
+        );
+        assert_eq!(
+            fs::metadata(&preseed).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -654,9 +676,15 @@ mod tests {
         assert_eq!(format_unix_timestamp_utc(0), "unknown");
         assert_eq!(format_unix_timestamp_utc(1), "1970-01-01 00:00 UTC");
         // Leap day 2024-02-29 12:34 UTC -> 1709210040
-        assert_eq!(format_unix_timestamp_utc(1_709_210_040), "2024-02-29 12:34 UTC");
+        assert_eq!(
+            format_unix_timestamp_utc(1_709_210_040),
+            "2024-02-29 12:34 UTC"
+        );
         // 2026-11-26 20:00 UTC -> 1795723200
-        assert_eq!(format_unix_timestamp_utc(1_795_723_200), "2026-11-26 20:00 UTC");
+        assert_eq!(
+            format_unix_timestamp_utc(1_795_723_200),
+            "2026-11-26 20:00 UTC"
+        );
 
         let dir = env::temp_dir().join(format!("strata-core-symguard-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);

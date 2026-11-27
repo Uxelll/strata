@@ -342,7 +342,10 @@ mod tests {
   ]
 }"#;
         let parsed = JsonValue::parse(src).expect("should parse valid json");
-        assert_eq!(parsed.get("schemaVersion").and_then(|v| v.as_i64()), Some(2));
+        assert_eq!(
+            parsed.get("schemaVersion").and_then(|v| v.as_i64()),
+            Some(2)
+        );
         assert_eq!(
             parsed.get("hostname").and_then(|v| v.as_str()),
             Some("strata-box")

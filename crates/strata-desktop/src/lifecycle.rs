@@ -64,7 +64,9 @@ pub enum DiffSource {
 impl DiffSource {
     pub fn label(self) -> &'static str {
         match self {
-            DiffSource::ActivatedGeneration => "active generation (/etc/strata/activated-manifest.json)",
+            DiffSource::ActivatedGeneration => {
+                "active generation (/etc/strata/activated-manifest.json)"
+            }
             DiffSource::RecordedActivation => "last recorded Strata rebuild",
             DiffSource::BackupFallback => "backup snapshot (manifest.json.bak)",
             DiffSource::None => "no baseline",
@@ -163,10 +165,7 @@ pub fn get_system_status(cfg: &AppConfig) -> SystemStatusReport {
         .unwrap_or("obsidian-cyan")
         .to_string();
     let kernel_track = doc_ok
-        .and_then(|d| {
-            d.get_path(&["hardware", "kernel"])
-                .and_then(|v| v.as_str())
-        })
+        .and_then(|d| d.get_path(&["hardware", "kernel"]).and_then(|v| v.as_str()))
         .unwrap_or("latest")
         .to_string();
     let persistence_preset = doc_ok
@@ -180,7 +179,11 @@ pub fn get_system_status(cfg: &AppConfig) -> SystemStatusReport {
     let snaps = list_snapshots(cfg);
     let current_generation = fs::read_link("/nix/var/nix/profiles/system")
         .ok()
-        .and_then(|pb| pb.file_name().and_then(|s| s.to_str()).map(|s| s.to_string()))
+        .and_then(|pb| {
+            pb.file_name()
+                .and_then(|s| s.to_str())
+                .map(|s| s.to_string())
+        })
         .unwrap_or_else(|| "unavailable".into());
 
     SystemStatusReport {
@@ -223,7 +226,13 @@ fn deep_merge_json(base: &mut JsonValue, overlay: &JsonValue) {
 /// never produce false-positive pending diffs.
 pub(crate) fn canonicalize_manifest_for_diff(doc: &JsonValue) -> JsonValue {
     let mut normalized = normalize_to_v2(doc);
-    for transient in ["password", "passwordHash", "luksPassword", "confirmDisk", "stateless"] {
+    for transient in [
+        "password",
+        "passwordHash",
+        "luksPassword",
+        "confirmDisk",
+        "stateless",
+    ] {
         normalized.remove(transient);
     }
     if let Some(desktop) = normalized.get_mut("desktop") {
@@ -255,7 +264,10 @@ pub(crate) fn canonicalize_manifest_for_diff(doc: &JsonValue) -> JsonValue {
         .and_then(|v| v.as_str())
         .unwrap_or("standard");
     let mut base = default_manifest_template();
-    base.set_path(&["features", "gaming"], JsonValue::Bool(profile == "gaming"));
+    base.set_path(
+        &["features", "gaming"],
+        JsonValue::Bool(profile == "gaming"),
+    );
     base.set_path(
         &["desktop", "audioProfile"],
         JsonValue::String(
@@ -271,7 +283,10 @@ pub(crate) fn canonicalize_manifest_for_diff(doc: &JsonValue) -> JsonValue {
         &["hardware", "thunderbolt"],
         JsonValue::Bool(profile == "laptop" || profile == "workstation"),
     );
-    base.set_path(&["hardware", "sensors"], JsonValue::Bool(profile == "laptop"));
+    base.set_path(
+        &["hardware", "sensors"],
+        JsonValue::Bool(profile == "laptop"),
+    );
     base.set_path(
         &["security", "apparmor"],
         JsonValue::Bool(hardening == "strict"),
@@ -280,10 +295,7 @@ pub(crate) fn canonicalize_manifest_for_diff(doc: &JsonValue) -> JsonValue {
         &["security", "auditd"],
         JsonValue::Bool(hardening == "strict"),
     );
-    base.set_path(
-        &["network", "nts"],
-        JsonValue::Bool(hardening == "strict"),
-    );
+    base.set_path(&["network", "nts"], JsonValue::Bool(hardening == "strict"));
     base.set_path(
         &["network", "mdns"],
         JsonValue::Bool(printing_feat || scanning_feat),
@@ -498,7 +510,11 @@ pub(crate) fn record_activation_success_at(
         .unwrap_or_else(|_| "/nix/var/nix/profiles".to_string());
     let generation = fs::read_link(Path::new(&profile_dir).join("system"))
         .ok()
-        .and_then(|pb| pb.file_name().and_then(|s| s.to_str()).map(|s| s.to_string()))
+        .and_then(|pb| {
+            pb.file_name()
+                .and_then(|s| s.to_str())
+                .map(|s| s.to_string())
+        })
         .unwrap_or_else(|| "unavailable".into());
 
     let mut root = fs::read_to_string(path)
@@ -650,8 +666,9 @@ pub(crate) fn get_manifest_diff_with_paths(
                         changed: false,
                         pending_state: PendingState::Synced,
                         source: DiffSource::ActivatedGeneration,
-                        reason: "Desired manifest.json matches the currently active NixOS generation."
-                            .into(),
+                        reason:
+                            "Desired manifest.json matches the currently active NixOS generation."
+                                .into(),
                         changes,
                     });
                 }
@@ -727,8 +744,9 @@ pub(crate) fn get_manifest_diff_with_paths(
                             changed: false,
                             pending_state: PendingState::Synced,
                             source: DiffSource::RecordedActivation,
-                            reason: "Desired manifest.json matches the last completed StrataOS rebuild."
-                                .into(),
+                            reason:
+                                "Desired manifest.json matches the last completed StrataOS rebuild."
+                                    .into(),
                             changes: Vec::new(),
                         });
                     }
@@ -883,7 +901,13 @@ pub fn run_streaming_command(
 
     loop {
         match rx.recv_timeout(Duration::from_millis(200)) {
-            Ok(line) => push_line(line, &mut recent, &mut line_count, &mut last_emit, on_progress),
+            Ok(line) => push_line(
+                line,
+                &mut recent,
+                &mut line_count,
+                &mut last_emit,
+                on_progress,
+            ),
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
                 if exit_status.is_none() {
                     if let Ok(Some(st)) = child.try_wait() {
@@ -894,18 +918,29 @@ pub fn run_streaming_command(
                 if let Some(ex_at) = exited_at {
                     if ex_at.elapsed() >= Duration::from_millis(400) {
                         while let Ok(line) = rx.try_recv() {
-                            push_line(line, &mut recent, &mut line_count, &mut last_emit, on_progress);
+                            push_line(
+                                line,
+                                &mut recent,
+                                &mut line_count,
+                                &mut last_emit,
+                                on_progress,
+                            );
                         }
                         break;
                     }
                 } else if last_emit.elapsed() >= Duration::from_secs(2) {
                     let span = max_pct.saturating_sub(base_pct);
-                    let pct = base_pct + ((line_count * span) / (line_count + 120).max(1)).min(span);
+                    let pct =
+                        base_pct + ((line_count * span) / (line_count + 120).max(1)).min(span);
                     last_emit = Instant::now();
                     on_progress(ProgressEvent {
                         percent: pct,
                         phase: phase.to_string(),
-                        detail: format!("Working on {} ({}s elapsed)...", phase, start.elapsed().as_secs()),
+                        detail: format!(
+                            "Working on {} ({}s elapsed)...",
+                            phase,
+                            start.elapsed().as_secs()
+                        ),
                         log_line: None,
                     });
                 }
@@ -916,9 +951,12 @@ pub fn run_streaming_command(
 
     let status = match exit_status {
         Some(st) => st,
-        None => child
-            .wait()
-            .map_err(|e| (format!("failed waiting for {}: {}", phase, e), recent.clone()))?,
+        None => child.wait().map_err(|e| {
+            (
+                format!("failed waiting for {}: {}", phase, e),
+                recent.clone(),
+            )
+        })?,
     };
     if status.success() {
         on_progress(ProgressEvent {
@@ -960,7 +998,10 @@ pub fn build_and_preview_closure(
         on_progress(ProgressEvent {
             percent: 100,
             phase: "Simulation".into(),
-            detail: format!("Validated manifest and simulated {} for {}", action, flake_ref),
+            detail: format!(
+                "Validated manifest and simulated {} for {}",
+                action, flake_ref
+            ),
             log_line: Some(format!(
                 "[Simulation Mode] Would build {} and activate ({})",
                 flake_ref, action
@@ -971,7 +1012,9 @@ pub fn build_and_preview_closure(
             flake_ref,
             out_link: PathBuf::new(),
             store_path: PathBuf::new(),
-            closure_diff: "[Simulation Mode] Manifest validated against Schema v2. Real Nix build skipped.".into(),
+            closure_diff:
+                "[Simulation Mode] Manifest validated against Schema v2. Real Nix build skipped."
+                    .into(),
             dry_run: true,
         });
     }
@@ -1020,19 +1063,30 @@ pub fn build_and_preview_closure(
             "--out-link",
         ])
         .arg(&out_link);
-    run_streaming_command(&mut build_cmd, "Nix Build", 15, 80, on_progress)
-        .map_err(|(err, recent)| {
+    run_streaming_command(&mut build_cmd, "Nix Build", 15, 80, on_progress).map_err(
+        |(err, recent)| {
             if recent.is_empty() {
                 err
             } else {
                 format!("{}\n\nRecent build output:\n{}", err, recent.join("\n"))
             }
-        })?;
+        },
+    )?;
 
-    let raw_target = fs::read_link(&out_link)
-        .map_err(|e| format!("failed to resolve built closure symlink {}: {}", out_link.display(), e))?;
-    let store_path = fs::canonicalize(&raw_target)
-        .map_err(|e| format!("failed to canonicalize built closure {}: {}", raw_target.display(), e))?;
+    let raw_target = fs::read_link(&out_link).map_err(|e| {
+        format!(
+            "failed to resolve built closure symlink {}: {}",
+            out_link.display(),
+            e
+        )
+    })?;
+    let store_path = fs::canonicalize(&raw_target).map_err(|e| {
+        format!(
+            "failed to canonicalize built closure {}: {}",
+            raw_target.display(),
+            e
+        )
+    })?;
     if !store_path.starts_with("/nix/store/") {
         let _ = fs::remove_file(&out_link);
         return Err(format!(
@@ -1098,10 +1152,7 @@ pub fn cancel_closure_preview(preview: &ClosureBuildPreview) {
     }
 }
 
-fn maybe_create_pre_rebuild_snapshot(
-    cfg: &AppConfig,
-    on_progress: &mut dyn FnMut(ProgressEvent),
-) {
+fn maybe_create_pre_rebuild_snapshot(cfg: &AppConfig, on_progress: &mut dyn FnMut(ProgressEvent)) {
     if cfg.dry_run.value || !cfg.persist_root.value.exists() {
         return;
     }
@@ -1177,7 +1228,10 @@ pub fn activate_closure(
         on_progress(ProgressEvent {
             percent: 30,
             phase: "Activate Closure".into(),
-            detail: format!("Activating {} ({}) via strata-priv-helper", store_str, preview.action),
+            detail: format!(
+                "Activating {} ({}) via strata-priv-helper",
+                store_str, preview.action
+            ),
             log_line: Some(format!(":: Activating generation ({})", preview.action)),
         });
         let mut cmd = match priv_helper_command(
@@ -1293,7 +1347,11 @@ pub fn rebuild_direct(
 
     let mut cmd = if !is_root() && is_canonical_flake_dir(&cfg.flake_dir.value) {
         let flake_str = cfg.flake_dir.value.display().to_string();
-        priv_helper_command(false, "rebuild", &["--flake-dir", &flake_str, "--action", action])?
+        priv_helper_command(
+            false,
+            "rebuild",
+            &["--flake-dir", &flake_str, "--action", action],
+        )?
     } else {
         // Hold parent lock only when not delegating to strata-priv-helper (which locks canonically).
         let _lock = FileLock::acquire(&cfg.lock_file.value, true)?;
@@ -1604,7 +1662,11 @@ pub fn list_generations() -> Vec<SystemGeneration> {
     let p_path = Path::new(&profile_dir);
     let current_target = fs::read_link(p_path.join("system"))
         .ok()
-        .and_then(|pb| pb.file_name().and_then(|s| s.to_str()).map(|s| s.to_string()))
+        .and_then(|pb| {
+            pb.file_name()
+                .and_then(|s| s.to_str())
+                .map(|s| s.to_string())
+        })
         .unwrap_or_default();
     let mut gens = Vec::new();
     if let Ok(entries) = fs::read_dir(p_path) {
@@ -1651,7 +1713,9 @@ pub fn diff_system_generations(gen_a_store: &str, gen_b_store: &str) -> Result<S
     let pa = Path::new(a);
     let pb = Path::new(b);
     if !pa.exists() || !pb.exists() {
-        return Err("One or both generation store paths are no longer present in /nix/store.".into());
+        return Err(
+            "One or both generation store paths are no longer present in /nix/store.".into(),
+        );
     }
     let out = Command::new("nix")
         .args([
@@ -1687,7 +1751,10 @@ pub fn rollback_generation(
 ) -> Result<String, String> {
     if cfg.dry_run.value {
         let msg = match target_gen {
-            Some(g) => format!("[Simulation Mode] Would roll back to system generation {}", g),
+            Some(g) => format!(
+                "[Simulation Mode] Would roll back to system generation {}",
+                g
+            ),
             None => "[Simulation Mode] Would roll back to previous system generation".into(),
         };
         on_progress(ProgressEvent {
@@ -1833,8 +1900,14 @@ pub fn clean_system(
         .map_err(|(err, _)| format!("generation pruning failed: {}", err))?;
 
     let mut gc_cmd = Command::new("nix-collect-garbage");
-    run_streaming_command(&mut gc_cmd, "Garbage Collect", 40, if optimise { 80 } else { 100 }, on_progress)
-        .map_err(|(err, _)| format!("nix-collect-garbage failed: {}", err))?;
+    run_streaming_command(
+        &mut gc_cmd,
+        "Garbage Collect",
+        40,
+        if optimise { 80 } else { 100 },
+        on_progress,
+    )
+    .map_err(|(err, _)| format!("nix-collect-garbage failed: {}", err))?;
 
     if optimise {
         let mut opt_cmd = Command::new("nix");
@@ -1888,7 +1961,11 @@ pub fn update_user_password(
         Ok(()) => {}
         Err(e) if !is_root() && is_permission_denied(&e) => {
             let p_str = passwd_file.display().to_string();
-            run_priv_op("write-secret", &["--path", &p_str], Some(content.as_bytes()))?;
+            run_priv_op(
+                "write-secret",
+                &["--path", &p_str],
+                Some(content.as_bytes()),
+            )?;
         }
         Err(e) => {
             return Err(format!("failed to write {}: {}", passwd_file.display(), e));
@@ -1904,10 +1981,10 @@ pub fn update_user_password(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
     use crate::config::ConfigOverrides;
     use crate::state::{add_packages, initialize_manifest_from_template};
     use std::collections::BTreeMap;
+    use std::os::unix::fs::PermissionsExt;
 
     #[test]
     fn test_status_diff_generations_and_password_update() {
@@ -1963,10 +2040,7 @@ mod tests {
 
     #[test]
     fn test_pending_clears_when_activated_manifest_matches_despite_stale_bak() {
-        let dir = env::temp_dir().join(format!(
-            "strata-lifecycle-act-test-{}",
-            std::process::id()
-        ));
+        let dir = env::temp_dir().join(format!("strata-lifecycle-act-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
 
@@ -2006,16 +2080,26 @@ mod tests {
         act.set("profile", JsonValue::String("gaming".into()));
         act.set("username", JsonValue::String("alice".into()));
         act.set("hostname", JsonValue::String("strata-box".into()));
-        act.set_path(&["storage", "disk"], JsonValue::String("/dev/nvme0n1".into()));
+        act.set_path(
+            &["storage", "disk"],
+            JsonValue::String("/dev/nvme0n1".into()),
+        );
         act.set_path(&["features", "gaming"], JsonValue::Bool(true));
-        act.set_path(&["desktop", "audioProfile"], JsonValue::String("low-latency".into()));
+        act.set_path(
+            &["desktop", "audioProfile"],
+            JsonValue::String("low-latency".into()),
+        );
         act.set_path(&["performance", "gamemode"], JsonValue::Bool(true));
         let act_path = dir.join("activated-manifest.json");
         fs::write(&act_path, format!("{}\n", act.to_string_compact())).unwrap();
 
         let diff = get_manifest_diff_with_paths(&cfg, Some(&act_path), None, None).unwrap();
         assert!(diff.has_backup);
-        assert!(!diff.changed, "expected Synced, got changes: {:?}", diff.changes);
+        assert!(
+            !diff.changed,
+            "expected Synced, got changes: {:?}",
+            diff.changes
+        );
         assert_eq!(diff.pending_state, PendingState::Synced);
         assert_eq!(diff.source, DiffSource::ActivatedGeneration);
         assert!(diff.changes.is_empty());
@@ -2025,10 +2109,8 @@ mod tests {
 
     #[test]
     fn test_pending_detects_leaf_diff_and_staged_boot() {
-        let dir = env::temp_dir().join(format!(
-            "strata-lifecycle-boot-test-{}",
-            std::process::id()
-        ));
+        let dir =
+            env::temp_dir().join(format!("strata-lifecycle-boot-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
 
@@ -2047,8 +2129,15 @@ mod tests {
 
         // Change theme.palette in manifest.json
         let mut doc = load_manifest(&cfg.manifest_path.value).unwrap();
-        doc.set_path(&["theme", "palette"], JsonValue::String("alabaster-ink".into()));
-        fs::write(&cfg.manifest_path.value, format!("{}\n", doc.to_string_pretty())).unwrap();
+        doc.set_path(
+            &["theme", "palette"],
+            JsonValue::String("alabaster-ink".into()),
+        );
+        fs::write(
+            &cfg.manifest_path.value,
+            format!("{}\n", doc.to_string_pretty()),
+        )
+        .unwrap();
 
         let diff = get_manifest_diff_with_paths(&cfg, Some(&act_path), None, None).unwrap();
         assert!(diff.changed);
@@ -2071,10 +2160,7 @@ mod tests {
 
     #[test]
     fn test_recorded_activation_clears_pending_without_etc_file() {
-        let dir = env::temp_dir().join(format!(
-            "strata-lifecycle-rec-test-{}",
-            std::process::id()
-        ));
+        let dir = env::temp_dir().join(format!("strata-lifecycle-rec-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
 
@@ -2118,7 +2204,10 @@ mod tests {
         );
         assert_eq!(lbl, "26.11.20261121.2786a2a");
         assert!(diff_system_generations("/etc/passwd", "/nix/store/missing").is_err());
-        assert!(diff_system_generations("/nix/store/nonexistent-a", "/nix/store/nonexistent-b").is_err());
+        assert!(
+            diff_system_generations("/nix/store/nonexistent-a", "/nix/store/nonexistent-b")
+                .is_err()
+        );
     }
 
     #[test]
@@ -2144,7 +2233,10 @@ mod tests {
         activated_laptop.set_path(&["network", "mdns"], JsonValue::Bool(true));
         activated_laptop.set_path(&["network", "macRandomization"], JsonValue::Bool(true));
         activated_laptop.set_path(&["performance", "thermald"], JsonValue::Bool(true));
-        activated_laptop.set_path(&["performance", "nixDaemonIsolation"], JsonValue::Bool(true));
+        activated_laptop.set_path(
+            &["performance", "nixDaemonIsolation"],
+            JsonValue::Bool(true),
+        );
 
         let canon_sparse = canonicalize_manifest_for_diff(&sparse_laptop);
         let canon_act = canonicalize_manifest_for_diff(&activated_laptop);

@@ -4,7 +4,9 @@ use super::design_system::{
     badge, btn, code_pill, page_header, panel, panel_active, section_header, BadgeTone, BtnVariant,
 };
 use super::StrataApp;
-use crate::theme::{apply_theme, current_theme_id, get_theme, hex_color, theme_catalogue, ThemeMeta};
+use crate::theme::{
+    apply_theme, current_theme_id, get_theme, hex_color, theme_catalogue, ThemeMeta,
+};
 use gpui::{div, prelude::*, px, AnyElement, Context, Window};
 
 impl StrataApp {
@@ -54,8 +56,10 @@ impl StrataApp {
                 "Apply Live previews immediately across GPUI and syncs your user session without editing manifest.json. Apply & Persist commits to manifest.json.",
             ));
 
-        let dark_palettes: Vec<&ThemeMeta> =
-            theme_catalogue().iter().filter(|m| m.mode == "dark").collect();
+        let dark_palettes: Vec<&ThemeMeta> = theme_catalogue()
+            .iter()
+            .filter(|m| m.mode == "dark")
+            .collect();
         let light_palettes: Vec<&ThemeMeta> = theme_catalogue()
             .iter()
             .filter(|m| m.mode == "light")
@@ -77,7 +81,11 @@ impl StrataApp {
                 .child(div().flex_1().h_full().bg(hex_color(m.primary)))
                 .child(div().flex_1().h_full().bg(hex_color(m.fg0)));
 
-            let card = if is_active { panel_active(&t) } else { panel(&t) };
+            let card = if is_active {
+                panel_active(&t)
+            } else {
+                panel(&t)
+            };
             card.flex_1()
                 .min_w(px(290.0))
                 .child(swatch_bar)
@@ -142,17 +150,22 @@ impl StrataApp {
                                         false,
                                         &t,
                                     )
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.update_tokens(tid, cx);
-                                        let cfg = this.cfg.clone();
-                                        this.run_action(
-                                            &format!("Syncing '{}' across desktop toolkits...", tid),
-                                            Some(tid.to_string()),
-                                            true,
-                                            move || apply_theme(&cfg, tid, false),
-                                            cx,
-                                        );
-                                    })),
+                                    .on_click(cx.listener(
+                                        move |this, _, _, cx| {
+                                            this.update_tokens(tid, cx);
+                                            let cfg = this.cfg.clone();
+                                            this.run_action(
+                                                &format!(
+                                                    "Syncing '{}' across desktop toolkits...",
+                                                    tid
+                                                ),
+                                                Some(tid.to_string()),
+                                                true,
+                                                move || apply_theme(&cfg, tid, false),
+                                                cx,
+                                            );
+                                        },
+                                    )),
                                 )
                                 .child(
                                     btn(
@@ -162,20 +175,22 @@ impl StrataApp {
                                         false,
                                         &t,
                                     )
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.update_tokens(tid, cx);
-                                        let cfg = this.cfg.clone();
-                                        this.run_action(
-                                            &format!(
+                                    .on_click(cx.listener(
+                                        move |this, _, _, cx| {
+                                            this.update_tokens(tid, cx);
+                                            let cfg = this.cfg.clone();
+                                            this.run_action(
+                                                &format!(
                                                 "Persisting '{}' and syncing desktop toolkits...",
                                                 tid
                                             ),
-                                            Some(tid.to_string()),
-                                            true,
-                                            move || apply_theme(&cfg, tid, true),
-                                            cx,
-                                        );
-                                    })),
+                                                Some(tid.to_string()),
+                                                true,
+                                                move || apply_theme(&cfg, tid, true),
+                                                cx,
+                                            );
+                                        },
+                                    )),
                                 ),
                         ),
                 )
@@ -199,7 +214,11 @@ impl StrataApp {
                     .flex_row()
                     .flex_wrap()
                     .gap(px(12.0))
-                    .children(dark_palettes.into_iter().map(|m| render_card(m, m.id == active_id, cx))),
+                    .children(
+                        dark_palettes
+                            .into_iter()
+                            .map(|m| render_card(m, m.id == active_id, cx)),
+                    ),
             );
 
         let light_sec = div()

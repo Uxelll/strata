@@ -81,11 +81,7 @@ pub struct DiagnosticsReport {
     pub fixed_actions: Vec<String>,
 }
 
-pub fn run_diagnostics(
-    cfg: &AppConfig,
-    strict: bool,
-    do_fix: bool,
-) -> DiagnosticsReport {
+pub fn run_diagnostics(cfg: &AppConfig, strict: bool, do_fix: bool) -> DiagnosticsReport {
     let mut fixed_actions = Vec::new();
 
     // Optional safe drift remediation before diagnostics
@@ -96,10 +92,7 @@ pub fn run_diagnostics(
                 .map(|m| m.permissions().mode() & 0o777)
                 .unwrap_or(0o777);
             if (dir_mode & 0o077) != 0 && ensure_permissions(&secrets_dir, 0o700).is_ok() {
-                fixed_actions.push(format!(
-                    "Enforced mode 0700 on {}",
-                    secrets_dir.display()
-                ));
+                fixed_actions.push(format!("Enforced mode 0700 on {}", secrets_dir.display()));
             }
             if let Ok(entries) = fs::read_dir(&secrets_dir) {
                 for entry in entries.flatten() {
@@ -112,10 +105,8 @@ pub fn run_diagnostics(
                             .map(|m| m.permissions().mode() & 0o777)
                             .unwrap_or(0);
                         if mode != 0o600 && ensure_permissions(&ep, 0o600).is_ok() {
-                            fixed_actions.push(format!(
-                                "Restored 0600 permissions on {}",
-                                ep.display()
-                            ));
+                            fixed_actions
+                                .push(format!("Restored 0600 permissions on {}", ep.display()));
                         }
                     }
                 }
@@ -133,7 +124,8 @@ pub fn run_diagnostics(
                 .ok()
                 .map(|preview| {
                     let (drift_dirs, drift_files) = scan_unpersisted_home_typed(Some(&preview));
-                    let existing_dirs = preview.get_string_list(&["persistence", "user", "directories"]);
+                    let existing_dirs =
+                        preview.get_string_list(&["persistence", "user", "directories"]);
                     let existing_files = preview.get_string_list(&["persistence", "user", "files"]);
                     drift_dirs.iter().any(|item| {
                         is_valid_user_persist_path(item)
@@ -324,7 +316,11 @@ pub fn run_diagnostics(
                 category: "persistence",
                 name: "secrets_dir_mode".into(),
                 status: "ok",
-                detail: format!("{} has restricted mode {:04o}", secrets_dir.display(), dir_mode),
+                detail: format!(
+                    "{} has restricted mode {:04o}",
+                    secrets_dir.display(),
+                    dir_mode
+                ),
             });
         } else {
             checks.push(CheckItem {
@@ -479,20 +475,26 @@ pub fn run_diagnostics(
             detail: if is_madvise {
                 "THP enabled with madvise policy".into()
             } else {
-                format!("THP policy is '{}' (expected [madvise])", thp_enabled.trim())
+                format!(
+                    "THP policy is '{}' (expected [madvise])",
+                    thp_enabled.trim()
+                )
             },
         });
     }
 
     if scx_state == "enabled" {
-        let polkit_sw = Path::new("/run/current-system/sw/share/polkit-1/actions/org.scx.Loader.policy");
+        let polkit_sw =
+            Path::new("/run/current-system/sw/share/polkit-1/actions/org.scx.Loader.policy");
         let polkit_etc = Path::new("/etc/polkit-1/actions/org.scx.Loader.policy");
         if polkit_sw.exists() || polkit_etc.exists() {
             checks.push(CheckItem {
                 category: "performance",
                 name: "scx_polkit_policy".into(),
                 status: "ok",
-                detail: "PolicyKit authorization action registered (org.scx.loader.manage-schedulers)".into(),
+                detail:
+                    "PolicyKit authorization action registered (org.scx.loader.manage-schedulers)"
+                        .into(),
             });
         } else {
             checks.push(CheckItem {
@@ -501,7 +503,8 @@ pub fn run_diagnostics(
                 status: "warn",
                 detail: "missing /run/current-system/sw/share/polkit-1/actions/org.scx.Loader.policy action".into(),
             });
-            suggestions.push("Ensure org.scx.Loader.policy is installed in share/polkit-1/actions".into());
+            suggestions
+                .push("Ensure org.scx.Loader.policy is installed in share/polkit-1/actions".into());
         }
     }
 
@@ -540,7 +543,8 @@ pub fn run_diagnostics(
                 status: "warn",
                 detail: "Battery detected but profile is 'desktop' (consider 'laptop' for adaptive power)".into(),
             });
-            suggestions.push("Switch to the 'laptop' hardware profile in Profiles & Features.".into());
+            suggestions
+                .push("Switch to the 'laptop' hardware profile in Profiles & Features.".into());
         } else {
             checks.push(CheckItem {
                 category: "hardware",
@@ -720,7 +724,9 @@ fn check_battery_charge_threshold_in(power_dir: &Path, expected: i64) -> CheckIt
     if let Ok(entries) = fs::read_dir(power_dir) {
         for entry in entries.flatten() {
             let name = entry.file_name();
-            let Some(name_str) = name.to_str() else { continue };
+            let Some(name_str) = name.to_str() else {
+                continue;
+            };
             if !name_str.starts_with("BAT") {
                 continue;
             }
@@ -733,7 +739,10 @@ fn check_battery_charge_threshold_in(power_dir: &Path, expected: i64) -> CheckIt
                             category: "hardware",
                             name: "battery_charge_limit".into(),
                             status: "ok",
-                            detail: format!("{}/charge_control_end_threshold is {}%", name_str, actual),
+                            detail: format!(
+                                "{}/charge_control_end_threshold is {}%",
+                                name_str, actual
+                            ),
                         };
                     }
                 }
@@ -901,8 +910,8 @@ fn evaluate_expanded_subsystem_checks(
         .and_then(|v| v.as_bool())
         == Some(true)
     {
-        let present =
-            Path::new("/etc/usbguard/usbguard-daemon.conf").exists() || Path::new("/run/usbguard").exists();
+        let present = Path::new("/etc/usbguard/usbguard-daemon.conf").exists()
+            || Path::new("/run/usbguard").exists();
         checks.push(CheckItem {
             category: "security",
             name: "usbguard_daemon".into(),
@@ -991,10 +1000,9 @@ fn evaluate_expanded_subsystem_checks(
         .and_then(|v| v.as_bool())
         .unwrap_or(true);
     if balance_enabled && persist_root.exists() {
-        let timer_present =
-            Path::new("/etc/systemd/system/strata-btrfs-balance.timer").exists()
-                || Path::new("/run/current-system/etc/systemd/system/strata-btrfs-balance.timer")
-                    .exists();
+        let timer_present = Path::new("/etc/systemd/system/strata-btrfs-balance.timer").exists()
+            || Path::new("/run/current-system/etc/systemd/system/strata-btrfs-balance.timer")
+                .exists();
         checks.push(CheckItem {
             category: "storage",
             name: "btrfs_auto_balance".into(),
@@ -1126,6 +1134,86 @@ fn evaluate_expanded_subsystem_checks(
             ),
         });
     }
+
+    if let Some(res) = crate::resilience::read_resilience_snapshot() {
+        checks.push(CheckItem {
+            category: "security",
+            name: "runtime_config_drift".into(),
+            status: if res.config_drift.unexpected_count == 0 {
+                "ok"
+            } else {
+                "warn"
+            },
+            detail: format!(
+                "Runtime drift: {} unexpected, {} expected lifecycle pending",
+                res.config_drift.unexpected_count, res.config_drift.expected_count
+            ),
+        });
+        if !res.incidents.is_empty() {
+            checks.push(CheckItem {
+                category: "security",
+                name: "security_incident_correlation".into(),
+                status: "fail",
+                detail: format!(
+                    "{} correlated security incident(s): {}",
+                    res.incidents.len(),
+                    res.incidents[0].title
+                ),
+            });
+        }
+        checks.push(CheckItem {
+            category: "hardware",
+            name: "hardware_reliability_trend".into(),
+            status: if res.hardware_reliability.degraded {
+                "warn"
+            } else {
+                "ok"
+            },
+            detail: format!(
+                "Hardware Reliability {}/100 (EDAC 24h CE delta={}, thermal excursions={})",
+                res.hardware_reliability.reliability_score,
+                res.hardware_reliability.edac_ce_delta_24h,
+                res.hardware_reliability.thermal_excursions
+            ),
+        });
+        checks.push(CheckItem {
+            category: "storage",
+            name: "disaster_recovery_readiness".into(),
+            status: if res.disaster_recovery.rpo_met && res.disaster_recovery.gaps.is_empty() {
+                "ok"
+            } else {
+                "warn"
+            },
+            detail: format!(
+                "DR Coverage {}/100 ({} verified snapshot(s), RPO met={})",
+                res.disaster_recovery.coverage_score,
+                res.disaster_recovery.verified_snapshots,
+                res.disaster_recovery.rpo_met
+            ),
+        });
+        if res.network_resilience.flapping || !res.network_resilience.degraded_interfaces.is_empty()
+        {
+            checks.push(CheckItem {
+                category: "network",
+                name: "network_resilience_flaps".into(),
+                status: "warn",
+                detail: format!(
+                    "Network transitions/1h={}, degraded ifaces={:?}",
+                    res.network_resilience.transitions_last_hour,
+                    res.network_resilience.degraded_interfaces
+                ),
+            });
+        }
+    }
+
+    if let Some(av) = crate::resilience::read_activation_verify() {
+        checks.push(CheckItem {
+            category: "services",
+            name: "post_activation_verify".into(),
+            status: if av.passed { "ok" } else { "fail" },
+            detail: av.summary,
+        });
+    }
 }
 
 pub fn scan_unpersisted_home(doc: Option<&JsonValue>) -> Vec<String> {
@@ -1233,11 +1321,10 @@ pub fn collect_unpersisted_home_items(
     let mut items: Vec<UnpersistedHomeItem> = drift_dirs
         .into_iter()
         .map(|name| UnpersistedHomeItem { name, is_dir: true })
-        .chain(
-            drift_files
-                .into_iter()
-                .map(|name| UnpersistedHomeItem { name, is_dir: false }),
-        )
+        .chain(drift_files.into_iter().map(|name| UnpersistedHomeItem {
+            name,
+            is_dir: false,
+        }))
         .collect();
     items.sort_by(|a, b| a.name.cmp(&b.name));
     items
@@ -1277,7 +1364,11 @@ fn check_user_seeds() -> usize {
         if let Ok(JsonValue::Array(items)) = JsonValue::parse(&raw) {
             let targets: Vec<String> = items
                 .iter()
-                .filter_map(|item| item.get("target").and_then(|v| v.as_str()).map(|s| s.to_string()))
+                .filter_map(|item| {
+                    item.get("target")
+                        .and_then(|v| v.as_str())
+                        .map(|s| s.to_string())
+                })
                 .collect();
             if !targets.is_empty() {
                 return targets.iter().filter(|rel| hp.join(rel).exists()).count();
@@ -1330,11 +1421,7 @@ pub fn scan_broken_symlinks(cfg: &AppConfig) -> Vec<String> {
     let prof_dir = crate::nix_profiles::resolve_profiles_dir();
     let active_link = crate::nix_profiles::resolve_active_profile_link();
     let etc_strata = Path::new("/etc/strata");
-    let mut broken = scan_broken_symlinks_in(&[
-        &cfg.flake_dir.value,
-        &prof_dir,
-        etc_strata,
-    ]);
+    let mut broken = scan_broken_symlinks_in(&[&cfg.flake_dir.value, &prof_dir, etc_strata]);
     if let Some(link) = active_link {
         let is_link = fs::symlink_metadata(&link)
             .map(|m| m.file_type().is_symlink())
@@ -1366,7 +1453,11 @@ mod tests {
         fs::create_dir_all(&secrets).unwrap();
         fs::create_dir_all(&home).unwrap();
         fs::write(secrets.join("user.passwd"), "$y$test\n").unwrap();
-        fs::set_permissions(secrets.join("user.passwd"), fs::Permissions::from_mode(0o644)).unwrap();
+        fs::set_permissions(
+            secrets.join("user.passwd"),
+            fs::Permissions::from_mode(0o644),
+        )
+        .unwrap();
 
         let overrides = ConfigOverrides {
             flake_dir: Some(dir.clone()),
@@ -1437,7 +1528,11 @@ mod tests {
         fs::write(home.join(".gtkrc-2.0"), b"gtk-theme-name=\"Breeze-Dark\"\n").unwrap();
 
         let ledger = dir.join("persistence.json");
-        fs::write(&ledger, r#"{"userDirectories":["Documents"],"userFiles":[]}"#).unwrap();
+        fs::write(
+            &ledger,
+            r#"{"userDirectories":["Documents"],"userFiles":[]}"#,
+        )
+        .unwrap();
 
         let items = collect_unpersisted_home_items(&home, &ledger, None);
         assert_eq!(
@@ -1537,7 +1632,10 @@ mod tests {
 
         let rep = run_diagnostics(&cfg, false, false);
         assert_eq!(
-            rep.checks.iter().filter(|c| c.name == "nix_daemon_socket").count(),
+            rep.checks
+                .iter()
+                .filter(|c| c.name == "nix_daemon_socket")
+                .count(),
             1,
             "nix_daemon_socket check must not be emitted twice"
         );

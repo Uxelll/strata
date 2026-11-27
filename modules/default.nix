@@ -17,6 +17,7 @@
     ./recovery.nix
     ./intelligence.nix
     ./orchestration.nix
+    ./resilience.nix
     ./app.nix
   ];
 }

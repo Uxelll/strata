@@ -24,21 +24,41 @@ impl StrataApp {
         let doc = load_or_default_manifest(&self.cfg);
         let spec = extract_setup_spec(&doc);
 
-        self.settings.hostname.update(cx, |i, cx| i.set_text(spec.hostname, cx));
-        self.settings.username.update(cx, |i, cx| i.set_text(spec.username, cx));
-        self.settings.timezone.update(cx, |i, cx| i.set_text(spec.timezone, cx));
-        self.settings.locale.update(cx, |i, cx| i.set_text(spec.locale, cx));
-        self.settings.kb_layout.update(cx, |i, cx| i.set_text(spec.keyboard_layout, cx));
-        self.settings.kb_variant.update(cx, |i, cx| i.set_text(spec.keyboard_variant, cx));
-        self.settings.kb_options.update(cx, |i, cx| i.set_text(spec.keyboard_options, cx));
+        self.settings
+            .hostname
+            .update(cx, |i, cx| i.set_text(spec.hostname, cx));
+        self.settings
+            .username
+            .update(cx, |i, cx| i.set_text(spec.username, cx));
+        self.settings
+            .timezone
+            .update(cx, |i, cx| i.set_text(spec.timezone, cx));
+        self.settings
+            .locale
+            .update(cx, |i, cx| i.set_text(spec.locale, cx));
+        self.settings
+            .kb_layout
+            .update(cx, |i, cx| i.set_text(spec.keyboard_layout, cx));
+        self.settings
+            .kb_variant
+            .update(cx, |i, cx| i.set_text(spec.keyboard_variant, cx));
+        self.settings
+            .kb_options
+            .update(cx, |i, cx| i.set_text(spec.keyboard_options, cx));
         self.settings.profile = spec.profile;
         self.settings.palette = spec.palette;
-        self.settings.disk.update(cx, |i, cx| i.set_text(spec.disk, cx));
+        self.settings
+            .disk
+            .update(cx, |i, cx| i.set_text(spec.disk, cx));
         self.settings.encryption = spec.encryption;
         self.settings.smartd = spec.smartd;
         self.settings.tpm2_unlock = spec.tpm2_unlock;
-        self.settings.tmpfs_root.update(cx, |i, cx| i.set_text(spec.tmpfs_root_size, cx));
-        self.settings.tmpfs_tmp.update(cx, |i, cx| i.set_text(spec.tmpfs_tmp_size, cx));
+        self.settings
+            .tmpfs_root
+            .update(cx, |i, cx| i.set_text(spec.tmpfs_root_size, cx));
+        self.settings
+            .tmpfs_tmp
+            .update(cx, |i, cx| i.set_text(spec.tmpfs_tmp_size, cx));
         self.settings.zram_pct = spec.zram_percent;
         self.settings.zram_max = spec.zram_max_gib;
         self.settings.btrfs_auto_balance = spec.btrfs_auto_balance;
@@ -52,9 +72,15 @@ impl StrataApp {
         self.settings.gpu_intel = spec.gpus.iter().any(|g| g == "intel");
         self.settings.gpu_amd = spec.gpus.iter().any(|g| g == "amd");
         self.settings.gpu_nvidia = spec.gpus.iter().any(|g| g == "nvidia");
-        self.settings.prime_intel.update(cx, |i, cx| i.set_text(spec.prime_intel.unwrap_or_default(), cx));
-        self.settings.prime_amd.update(cx, |i, cx| i.set_text(spec.prime_amd.unwrap_or_default(), cx));
-        self.settings.prime_nvidia.update(cx, |i, cx| i.set_text(spec.prime_nvidia.unwrap_or_default(), cx));
+        self.settings.prime_intel.update(cx, |i, cx| {
+            i.set_text(spec.prime_intel.unwrap_or_default(), cx)
+        });
+        self.settings.prime_amd.update(cx, |i, cx| {
+            i.set_text(spec.prime_amd.unwrap_or_default(), cx)
+        });
+        self.settings.prime_nvidia.update(cx, |i, cx| {
+            i.set_text(spec.prime_nvidia.unwrap_or_default(), cx)
+        });
         self.settings.dns = spec.dns;
         self.settings.dns_dot = spec.dns_over_tls;
         self.settings.dnssec = spec.dnssec;
@@ -67,11 +93,15 @@ impl StrataApp {
         self.settings.sqm_en = spec.sqm_enable;
         self.settings.sqm_up = spec.sqm_upload_mbit;
         self.settings.sqm_down = spec.sqm_download_mbit;
-        self.settings.sqm_rtt.update(cx, |i, cx| i.set_text(spec.sqm_rtt, cx));
+        self.settings
+            .sqm_rtt
+            .update(cx, |i, cx| i.set_text(spec.sqm_rtt, cx));
         self.settings.qos_en = spec.qos_enable;
         self.settings.qos_dscp = spec.qos_dscp;
         self.settings.qos_prio = spec.qos_priority;
-        self.settings.qos_ports.update(cx, |i, cx| i.set_text(spec.qos_udp_ports.join(", "), cx));
+        self.settings
+            .qos_ports
+            .update(cx, |i, cx| i.set_text(spec.qos_udp_ports.join(", "), cx));
         self.settings.perf_tuning = spec.perf_tuning;
         self.settings.perf_sched = spec.perf_scheduler;
         self.settings.shader_max = spec.shader_cache_max_gib;
@@ -85,7 +115,9 @@ impl StrataApp {
             Ok(d) => format!("{}\n", d.to_string_pretty()),
             Err(_) => format!("{}\n", doc.to_string_pretty()),
         };
-        self.settings.raw_manifest.update(cx, |i, cx| i.set_text(raw_text, cx));
+        self.settings
+            .raw_manifest
+            .update(cx, |i, cx| i.set_text(raw_text, cx));
         cx.notify();
     }
 
@@ -96,29 +128,32 @@ impl StrataApp {
     ) -> AnyElement {
         let t = self.tokens;
 
-        let tab_bar = div()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .gap(px(8.0))
-            .children(
-                [(0usize, "Guided Setup"), (1, "Raw manifest.json"), (2, "Runtime Env")]
-                    .into_iter()
-                    .map(|(ix, lbl)| {
-                        let active = self.settings.active_tab == ix;
-                        btn(
-                            format!("st-tab-{}", ix),
-                            lbl,
-                            if active { BtnVariant::ChipActive } else { BtnVariant::ChipIdle },
-                            false,
-                            &t,
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.settings.active_tab = ix;
-                            cx.notify();
-                        }))
-                    }),
-            );
+        let tab_bar = div().flex().flex_row().flex_wrap().gap(px(8.0)).children(
+            [
+                (0usize, "Guided Setup"),
+                (1, "Raw manifest.json"),
+                (2, "Runtime Env"),
+            ]
+            .into_iter()
+            .map(|(ix, lbl)| {
+                let active = self.settings.active_tab == ix;
+                btn(
+                    format!("st-tab-{}", ix),
+                    lbl,
+                    if active {
+                        BtnVariant::ChipActive
+                    } else {
+                        BtnVariant::ChipIdle
+                    },
+                    false,
+                    &t,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.settings.active_tab = ix;
+                    cx.notify();
+                }))
+            }),
+        );
 
         let body: AnyElement = match self.settings.active_tab {
             1 => panel(&t)

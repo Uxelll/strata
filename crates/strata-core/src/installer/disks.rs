@@ -60,7 +60,11 @@ pub fn is_whole_disk_path(disk: &str) -> bool {
         || name.starts_with("vd")
         || name.starts_with("hd")
         || name.starts_with("xvd"))
-        && name.bytes().last().map(|b| b.is_ascii_digit()).unwrap_or(false)
+        && name
+            .bytes()
+            .last()
+            .map(|b| b.is_ascii_digit())
+            .unwrap_or(false)
     {
         return false;
     }
@@ -206,9 +210,11 @@ fn matches_protected_set(disk: &str, protected_devs: &HashSet<String>) -> bool {
             disk_aliases.push(canon_str);
         }
     }
-    protected_devs
-        .iter()
-        .any(|cand| disk_aliases.iter().any(|alias| dev_belongs_to_disk(cand, alias)))
+    protected_devs.iter().any(|cand| {
+        disk_aliases
+            .iter()
+            .any(|alias| dev_belongs_to_disk(cand, alias))
+    })
 }
 
 pub fn is_live_or_backing_disk(disk: &str, mounts_content: &str) -> bool {
@@ -275,7 +281,9 @@ pub fn discover_candidate_disks(mounts_content: &str) -> Vec<DiskCandidate> {
             .trim()
             .to_string();
         let model = match (vendor.is_empty(), model_raw.is_empty()) {
-            (false, false) if !model_raw.starts_with(&vendor) => format!("{} {}", vendor, model_raw),
+            (false, false) if !model_raw.starts_with(&vendor) => {
+                format!("{} {}", vendor, model_raw)
+            }
             (_, false) => model_raw,
             (false, true) => vendor,
             (true, true) => {
@@ -331,13 +339,7 @@ pub fn discover_candidate_disks(mounts_content: &str) -> Vec<DiskCandidate> {
         });
     }
 
-    disks.sort_by_key(|d| {
-        (
-            d.is_live_media || d.read_only,
-            d.removable,
-            d.path.clone(),
-        )
-    });
+    disks.sort_by_key(|d| (d.is_live_media || d.read_only, d.removable, d.path.clone()));
     disks
 }
 

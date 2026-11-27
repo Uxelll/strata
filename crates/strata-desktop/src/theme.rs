@@ -254,10 +254,7 @@ pub fn apply_theme(
         let hp = PathBuf::from(home);
         let strata_cfg = hp.join(".config/strata");
         let _ = fs::create_dir_all(&strata_cfg);
-        let _ = fs::write(
-            strata_cfg.join("current-theme"),
-            format!("{}\n", meta.id),
-        );
+        let _ = fs::write(strata_cfg.join("current-theme"), format!("{}\n", meta.id));
 
         let base_themes_dir = env::var("STRATA_THEMES_DIR")
             .ok()
@@ -297,8 +294,14 @@ pub fn apply_theme(
         let icon_theme = if is_light { "breeze" } else { "breeze-dark" };
         let prefer_dark = if is_light { "0" } else { "1" };
         for (rel, fallback) in [
-            (".config/gtk-3.0/settings.ini", "/etc/xdg/gtk-3.0/settings.ini"),
-            (".config/gtk-4.0/settings.ini", "/etc/xdg/gtk-4.0/settings.ini"),
+            (
+                ".config/gtk-3.0/settings.ini",
+                "/etc/xdg/gtk-3.0/settings.ini",
+            ),
+            (
+                ".config/gtk-4.0/settings.ini",
+                "/etc/xdg/gtk-4.0/settings.ini",
+            ),
         ] {
             let _ = update_gtk_settings_ini(
                 &hp.join(rel),
@@ -313,13 +316,25 @@ pub fn apply_theme(
                 "set",
                 "org.gnome.desktop.interface",
                 "color-scheme",
-                if is_light { "prefer-light" } else { "prefer-dark" },
+                if is_light {
+                    "prefer-light"
+                } else {
+                    "prefer-dark"
+                },
             ])
             .output();
 
         if let Some(rgb_str) = hex_to_rgb(meta.primary) {
             let _ = Command::new("kwriteconfig6")
-                .args(["--file", "kdeglobals", "--group", "General", "--key", "AccentColor", &rgb_str])
+                .args([
+                    "--file",
+                    "kdeglobals",
+                    "--group",
+                    "General",
+                    "--key",
+                    "AccentColor",
+                    &rgb_str,
+                ])
                 .output();
             let _ = Command::new("kwriteconfig6")
                 .args([
@@ -371,9 +386,7 @@ pub fn apply_theme(
             None
         };
         if let Some(wp) = chosen_wallpaper {
-            let _ = Command::new("plasma-apply-wallpaperimage")
-                .arg(wp)
-                .output();
+            let _ = Command::new("plasma-apply-wallpaperimage").arg(wp).output();
         }
 
         let _ = Command::new("pkill")
@@ -463,7 +476,12 @@ fn update_gtk_settings_ini(
         let trimmed = raw_line.trim();
         if trimmed.starts_with('[') && trimmed.ends_with(']') {
             if in_settings {
-                append_missing(&mut out_lines, &mut wrote_theme, &mut wrote_icon, &mut wrote_dark);
+                append_missing(
+                    &mut out_lines,
+                    &mut wrote_theme,
+                    &mut wrote_icon,
+                    &mut wrote_dark,
+                );
             }
             in_settings = trimmed.eq_ignore_ascii_case("[settings]");
             if in_settings {
@@ -486,7 +504,8 @@ fn update_gtk_settings_ini(
                         continue;
                     }
                     "gtk-application-prefer-dark-theme" => {
-                        out_lines.push(format!("gtk-application-prefer-dark-theme={}", prefer_dark));
+                        out_lines
+                            .push(format!("gtk-application-prefer-dark-theme={}", prefer_dark));
                         wrote_dark = true;
                         continue;
                     }
@@ -498,13 +517,23 @@ fn update_gtk_settings_ini(
     }
 
     if in_settings {
-        append_missing(&mut out_lines, &mut wrote_theme, &mut wrote_icon, &mut wrote_dark);
+        append_missing(
+            &mut out_lines,
+            &mut wrote_theme,
+            &mut wrote_icon,
+            &mut wrote_dark,
+        );
     } else if !saw_settings {
         if !out_lines.is_empty() && !out_lines.last().map(|s| s.is_empty()).unwrap_or(true) {
             out_lines.push(String::new());
         }
         out_lines.push("[Settings]".into());
-        append_missing(&mut out_lines, &mut wrote_theme, &mut wrote_icon, &mut wrote_dark);
+        append_missing(
+            &mut out_lines,
+            &mut wrote_theme,
+            &mut wrote_icon,
+            &mut wrote_dark,
+        );
     }
 
     if let Some(parent) = path.parent() {

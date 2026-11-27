@@ -40,7 +40,10 @@ pub fn list_snapshots(cfg: &AppConfig) -> Vec<SnapshotItem> {
             let mtime = fs::symlink_metadata(&full_path)
                 .and_then(|m| m.modified())
                 .unwrap_or(UNIX_EPOCH);
-            let secs = mtime.duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+            let secs = mtime
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
             Some((
                 mtime,
                 SnapshotItem {
@@ -121,7 +124,10 @@ pub fn create_snapshot(cfg: &AppConfig, label: &str) -> Result<String, String> {
         .output()
         .map_err(|e| format!("failed to run btrfs snapshot: {}", e))?;
     if out.status.success() {
-        Ok(format!("Created read-only Btrfs snapshot {}", dest.display()))
+        Ok(format!(
+            "Created read-only Btrfs snapshot {}",
+            dest.display()
+        ))
     } else {
         let stderr = String::from_utf8_lossy(&out.stderr);
         Err(format!(
@@ -208,7 +214,9 @@ pub fn restore_snapshot_path(
             .components()
             .all(|c| matches!(c, Component::Normal(_)));
     if !rel_ok {
-        return Err("provide a valid relative path inside /persist (e.g. homes/user/.config)".into());
+        return Err(
+            "provide a valid relative path inside /persist (e.g. homes/user/.config)".into(),
+        );
     }
     let rel = Path::new(clean);
     if matches!(
@@ -236,13 +244,13 @@ pub fn restore_snapshot_path(
             name
         ));
     }
-    let needs_priv = !is_root()
-        && !dst
-            .parent()
-            .map(is_writable_path)
-            .unwrap_or(false);
+    let needs_priv = !is_root() && !dst.parent().map(is_writable_path).unwrap_or(false);
     if needs_priv && cfg.persist_root.value == Path::new("/persist") {
-        let out = run_priv_op("snapshot-restore", &["--name", name, "--rel-path", clean], None)?;
+        let out = run_priv_op(
+            "snapshot-restore",
+            &["--name", name, "--rel-path", clean],
+            None,
+        )?;
         return Ok(if out.trim().is_empty() {
             format!("Restored {} from snapshot '{}'", dst.display(), name)
         } else {
@@ -271,7 +279,10 @@ pub fn restore_snapshot_path(
         ))
     } else {
         let stderr = String::from_utf8_lossy(&out.stderr);
-        Err(format!("failed to restore path from snapshot: {}", stderr.trim()))
+        Err(format!(
+            "failed to restore path from snapshot: {}",
+            stderr.trim()
+        ))
     }
 }
 
@@ -308,7 +319,11 @@ mod tests {
         assert!(restore_snapshot_path(&cfg, "snap1", ".snapshots").is_err());
         assert!(restore_snapshot_path(&cfg, "snap1", ".snapshots/snap1").is_err());
         let err = restore_snapshot_path(&cfg, "snap1", "homes/alice/file.txt").unwrap_err();
-        assert!(err.contains("symlink"), "expected symlink error, got: {}", err);
+        assert!(
+            err.contains("symlink"),
+            "expected symlink error, got: {}",
+            err
+        );
 
         // Nested pre-existing symlink inside destination subtree must also be rejected
         fs::create_dir_all(snap.join("homes/bob/.config")).unwrap();
@@ -316,14 +331,19 @@ mod tests {
         fs::create_dir_all(persist.join("homes/bob/.config")).unwrap();
         std::os::unix::fs::symlink("/etc", persist.join("homes/bob/.config/sub")).unwrap();
         let nested_err = restore_snapshot_path(&cfg, "snap1", "homes/bob/.config").unwrap_err();
-        assert!(nested_err.contains("symlink"), "expected nested symlink error, got: {}", nested_err);
+        assert!(
+            nested_err.contains("symlink"),
+            "expected nested symlink error, got: {}",
+            nested_err
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn test_snapshots_sort_and_prune_chronologically() {
-        let dir = std::env::temp_dir().join(format!("strata-snap-chrono-test-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("strata-snap-chrono-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let persist = dir.join("persist");
         let newer = persist.join(".snapshots/auto-20261125");
@@ -331,8 +351,18 @@ mod tests {
         fs::create_dir_all(&newer).unwrap();
         fs::create_dir_all(&older).unwrap();
 
-        assert!(Command::new("touch").args(["-t", "202501010000"]).arg(&older).status().unwrap().success());
-        assert!(Command::new("touch").args(["-t", "202601010000"]).arg(&newer).status().unwrap().success());
+        assert!(Command::new("touch")
+            .args(["-t", "202501010000"])
+            .arg(&older)
+            .status()
+            .unwrap()
+            .success());
+        assert!(Command::new("touch")
+            .args(["-t", "202601010000"])
+            .arg(&newer)
+            .status()
+            .unwrap()
+            .success());
 
         let overrides = ConfigOverrides {
             flake_dir: Some(dir.clone()),
@@ -344,11 +374,22 @@ mod tests {
         };
         let cfg = AppConfig::resolve_with_env(&overrides, &BTreeMap::new()).unwrap();
         let listed: Vec<String> = list_snapshots(&cfg).into_iter().map(|s| s.name).collect();
-        assert_eq!(listed, vec!["z-old-1".to_string(), "auto-20261125".to_string()]);
+        assert_eq!(
+            listed,
+            vec!["z-old-1".to_string(), "auto-20261125".to_string()]
+        );
 
         let pruned = prune_snapshots(&cfg, 1).unwrap();
-        assert!(pruned.contains("z-old-1"), "expected oldest snapshot pruned, got: {}", pruned);
-        assert!(!pruned.contains("auto-20261125"), "must not prune newest snapshot: {}", pruned);
+        assert!(
+            pruned.contains("z-old-1"),
+            "expected oldest snapshot pruned, got: {}",
+            pruned
+        );
+        assert!(
+            !pruned.contains("auto-20261125"),
+            "must not prune newest snapshot: {}",
+            pruned
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -375,7 +416,10 @@ mod tests {
         let cfg = AppConfig::resolve_with_env(&overrides, &BTreeMap::new()).unwrap();
 
         restore_snapshot_path(&cfg, "snap1", "homes/alice/.config").unwrap();
-        assert_eq!(fs::read_to_string(live_cfg.join("app.conf")).unwrap(), "from-snap");
+        assert_eq!(
+            fs::read_to_string(live_cfg.join("app.conf")).unwrap(),
+            "from-snap"
+        );
         assert!(!live_cfg.join(".config").exists());
 
         let _ = fs::remove_dir_all(&dir);

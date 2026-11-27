@@ -141,9 +141,7 @@ pub fn run_app(
                 is_minimizable: true,
                 ..Default::default()
             },
-            move |_window, cx| {
-                cx.new(|cx| StrataApp::new(cfg, initial_page, installer_mode, cx))
-            },
+            move |_window, cx| cx.new(|cx| StrataApp::new(cfg, initial_page, installer_mode, cx)),
         );
         if win.is_err() {
             eprintln!("failed to open GPUI window");
@@ -177,7 +175,8 @@ impl StrataApp {
         let t = tokens;
 
         let mk_input = |ph: &str, val: &str, cx: &mut Context<Self>| {
-            let ent = cx.new(|cx| TextInput::new_with_value(cx, ph.to_string(), val.to_string(), t));
+            let ent =
+                cx.new(|cx| TextInput::new_with_value(cx, ph.to_string(), val.to_string(), t));
             cx.subscribe(&ent, |_, _, _: &TextInputEvent, cx| cx.notify())
                 .detach();
             ent
@@ -706,8 +705,7 @@ impl StrataApp {
 
     pub(super) fn infer_history_category(page: &str, summary: &str) -> &'static str {
         let lower = summary.to_ascii_lowercase();
-        if page == "profiles"
-            && (lower.contains("feature") || lower.contains("subsystem feature"))
+        if page == "profiles" && (lower.contains("feature") || lower.contains("subsystem feature"))
         {
             return "features";
         }
@@ -754,53 +752,52 @@ impl StrataApp {
 impl Render for StrataApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.tokens;
-        let status_strip = self.status_banner.as_ref().map(|(ok, msg)| {
-            div()
-                .w_full()
-                .min_w_0()
-                .flex_shrink_0()
-                .px(px(16.0))
-                .py(px(8.0))
-                .bg(if *ok { t.ok_bg } else { t.err_bg })
-                .border_b_1()
-                .border_color(if *ok { t.ok_border } else { t.err_border })
-                .flex()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .gap(px(10.0))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(8.0))
-                        .child(badge(
-                            if *ok { "OK" } else { "ERROR" },
-                            if *ok { BadgeTone::Ok } else { BadgeTone::Err },
-                            &t,
-                        ))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .text_size(px(12.0))
-                                .line_height(px(17.0))
-                                .text_color(t.fg)
-                                .child(msg.clone()),
-                        ),
-                )
-                .child(
-                    design_system::icon_btn("status-dismiss", "✕", &t).on_click(
+        let status_strip =
+            self.status_banner.as_ref().map(|(ok, msg)| {
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .flex_shrink_0()
+                    .px(px(16.0))
+                    .py(px(8.0))
+                    .bg(if *ok { t.ok_bg } else { t.err_bg })
+                    .border_b_1()
+                    .border_color(if *ok { t.ok_border } else { t.err_border })
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(10.0))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(badge(
+                                if *ok { "OK" } else { "ERROR" },
+                                if *ok { BadgeTone::Ok } else { BadgeTone::Err },
+                                &t,
+                            ))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_size(px(12.0))
+                                    .line_height(px(17.0))
+                                    .text_color(t.fg)
+                                    .child(msg.clone()),
+                            ),
+                    )
+                    .child(design_system::icon_btn("status-dismiss", "✕", &t).on_click(
                         cx.listener(|this, _, _, cx| {
                             this.status_banner = None;
                             cx.notify();
                         }),
-                    ),
-                )
-        });
+                    ))
+            });
 
         let page_body = self.render_active_page(window, cx);
         let modal = self.render_modal_overlay(cx);

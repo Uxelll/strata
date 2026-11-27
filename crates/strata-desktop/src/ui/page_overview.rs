@@ -39,11 +39,16 @@ impl StrataApp {
                 ),
             )
             .child(
-                btn("ov-rebuild", "Rebuild & Preview", BtnVariant::Primary, false, &t).on_click(
-                    cx.listener(|this, _, _, cx| {
-                        this.switch_to_page("lifecycle", cx);
-                    }),
-                ),
+                btn(
+                    "ov-rebuild",
+                    "Rebuild & Preview",
+                    BtnVariant::Primary,
+                    false,
+                    &t,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.switch_to_page("lifecycle", cx);
+                })),
             )
             .into_any_element();
 
@@ -90,11 +95,9 @@ impl StrataApp {
                     d.reason.clone(),
                     BadgeTone::Warn,
                 ),
-                PendingState::RebootRequired => (
-                    "Staged (--boot)".into(),
-                    d.reason.clone(),
-                    BadgeTone::Warn,
-                ),
+                PendingState::RebootRequired => {
+                    ("Staged (--boot)".into(), d.reason.clone(), BadgeTone::Warn)
+                }
                 PendingState::Synced => ("0 pending".into(), d.reason.clone(), BadgeTone::Ok),
                 PendingState::NoBaseline => ("Initial".into(), d.reason.clone(), BadgeTone::Info),
             },
@@ -130,10 +133,16 @@ impl StrataApp {
             if d.pending_state == PendingState::RebuildNeeded {
                 has_diff_action = true;
                 diff_btns = diff_btns.child(
-                    btn("ov-diff-rb", "Rebuild & Switch", BtnVariant::Primary, false, &t)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.switch_to_page("lifecycle", cx);
-                        })),
+                    btn(
+                        "ov-diff-rb",
+                        "Rebuild & Switch",
+                        BtnVariant::Primary,
+                        false,
+                        &t,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.switch_to_page("lifecycle", cx);
+                    })),
                 );
             }
             if d.has_backup {
@@ -166,8 +175,13 @@ impl StrataApp {
 
         let diff_body: AnyElement = match &diff_res {
             Ok(diff) => match diff.pending_state {
-                PendingState::NoBaseline => empty_state("No Baseline Snapshot Yet", diff.reason.clone(), &t).into_any_element(),
-                PendingState::Synced => empty_state("Manifest Synchronized", diff.reason.clone(), &t).into_any_element(),
+                PendingState::NoBaseline => {
+                    empty_state("No Baseline Snapshot Yet", diff.reason.clone(), &t)
+                        .into_any_element()
+                }
+                PendingState::Synced => {
+                    empty_state("Manifest Synchronized", diff.reason.clone(), &t).into_any_element()
+                }
                 PendingState::RebootRequired if diff.changes.is_empty() => {
                     empty_state("Staged for Next Boot", diff.reason.clone(), &t).into_any_element()
                 }
@@ -175,7 +189,12 @@ impl StrataApp {
                     .flex()
                     .flex_col()
                     .gap(px(6.0))
-                    .child(div().text_size(px(12.0)).text_color(t.fg_muted).child(diff.reason.clone()))
+                    .child(
+                        div()
+                            .text_size(px(12.0))
+                            .text_color(t.fg_muted)
+                            .child(diff.reason.clone()),
+                    )
                     .children(diff.changes.iter().map(|ch| {
                         list_row(&t).child(
                             div()
@@ -229,16 +248,28 @@ impl StrataApp {
 
         // Right Column: System Inspector + Quick Workflows
         let meta_rows = [
-            ("Distribution", format!("{} {}", status.distro, status.version)),
-            ("Hostname / User", format!("{} / {}", status.hostname, status.username)),
+            (
+                "Distribution",
+                format!("{} {}", status.distro, status.version),
+            ),
+            (
+                "Hostname / User",
+                format!("{} / {}", status.hostname, status.username),
+            ),
             ("Hardware Profile", status.profile.clone()),
             ("Kernel Track", status.kernel_track.clone()),
             ("Persistence Tier", status.persistence_preset.clone()),
             (
                 "Design Palette",
-                format!("{} ({} · {})", active_theme.name, active_theme.mode, active_theme.contrast),
+                format!(
+                    "{} ({} · {})",
+                    active_theme.name, active_theme.mode, active_theme.contrast
+                ),
             ),
-            ("Flake Directory", self.cfg.flake_dir.value.display().to_string()),
+            (
+                "Flake Directory",
+                self.cfg.flake_dir.value.display().to_string(),
+            ),
         ];
 
         let insp_panel = panel(&t)
@@ -257,7 +288,14 @@ impl StrataApp {
                     .flex_wrap()
                     .items_center()
                     .gap(px(8.0))
-                    .child(div().w(px(130.0)).flex_shrink_0().text_size(px(12.0)).text_color(t.fg_muted).child(k))
+                    .child(
+                        div()
+                            .w(px(130.0))
+                            .flex_shrink_0()
+                            .text_size(px(12.0))
+                            .text_color(t.fg_muted)
+                            .child(k),
+                    )
                     .child(
                         div()
                             .flex_1()
@@ -294,10 +332,18 @@ impl StrataApp {
                         ]
                         .into_iter()
                         .map(|(lbl, target)| {
-                            btn(format!("ov-wf-{}", target), lbl, BtnVariant::Tonal, false, &t)
-                                .on_click(cx.listener(move |this, _, _, cx| {
+                            btn(
+                                format!("ov-wf-{}", target),
+                                lbl,
+                                BtnVariant::Tonal,
+                                false,
+                                &t,
+                            )
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
                                     this.switch_to_page(target, cx);
-                                }))
+                                },
+                            ))
                         }),
                     ),
             );
@@ -312,10 +358,16 @@ impl StrataApp {
             .child(wf_panel);
 
         // Live Telemetry & Core Services Split
-        let tel_refresh = btn("ov-tel-ref", "Refresh Telemetry", BtnVariant::Tonal, false, &t)
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.trigger_async_overview_telemetry(cx);
-            }));
+        let tel_refresh = btn(
+            "ov-tel-ref",
+            "Refresh Telemetry",
+            BtnVariant::Tonal,
+            false,
+            &t,
+        )
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.trigger_async_overview_telemetry(cx);
+        }));
 
         let tel_body: AnyElement = if let Some(ref tel) = self.overview.telemetry {
             let mut col = div().flex().flex_col().gap(px(10.0));
@@ -329,11 +381,17 @@ impl StrataApp {
                         .collect::<Vec<_>>()
                         .join("\n"),
                     Some(
-                        btn("ov-warn-diag", "Open Diagnostics →", BtnVariant::Tonal, false, &t)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.switch_to_page("diagnostics", cx);
-                            }))
-                            .into_any_element(),
+                        btn(
+                            "ov-warn-diag",
+                            "Open Diagnostics →",
+                            BtnVariant::Tonal,
+                            false,
+                            &t,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.switch_to_page("diagnostics", cx);
+                        }))
+                        .into_any_element(),
                     ),
                     &t,
                 ));
@@ -372,34 +430,53 @@ impl StrataApp {
 
             col = col.child(
                 inset_box(&t)
-                    .child(super::design_system::eyebrow("HOST HARDWARE & NETWORK TOPOLOGY", &t))
-                    .child(div().w_full().min_w_0().text_size(px(11.5)).line_height(px(17.0)).text_color(t.fg).child(format!(
-                        "CPU: {} ({} cores · {})\nGPUs: {}\nDisplays: {}\nNetwork: {}",
-                        tel.cpu.model_name,
-                        tel.cpu.core_count,
-                        tel.cpu.uarch,
-                        gpu_desc,
-                        if disp_conn.is_empty() {
-                            "None connected / headless".into()
-                        } else {
-                            disp_conn.join(", ")
-                        },
-                        net_desc,
-                    ))),
+                    .child(super::design_system::eyebrow(
+                        "HOST HARDWARE & NETWORK TOPOLOGY",
+                        &t,
+                    ))
+                    .child(
+                        div()
+                            .w_full()
+                            .min_w_0()
+                            .text_size(px(11.5))
+                            .line_height(px(17.0))
+                            .text_color(t.fg)
+                            .child(format!(
+                                "CPU: {} ({} cores · {})\nGPUs: {}\nDisplays: {}\nNetwork: {}",
+                                tel.cpu.model_name,
+                                tel.cpu.core_count,
+                                tel.cpu.uarch,
+                                gpu_desc,
+                                if disp_conn.is_empty() {
+                                    "None connected / headless".into()
+                                } else {
+                                    disp_conn.join(", ")
+                                },
+                                net_desc,
+                            )),
+                    ),
             );
 
-            col = col.child(inset_box(&t).child(div().w_full().min_w_0().text_size(px(11.5)).line_height(px(17.0)).text_color(t.fg_muted).child(
-                format!(
-                    "Load Avg: {} · {} · {}   |   Uptime: {}   |   Kernel {} · scx {} ({})",
-                    tel.load.load1,
-                    tel.load.load5,
-                    tel.load.load15,
-                    tel.load.uptime_formatted,
-                    tel.load.kernel_release,
-                    tel.load.scx_state,
-                    tel.load.scx_ops
+            col = col.child(
+                inset_box(&t).child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .text_size(px(11.5))
+                        .line_height(px(17.0))
+                        .text_color(t.fg_muted)
+                        .child(format!(
+                            "Load Avg: {} · {} · {}   |   Uptime: {}   |   Kernel {} · scx {} ({})",
+                            tel.load.load1,
+                            tel.load.load5,
+                            tel.load.load15,
+                            tel.load.uptime_formatted,
+                            tel.load.kernel_release,
+                            tel.load.scx_state,
+                            tel.load.scx_ops
+                        )),
                 ),
-            )));
+            );
 
             let mk_meter = |label: String, pct: u8, detail: String| {
                 div()
@@ -434,10 +511,14 @@ impl StrataApp {
                 col = col.child(mk_meter(
                     "System Memory".into(),
                     pct,
-                    format!("{} / {} MiB ({}%)", tel.memory.used_mib, tel.memory.total_mib, pct),
+                    format!(
+                        "{} / {} MiB ({}%)",
+                        tel.memory.used_mib, tel.memory.total_mib, pct
+                    ),
                 ));
             }
-            if let Some(pct) = (tel.memory.swap_used_mib * 100).checked_div(tel.memory.swap_total_mib)
+            if let Some(pct) =
+                (tel.memory.swap_used_mib * 100).checked_div(tel.memory.swap_total_mib)
             {
                 let pct = pct as u8;
                 col = col.child(mk_meter(
@@ -456,7 +537,10 @@ impl StrataApp {
                 col = col.child(mk_meter(
                     format!("Mount {}", m.mount_point),
                     m.used_percent,
-                    format!("{:.1} / {:.1} GiB ({}%)", m.used_gib, m.total_gib, m.used_percent),
+                    format!(
+                        "{:.1} / {:.1} GiB ({}%)",
+                        m.used_gib, m.total_gib, m.used_percent
+                    ),
                 ));
             }
             if tel.psi.available {
@@ -501,15 +585,22 @@ impl StrataApp {
                             } else {
                                 format!("Degraded ({} failed)", bh.failed_units.len())
                             },
-                            if bh.ok { BadgeTone::Ok } else { BadgeTone::Warn },
+                            if bh.ok {
+                                BadgeTone::Ok
+                            } else {
+                                BadgeTone::Warn
+                            },
                             &t,
                         )),
                 );
             }
             col.into_any_element()
         } else {
-            loading_state("Collecting live memory, load, CPU/GPU, and storage metrics...", &t)
-                .into_any_element()
+            loading_state(
+                "Collecting live memory, load, CPU/GPU, and storage metrics...",
+                &t,
+            )
+            .into_any_element()
         };
 
         let tel_panel = panel(&t)
@@ -532,37 +623,37 @@ impl StrataApp {
                 .flex()
                 .flex_col()
                 .gap(px(10.0))
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .flex_wrap()
-                        .gap(px(6.0))
-                        .children(tel.services.iter().map(|s| {
-                            let tone = BadgeTone::from_status(match s.state.as_str() {
-                                "active" => "ok",
-                                "failed" | "activating" | "deactivating" => "warn",
-                                _ => "muted",
-                            });
-                            div()
-                                .px(px(9.0))
-                                .py(px(5.0))
-                                .rounded(px(6.0))
-                                .bg(t.inset_bg)
-                                .border_1()
-                                .border_color(match tone {
-                                    BadgeTone::Ok => t.ok_border,
-                                    BadgeTone::Warn => t.warn_border,
-                                    _ => t.hairline,
-                                })
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap(px(6.0))
-                                .child(div().text_size(px(12.0)).text_color(t.fg).child(s.label))
-                                .child(div().text_size(px(11.0)).text_color(t.fg_muted).child(s.state.clone()))
-                        })),
-                )
+                .child(div().flex().flex_row().flex_wrap().gap(px(6.0)).children(
+                    tel.services.iter().map(|s| {
+                        let tone = BadgeTone::from_status(match s.state.as_str() {
+                            "active" => "ok",
+                            "failed" | "activating" | "deactivating" => "warn",
+                            _ => "muted",
+                        });
+                        div()
+                            .px(px(9.0))
+                            .py(px(5.0))
+                            .rounded(px(6.0))
+                            .bg(t.inset_bg)
+                            .border_1()
+                            .border_color(match tone {
+                                BadgeTone::Ok => t.ok_border,
+                                BadgeTone::Warn => t.warn_border,
+                                _ => t.hairline,
+                            })
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(6.0))
+                            .child(div().text_size(px(12.0)).text_color(t.fg).child(s.label))
+                            .child(
+                                div()
+                                    .text_size(px(11.0))
+                                    .text_color(t.fg_muted)
+                                    .child(s.state.clone()),
+                            )
+                    }),
+                ))
                 .child(
                     list_row(&t)
                         .child(
@@ -576,43 +667,63 @@ impl StrataApp {
                                 .gap(px(8.0))
                                 .child(badge("NIX PROFILES", BadgeTone::Info, &t))
                                 .child(code_pill(active_nix.to_string(), &t))
-                                .child(div().text_size(px(11.5)).text_color(t.fg_muted).child(format!(
-                                    "{} profile(s) · {} pkg(s)",
-                                    tel.nix_profiles_count, tel.nix_profile_packages_count
-                                ))),
+                                .child(div().text_size(px(11.5)).text_color(t.fg_muted).child(
+                                    format!(
+                                        "{} profile(s) · {} pkg(s)",
+                                        tel.nix_profiles_count, tel.nix_profile_packages_count
+                                    ),
+                                )),
                         )
                         .child(
-                            btn("ov-open-nixp", "Manage Profiles", BtnVariant::Tonal, false, &t)
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.switch_to_page("nix_profiles", cx);
-                                })),
+                            btn(
+                                "ov-open-nixp",
+                                "Manage Profiles",
+                                BtnVariant::Tonal,
+                                false,
+                                &t,
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.switch_to_page("nix_profiles", cx);
+                            })),
                         ),
                 )
-                .child(list_row(&t).child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_row()
-                        .flex_wrap()
-                        .items_center()
-                        .gap(px(8.0))
-                        .child(badge(
-                            format!("{} failed", fc),
-                            if fc == 0 { BadgeTone::Ok } else { BadgeTone::Err },
-                            &t,
-                        ))
-                        .child(div().flex_1().min_w(px(160.0)).text_size(px(12.0)).text_color(t.fg_muted).child(
-                            if tel.failed_units.is_empty() {
-                                "All active systemd units nominal.".to_string()
-                            } else {
-                                tel.failed_units.join(", ")
-                            },
-                        )),
-                ))
+                .child(
+                    list_row(&t).child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_row()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(badge(
+                                format!("{} failed", fc),
+                                if fc == 0 {
+                                    BadgeTone::Ok
+                                } else {
+                                    BadgeTone::Err
+                                },
+                                &t,
+                            ))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(160.0))
+                                    .text_size(px(12.0))
+                                    .text_color(t.fg_muted)
+                                    .child(if tel.failed_units.is_empty() {
+                                        "All active systemd units nominal.".to_string()
+                                    } else {
+                                        tel.failed_units.join(", ")
+                                    }),
+                            ),
+                    ),
+                )
                 .into_any_element()
         } else {
-            loading_state("Checking systemd services and active Nix profiles...", &t).into_any_element()
+            loading_state("Checking systemd services and active Nix profiles...", &t)
+                .into_any_element()
         };
 
         let svc_panel = panel(&t)
@@ -643,27 +754,29 @@ impl StrataApp {
             .flex_row()
             .flex_wrap()
             .gap(px(6.0))
-            .children([("all", "All"), ("ok", "OK"), ("err", "Errors")].into_iter().map(
-                |(fid, lbl)| {
-                    let active = self.overview.activity_filter == fid;
-                    let target = fid.to_string();
-                    btn(
-                        format!("ov-act-flt-{}", fid),
-                        lbl,
-                        if active {
-                            BtnVariant::ChipActive
-                        } else {
-                            BtnVariant::ChipIdle
-                        },
-                        false,
-                        &t,
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.overview.activity_filter = target.clone();
-                        cx.notify();
-                    }))
-                },
-            ))
+            .children(
+                [("all", "All"), ("ok", "OK"), ("err", "Errors")]
+                    .into_iter()
+                    .map(|(fid, lbl)| {
+                        let active = self.overview.activity_filter == fid;
+                        let target = fid.to_string();
+                        btn(
+                            format!("ov-act-flt-{}", fid),
+                            lbl,
+                            if active {
+                                BtnVariant::ChipActive
+                            } else {
+                                BtnVariant::ChipIdle
+                            },
+                            false,
+                            &t,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.overview.activity_filter = target.clone();
+                            cx.notify();
+                        }))
+                    }),
+            )
             .child(
                 btn("ov-clr-hist", "Clear History", BtnVariant::Tonal, false, &t).on_click(
                     cx.listener(|this, _, _, cx| {
@@ -706,14 +819,37 @@ impl StrataApp {
                                 .gap(px(8.0))
                                 .child(badge(
                                     if rec.ok { "OK" } else { "ERR" },
-                                    if rec.ok { BadgeTone::Ok } else { BadgeTone::Err },
+                                    if rec.ok {
+                                        BadgeTone::Ok
+                                    } else {
+                                        BadgeTone::Err
+                                    },
                                     &t,
                                 ))
                                 .child(code_pill(rec.category, &t))
-                                .child(div().text_size(px(12.0)).font_weight(gpui::FontWeight::MEDIUM).text_color(t.fg).child(rec.action))
-                                .child(div().flex_1().min_w(px(160.0)).text_size(px(11.5)).text_color(t.fg_muted).child(rec.summary)),
+                                .child(
+                                    div()
+                                        .text_size(px(12.0))
+                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .text_color(t.fg)
+                                        .child(rec.action),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(160.0))
+                                        .text_size(px(11.5))
+                                        .text_color(t.fg_muted)
+                                        .child(rec.summary),
+                                ),
                         )
-                        .child(div().flex_shrink_0().text_size(px(11.0)).text_color(t.fg_muted).child(rec.timestamp_utc))
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .text_size(px(11.0))
+                                .text_color(t.fg_muted)
+                                .child(rec.timestamp_utc),
+                        )
                 }))
                 .into_any_element()
         };

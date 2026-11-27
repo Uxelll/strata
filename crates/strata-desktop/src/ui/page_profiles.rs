@@ -260,7 +260,9 @@ impl StrataApp {
                     .into(),
             );
         }
-        if feat_list.iter().any(|f| f.name == "virtualization" && f.enabled)
+        if feat_list
+            .iter()
+            .any(|f| f.name == "virtualization" && f.enabled)
             && !self.profiles.has_kvm
         {
             advisories.push(
@@ -498,45 +500,44 @@ impl StrataApp {
             .text()
             .trim()
             .to_ascii_lowercase();
-        let filter_chips = div()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .gap(px(6.0))
-            .children(
-                [
-                    ("all", "All"),
-                    ("enabled", "Enabled"),
-                    ("overrides", "Overrides"),
-                    ("Desktop & Media", "Desktop & Media"),
-                    ("Dev & Compute", "Dev & Compute"),
-                    ("Hardware & Peripherals", "Hardware"),
-                ]
-                .into_iter()
-                .map(|(fid, flbl)| {
-                    let count = match fid {
-                        "enabled" => feat_list.iter().filter(|f| f.enabled).count(),
-                        "overrides" => feat_list.iter().filter(|f| f.is_override).count(),
-                        "Desktop & Media" | "Dev & Compute" | "Hardware & Peripherals" => {
-                            feat_list.iter().filter(|f| f.category == fid).count()
-                        }
-                        _ => feat_list.len(),
-                    };
-                    let active = self.profiles.feature_filter == fid;
-                    let tgt = fid.to_string();
-                    btn(
-                        format!("pr-fflt-{}", fid),
-                        format!("{} ({})", flbl, count),
-                        if active { BtnVariant::ChipActive } else { BtnVariant::ChipIdle },
-                        false,
-                        &t,
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.profiles.feature_filter = tgt.clone();
-                        cx.notify();
-                    }))
-                }),
-            );
+        let filter_chips = div().flex().flex_row().flex_wrap().gap(px(6.0)).children(
+            [
+                ("all", "All"),
+                ("enabled", "Enabled"),
+                ("overrides", "Overrides"),
+                ("Desktop & Media", "Desktop & Media"),
+                ("Dev & Compute", "Dev & Compute"),
+                ("Hardware & Peripherals", "Hardware"),
+            ]
+            .into_iter()
+            .map(|(fid, flbl)| {
+                let count = match fid {
+                    "enabled" => feat_list.iter().filter(|f| f.enabled).count(),
+                    "overrides" => feat_list.iter().filter(|f| f.is_override).count(),
+                    "Desktop & Media" | "Dev & Compute" | "Hardware & Peripherals" => {
+                        feat_list.iter().filter(|f| f.category == fid).count()
+                    }
+                    _ => feat_list.len(),
+                };
+                let active = self.profiles.feature_filter == fid;
+                let tgt = fid.to_string();
+                btn(
+                    format!("pr-fflt-{}", fid),
+                    format!("{} ({})", flbl, count),
+                    if active {
+                        BtnVariant::ChipActive
+                    } else {
+                        BtnVariant::ChipIdle
+                    },
+                    false,
+                    &t,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.profiles.feature_filter = tgt.clone();
+                    cx.notify();
+                }))
+            }),
+        );
 
         let visible_feats: Vec<_> = feat_list
             .into_iter()
@@ -557,8 +558,12 @@ impl StrataApp {
                 }
                 f.name.to_ascii_lowercase().contains(&q)
                     || f.description.to_ascii_lowercase().contains(&q)
-                    || f.packages.iter().any(|p| p.to_ascii_lowercase().contains(&q))
-                    || f.services.iter().any(|s| s.to_ascii_lowercase().contains(&q))
+                    || f.packages
+                        .iter()
+                        .any(|p| p.to_ascii_lowercase().contains(&q))
+                    || f.services
+                        .iter()
+                        .any(|s| s.to_ascii_lowercase().contains(&q))
             })
             .collect();
 
@@ -618,11 +623,22 @@ impl StrataApp {
                                         .when(!f.is_override && f.default_enabled, |d| {
                                             d.child(badge("DEFAULT ON", BadgeTone::Ok, &t))
                                         })
-                                        .when(f.requires_desktop && !active_prof.desktop_enabled, |d| {
-                                            d.child(badge("NEEDS DESKTOP", BadgeTone::Warn, &t))
-                                        }),
+                                        .when(
+                                            f.requires_desktop && !active_prof.desktop_enabled,
+                                            |d| {
+                                                d.child(badge("NEEDS DESKTOP", BadgeTone::Warn, &t))
+                                            },
+                                        ),
                                 )
-                                .child(div().w_full().min_w_0().text_size(px(12.0)).line_height(px(17.0)).text_color(t.fg_muted).child(f.description))
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .min_w_0()
+                                        .text_size(px(12.0))
+                                        .line_height(px(17.0))
+                                        .text_color(t.fg_muted)
+                                        .child(f.description),
+                                )
                                 .when(!impacts.is_empty(), |d| {
                                     d.child(
                                         div()
@@ -641,11 +657,7 @@ impl StrataApp {
                             &t,
                             cx.listener(move |this, _, _, cx| {
                                 let cfg = this.cfg.clone();
-                                this.run_save(
-                                    None,
-                                    move || set_feature(&cfg, fname, !cur_en),
-                                    cx,
-                                );
+                                this.run_save(None, move || set_feature(&cfg, fname, !cur_en), cx);
                             }),
                         ))
                 }))
@@ -656,7 +668,12 @@ impl StrataApp {
             .child(section_header(
                 "Subsystem Features",
                 Some("Toggle optional OS modules with live dependency & persistence visibility"),
-                Some(div().w(px(230.0)).child(self.profiles.feature_search.clone()).into_any_element()),
+                Some(
+                    div()
+                        .w(px(230.0))
+                        .child(self.profiles.feature_search.clone())
+                        .into_any_element(),
+                ),
                 &t,
             ))
             .child(filter_chips)
@@ -674,7 +691,11 @@ impl StrataApp {
                 btn(
                     format!("pr-sc-{}", sc),
                     sc,
-                    if active { BtnVariant::ChipActive } else { BtnVariant::ChipIdle },
+                    if active {
+                        BtnVariant::ChipActive
+                    } else {
+                        BtnVariant::ChipIdle
+                    },
                     false,
                     &t,
                 )
@@ -690,26 +711,28 @@ impl StrataApp {
                 "Performance Engine",
                 Some("sched_ext BPF scheduler, cgroup isolation, OOMD PSI & shader cache limits"),
                 Some(
-                    btn("pr-save-perf", "Save Tuning", BtnVariant::Primary, false, &t)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            let cfg = this.cfg.clone();
-                            let spec = PerformanceTuningSpec {
-                                tuning: this.profiles.perf_tuning,
-                                scheduler: this.profiles.perf_scheduler.clone(),
-                                shader_cache_max_gib: this.profiles.perf_shader_gib,
-                                nix_daemon_isolation: this.profiles.perf_nix_iso,
-                                gamemode: this.profiles.perf_gamemode,
-                                thermald: this.profiles.perf_thermald,
-                                irqbalance: this.profiles.perf_irq,
-                                oomd_memory_pressure_limit: this.profiles.perf_oomd_pct,
-                            };
-                            this.run_save(
-                                None,
-                                move || update_performance_policy(&cfg, &spec),
-                                cx,
-                            );
-                        }))
-                        .into_any_element(),
+                    btn(
+                        "pr-save-perf",
+                        "Save Tuning",
+                        BtnVariant::Primary,
+                        false,
+                        &t,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        let cfg = this.cfg.clone();
+                        let spec = PerformanceTuningSpec {
+                            tuning: this.profiles.perf_tuning,
+                            scheduler: this.profiles.perf_scheduler.clone(),
+                            shader_cache_max_gib: this.profiles.perf_shader_gib,
+                            nix_daemon_isolation: this.profiles.perf_nix_iso,
+                            gamemode: this.profiles.perf_gamemode,
+                            thermald: this.profiles.perf_thermald,
+                            irqbalance: this.profiles.perf_irq,
+                            oomd_memory_pressure_limit: this.profiles.perf_oomd_pct,
+                        };
+                        this.run_save(None, move || update_performance_policy(&cfg, &spec), cx);
+                    }))
+                    .into_any_element(),
                 ),
                 &t,
             ))
@@ -740,8 +763,7 @@ impl StrataApp {
                         cx.notify();
                     }),
                     cx.listener(|this, _, _, cx| {
-                        this.profiles.perf_shader_gib =
-                            (this.profiles.perf_shader_gib + 1).min(64);
+                        this.profiles.perf_shader_gib = (this.profiles.perf_shader_gib + 1).min(64);
                         cx.notify();
                     }),
                 )
@@ -831,7 +853,11 @@ impl StrataApp {
             Some(
                 btn(
                     "pr-hist-tog",
-                    if self.profiles.show_history { "Hide" } else { "Show" },
+                    if self.profiles.show_history {
+                        "Hide"
+                    } else {
+                        "Show"
+                    },
                     BtnVariant::Tonal,
                     false,
                     &t,
@@ -847,9 +873,12 @@ impl StrataApp {
         if self.profiles.show_history {
             let recs = self.cached_history_for_categories(&["profiles", "features"], 10);
             if recs.is_empty() {
-                hist_panel = hist_panel.child(div().text_size(px(12.0)).text_color(t.fg_muted).child(
-                    "No profile or feature changes recorded yet.",
-                ));
+                hist_panel = hist_panel.child(
+                    div()
+                        .text_size(px(12.0))
+                        .text_color(t.fg_muted)
+                        .child("No profile or feature changes recorded yet."),
+                );
             } else {
                 hist_panel = hist_panel.children(recs.into_iter().map(|r| {
                     list_row(&t).child(
@@ -866,8 +895,21 @@ impl StrataApp {
                                 if r.ok { BadgeTone::Ok } else { BadgeTone::Err },
                                 &t,
                             ))
-                            .child(div().flex_shrink_0().text_size(px(11.0)).text_color(t.fg_muted).child(r.timestamp_utc))
-                            .child(div().flex_1().min_w(px(180.0)).text_size(px(12.0)).text_color(t.fg).child(r.summary)),
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .text_size(px(11.0))
+                                    .text_color(t.fg_muted)
+                                    .child(r.timestamp_utc),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(180.0))
+                                    .text_size(px(12.0))
+                                    .text_color(t.fg)
+                                    .child(r.summary),
+                            ),
                     )
                 }));
             }

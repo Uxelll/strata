@@ -78,6 +78,11 @@ pub enum ProposalActionKind {
     DeferMaintenance,
     InvestigateProcess,
     InspectHardwareMemory,
+    RemediateDrift,
+    ContainIncident,
+    HardwareMaintenance,
+    CreateRecoveryPoint,
+    RecoverNetwork,
 }
 
 impl ProposalActionKind {
@@ -91,6 +96,11 @@ impl ProposalActionKind {
             Self::DeferMaintenance => "defer-maintenance",
             Self::InvestigateProcess => "investigate-process",
             Self::InspectHardwareMemory => "inspect-hardware-memory",
+            Self::RemediateDrift => "remediate-drift",
+            Self::ContainIncident => "contain-incident",
+            Self::HardwareMaintenance => "hardware-maintenance",
+            Self::CreateRecoveryPoint => "create-recovery-point",
+            Self::RecoverNetwork => "recover-network",
         }
     }
 }

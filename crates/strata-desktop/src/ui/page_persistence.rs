@@ -1,8 +1,8 @@
 //! Workspace 6: Selective Persistence (`persistence`).
 
 use super::design_system::{
-    badge, btn, code_pill, empty_state, inset_box, list_row, page_header, panel,
-    section_header, separator, split_two_col, BadgeTone, BtnVariant,
+    badge, btn, code_pill, empty_state, inset_box, list_row, page_header, panel, section_header,
+    separator, split_two_col, BadgeTone, BtnVariant,
 };
 use super::StrataApp;
 use crate::contract::persistence_presets;
@@ -154,13 +154,18 @@ impl StrataApp {
                 }))
             }))
             .child(
-                btn("per-apply-pre", "Apply Preset", BtnVariant::Primary, false, &t).on_click(
-                    cx.listener(|this, _, _, cx| {
-                        let cfg = this.cfg.clone();
-                        let preset = this.persist.preset.clone();
-                        this.run_save(None, move || set_persistence_preset(&cfg, &preset), cx);
-                    }),
-                ),
+                btn(
+                    "per-apply-pre",
+                    "Apply Preset",
+                    BtnVariant::Primary,
+                    false,
+                    &t,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    let cfg = this.cfg.clone();
+                    let preset = this.persist.preset.clone();
+                    this.run_save(None, move || set_persistence_preset(&cfg, &preset), cx);
+                })),
             )
             .into_any_element();
 
@@ -334,8 +339,16 @@ impl StrataApp {
                                     .gap(px(8.0))
                                     .child(code_pill(format!("{}{}", prefix, item), &t))
                                     .child(badge(
-                                        if is_mounted { "MOUNTED" } else { "PENDING REBOOT" },
-                                        if is_mounted { BadgeTone::Ok } else { BadgeTone::Warn },
+                                        if is_mounted {
+                                            "MOUNTED"
+                                        } else {
+                                            "PENDING REBOOT"
+                                        },
+                                        if is_mounted {
+                                            BadgeTone::Ok
+                                        } else {
+                                            BadgeTone::Warn
+                                        },
                                         &t,
                                     )),
                             )
@@ -347,15 +360,17 @@ impl StrataApp {
                                     false,
                                     &t,
                                 )
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    let cfg = this.cfg.clone();
-                                    let it = item_rm.clone();
-                                    this.run_save(
-                                        None,
-                                        move || remove_persist_path(&cfg, scope, kind, &it),
-                                        cx,
-                                    );
-                                })),
+                                .on_click(cx.listener(
+                                    move |this, _, _, cx| {
+                                        let cfg = this.cfg.clone();
+                                        let it = item_rm.clone();
+                                        this.run_save(
+                                            None,
+                                            move || remove_persist_path(&cfg, scope, kind, &it),
+                                            cx,
+                                        );
+                                    },
+                                )),
                             )
                     }))
                     .into_any_element()
@@ -470,14 +485,11 @@ impl StrataApp {
                                     &t,
                                 ))
                                 .child(
-                                    div()
-                                        .flex()
-                                        .flex_row()
-                                        .flex_wrap()
-                                        .gap(px(6.0))
-                                        .children(items.into_iter().map(|it| {
-                                            code_pill(format!("{}{}", prefix, it), &t)
-                                        })),
+                                    div().flex().flex_row().flex_wrap().gap(px(6.0)).children(
+                                        items
+                                            .into_iter()
+                                            .map(|it| code_pill(format!("{}{}", prefix, it), &t)),
+                                    ),
                                 ),
                         );
                     }

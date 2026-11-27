@@ -335,7 +335,10 @@ pub fn collect_overview_telemetry(cfg: &AppConfig) -> OverviewTelemetry {
             failed_units.join(", ")
         ));
     }
-    for m in [&root_usage, &persist_usage, &nix_usage].into_iter().flatten() {
+    for m in [&root_usage, &persist_usage, &nix_usage]
+        .into_iter()
+        .flatten()
+    {
         if m.used_percent >= 85 {
             warnings.push(format!(
                 "Mount {} is {}% full ({:.1} GiB free)",

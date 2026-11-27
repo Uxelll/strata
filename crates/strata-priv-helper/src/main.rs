@@ -346,7 +346,10 @@ fn validate_priv_store_path(raw: &str) -> Result<PathBuf, String> {
 fn validate_priv_action(raw: &str) -> Result<&str, String> {
     match raw {
         "switch" | "boot" => Ok(raw),
-        _ => Err(format!("invalid action '{}': expected 'switch' or 'boot'", raw)),
+        _ => Err(format!(
+            "invalid action '{}': expected 'switch' or 'boot'",
+            raw
+        )),
     }
 }
 
@@ -431,8 +434,7 @@ fn lookup_group_gid(group_name: &str) -> Option<u32> {
 fn ensure_snapshots_dir_priv() -> Result<PathBuf, String> {
     let dir = PathBuf::from("/persist/.snapshots");
     let _ = validate_clean_abs_path("/persist/.snapshots")?;
-    fs::create_dir_all(&dir)
-        .map_err(|e| format!("failed to create {}: {}", dir.display(), e))?;
+    fs::create_dir_all(&dir).map_err(|e| format!("failed to create {}: {}", dir.display(), e))?;
     let f = OpenOptions::new()
         .read(true)
         .custom_flags(O_NOFOLLOW_FLAG)
@@ -462,15 +464,19 @@ fn run_checked_command(cmd: &mut Command, label: &str) -> Result<(), String> {
 fn validate_priv_manifest_payload(buf: &[u8]) -> Result<(), String> {
     let raw = std::str::from_utf8(buf)
         .map_err(|_| "manifest payload must be valid UTF-8 JSON".to_string())?;
-    let doc = JsonValue::parse(raw)
-        .map_err(|e| format!("manifest payload is not valid JSON: {}", e))?;
-    validate_manifest(&doc)
-        .map_err(|errs| format!("manifest payload failed Schema v2 validation: {}", errs.join("; ")))
+    let doc =
+        JsonValue::parse(raw).map_err(|e| format!("manifest payload is not valid JSON: {}", e))?;
+    validate_manifest(&doc).map_err(|errs| {
+        format!(
+            "manifest payload failed Schema v2 validation: {}",
+            errs.join("; ")
+        )
+    })
 }
 
 fn validate_priv_secret_payload(buf: &[u8]) -> Result<String, String> {
-    let raw = std::str::from_utf8(buf)
-        .map_err(|_| "secret payload must be valid UTF-8".to_string())?;
+    let raw =
+        std::str::from_utf8(buf).map_err(|_| "secret payload must be valid UTF-8".to_string())?;
     let trimmed = raw.trim();
     let valid_prefix = trimmed.starts_with("$y$")
         || trimmed.starts_with("$6$")
@@ -706,7 +712,8 @@ pub fn handle_priv_op(op: &str, args: &[String]) -> Result<(), String> {
                 ]);
                 run_checked_command(&mut sw_cmd, "nix-env --switch-generation")?;
 
-                let mut act_cmd = Command::new("/nix/var/nix/profiles/system/bin/switch-to-configuration");
+                let mut act_cmd =
+                    Command::new("/nix/var/nix/profiles/system/bin/switch-to-configuration");
                 act_cmd.arg("switch");
                 run_checked_command(&mut act_cmd, "switch-to-configuration")
             } else {
@@ -725,7 +732,12 @@ pub fn handle_priv_op(op: &str, args: &[String]) -> Result<(), String> {
             let _lock = FileLock::acquire_strict(Path::new(CANONICAL_LOCK_PATH), true)?;
 
             let mut env_cmd = Command::new("nix-env");
-            env_cmd.args(["-p", SYSTEM_PROFILE_PATH, "--delete-generations", &delete_arg]);
+            env_cmd.args([
+                "-p",
+                SYSTEM_PROFILE_PATH,
+                "--delete-generations",
+                &delete_arg,
+            ]);
             run_checked_command(&mut env_cmd, "nix-env --delete-generations")?;
 
             let mut gc_cmd = Command::new("nix-collect-garbage");
@@ -785,10 +797,11 @@ pub fn handle_priv_op(op: &str, args: &[String]) -> Result<(), String> {
                 }
                 if !st_out.stdout.is_empty() {
                     let mut add_cmd = Command::new("git");
-                    add_cmd
-                        .args(["-c", &safe_cfg, "-C"])
-                        .arg(&flake_dir)
-                        .args(["add", "--", "flake.lock"]);
+                    add_cmd.args(["-c", &safe_cfg, "-C"]).arg(&flake_dir).args([
+                        "add",
+                        "--",
+                        "flake.lock",
+                    ]);
                     run_checked_command(&mut add_cmd, "git add flake.lock")?;
 
                     let has_name = Command::new("git")
@@ -814,17 +827,14 @@ pub fn handle_priv_op(op: &str, args: &[String]) -> Result<(), String> {
                     if !has_email {
                         commit_cmd.args(["-c", "user.email=strata@localhost"]);
                     }
-                    commit_cmd
-                        .arg("-C")
-                        .arg(&flake_dir)
-                        .args([
-                            "commit",
-                            "--only",
-                            "-m",
-                            "chore(flake): update flake.lock",
-                            "--",
-                            "flake.lock",
-                        ]);
+                    commit_cmd.arg("-C").arg(&flake_dir).args([
+                        "commit",
+                        "--only",
+                        "-m",
+                        "chore(flake): update flake.lock",
+                        "--",
+                        "flake.lock",
+                    ]);
                     run_checked_command(&mut commit_cmd, "git commit flake.lock")?;
                 }
             }
@@ -957,7 +967,11 @@ pub fn handle_priv_op(op: &str, args: &[String]) -> Result<(), String> {
             ensure_subtree_has_no_symlinks(&dst)?;
             if let Some(parent) = dst.parent() {
                 fs::create_dir_all(parent).map_err(|e| {
-                    format!("failed to create parent directory {}: {}", parent.display(), e)
+                    format!(
+                        "failed to create parent directory {}: {}",
+                        parent.display(),
+                        e
+                    )
                 })?;
             }
             let mut cmd = Command::new("cp");
@@ -1077,7 +1091,8 @@ mod tests {
             "$y$j9T$salt$hash\n"
         );
         assert_eq!(
-            validate_priv_secret_payload(b"  $6$rounds=500000$saltsalt$0123456789abcdef\n").unwrap(),
+            validate_priv_secret_payload(b"  $6$rounds=500000$saltsalt$0123456789abcdef\n")
+                .unwrap(),
             "$6$rounds=500000$saltsalt$0123456789abcdef\n"
         );
         assert!(validate_priv_secret_payload(b"$y$j9T$strataSalt$0123456789abcdef\n").is_err());
@@ -1157,13 +1172,22 @@ mod tests {
         fs::create_dir_all(&bad_flake_dir).unwrap();
         fs::write(real_flake.join("flake.nix"), "{ }\n").unwrap();
         std::os::unix::fs::symlink(&real_flake, &link_flake).unwrap();
-        std::os::unix::fs::symlink(real_flake.join("flake.nix"), bad_flake_dir.join("flake.nix")).unwrap();
+        std::os::unix::fs::symlink(
+            real_flake.join("flake.nix"),
+            bad_flake_dir.join("flake.nix"),
+        )
+        .unwrap();
 
-        let resolved = validate_priv_installer_flake_dir(&link_flake.display().to_string()).unwrap();
+        let resolved =
+            validate_priv_installer_flake_dir(&link_flake.display().to_string()).unwrap();
         assert_eq!(resolved, fs::canonicalize(&real_flake).unwrap());
         assert!(validate_priv_installer_flake_dir(&bad_flake_dir.display().to_string()).is_err());
         assert!(validate_priv_installer_flake_dir("relative/flake").is_err());
-        assert!(validate_priv_installer_flake_dir(&format!("{}/../store-flake", link_flake.display())).is_err());
+        assert!(validate_priv_installer_flake_dir(&format!(
+            "{}/../store-flake",
+            link_flake.display()
+        ))
+        .is_err());
 
         let dst_tree = dir.join("dst-tree/nested");
         fs::create_dir_all(&dst_tree).unwrap();

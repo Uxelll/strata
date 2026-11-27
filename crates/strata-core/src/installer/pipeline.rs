@@ -256,7 +256,8 @@ fn copy_flake_tree_recursive(
             .map_err(|e| format!("failed to list {}: {}", src_dir.display(), e))?;
 
         for entry in entries {
-            let entry = entry.map_err(|e| format!("directory entry error in {}: {}", src_dir.display(), e))?;
+            let entry = entry
+                .map_err(|e| format!("directory entry error in {}: {}", src_dir.display(), e))?;
             let fname = entry.file_name();
             let fname_str = fname.to_string_lossy();
             if should_skip_flake_entry(&fname_str) {
@@ -488,9 +489,15 @@ fn parse_install_milestone(
         Some(format!("Building {} ({} built)", drv, *built_count))
     } else if trimmed.starts_with("downloading '") || trimmed.starts_with("fetching ") {
         bump(stage_floor_pct, 1, 10);
-        Some(format!("Fetching binary substitutes ({}s elapsed)", elapsed_secs))
+        Some(format!(
+            "Fetching binary substitutes ({}s elapsed)",
+            elapsed_secs
+        ))
     } else if trimmed.starts_with("building the flake") || trimmed.starts_with("evaluating ") {
-        Some(format!("Evaluating StrataOS flake configuration ({}s elapsed)", elapsed_secs))
+        Some(format!(
+            "Evaluating StrataOS flake configuration ({}s elapsed)",
+            elapsed_secs
+        ))
     } else if trimmed.contains("Created EFI boot entry") {
         bump(stage_floor_pct, 95, 100);
         Some(format!("EFI bootloader registered: {}", trimmed))
@@ -507,7 +514,10 @@ fn parse_install_milestone(
     } else if trimmed.contains("setting up /etc") {
         bump(stage_floor_pct, 82, 100);
         Some("Activating stateless /etc & /persist layout".to_string())
-    } else if trimmed.contains("Formatting") || trimmed.contains("mkfs.") || trimmed.contains("btrfs") {
+    } else if trimmed.contains("Formatting")
+        || trimmed.contains("mkfs.")
+        || trimmed.contains("btrfs")
+    {
         bump(stage_floor_pct, 4, 10);
         Some("Formatting GPT partitions & Btrfs subvolumes".to_string())
     } else {
@@ -606,7 +616,8 @@ fn run_logged_command_with_progress(
         let span = max_pct.saturating_sub(base_pct);
         // Smooth asymptotic curve based on copied/built/lines, anchored by real milestones.
         let activity = (*copied_count * 2) + (*built_count * 8) + (*line_count / 4);
-        let curve_pct = base_pct + ((activity * span) / (activity + 350).max(1)).min(span.saturating_sub(1));
+        let curve_pct =
+            base_pct + ((activity * span) / (activity + 350).max(1)).min(span.saturating_sub(1));
         let pct = curve_pct.max(*stage_floor_pct).min(max_pct);
 
         let detail = milestone.unwrap_or_else(|| {
@@ -796,7 +807,11 @@ fn run_capture_stdout_streaming_stderr(
                     let span = max_pct.saturating_sub(base_pct);
                     let pct = base_pct + ((line_count * span) / (line_count + 80).max(1)).min(span);
                     let detail = if clean_line.trim().is_empty() {
-                        format!("Evaluating {} ({}s elapsed)", phase_label, start.elapsed().as_secs())
+                        format!(
+                            "Evaluating {} ({}s elapsed)",
+                            phase_label,
+                            start.elapsed().as_secs()
+                        )
                     } else {
                         clean_line.trim().chars().take(120).collect()
                     };
@@ -836,7 +851,10 @@ fn run_capture_stdout_streaming_stderr(
                     on_progress(ProgressEvent {
                         percent: base_pct,
                         phase: phase_label.to_string(),
-                        detail: format!("Evaluating partition plan ({}s elapsed)...", start.elapsed().as_secs()),
+                        detail: format!(
+                            "Evaluating partition plan ({}s elapsed)...",
+                            start.elapsed().as_secs()
+                        ),
                         log_line: None,
                     });
                 }
@@ -847,9 +865,12 @@ fn run_capture_stdout_streaming_stderr(
 
     let status = match exit_status {
         Some(st) => st,
-        None => child
-            .wait()
-            .map_err(|e| (1, vec![format!("failed waiting for {}: {}", phase_label, e)]))?,
+        None => child.wait().map_err(|e| {
+            (
+                1,
+                vec![format!("failed waiting for {}: {}", phase_label, e)],
+            )
+        })?,
     };
     logger.flush();
 
@@ -869,14 +890,20 @@ pub fn verify_installed_target(target_root: &Path) -> Result<Vec<String>, String
     if fs::symlink_metadata(&system_profile).is_ok() {
         verified.push("NixOS system profile (/nix/var/nix/profiles/system)".to_string());
     } else {
-        missing.push(format!("Missing NixOS system profile at {}", system_profile.display()));
+        missing.push(format!(
+            "Missing NixOS system profile at {}",
+            system_profile.display()
+        ));
     }
 
     let manifest_file = target_root.join("persist/etc/nixos/manifest.json");
     if manifest_file.is_file() {
         verified.push("Declarative manifest (/persist/etc/nixos/manifest.json)".to_string());
     } else {
-        missing.push(format!("Missing staged manifest at {}", manifest_file.display()));
+        missing.push(format!(
+            "Missing staged manifest at {}",
+            manifest_file.display()
+        ));
     }
 
     let mid_file = target_root.join("persist/etc/machine-id");
@@ -886,7 +913,10 @@ pub fn verify_installed_target(target_root: &Path) -> Result<Vec<String>, String
     if mid_ok {
         verified.push("Persistent machine-id (/persist/etc/machine-id)".to_string());
     } else {
-        missing.push(format!("Missing or invalid machine-id at {}", mid_file.display()));
+        missing.push(format!(
+            "Missing or invalid machine-id at {}",
+            mid_file.display()
+        ));
     }
 
     let loader_conf = target_root.join("boot/loader/loader.conf");
@@ -946,7 +976,10 @@ fn format_install_diagnosis(stage: &str, recent_lines: &[String], target_root: &
             "\nCause: systemd-boot encountered an empty /etc/machine-id inside target root.\nFix: Use 'Repair Existing Target' against '{}' to regenerate machine-id and finish bootloader setup.",
             target_root.display()
         ));
-    } else if joined.contains("Failed to install bootloader") || joined.contains("bootctl") || joined.contains("efi") {
+    } else if joined.contains("Failed to install bootloader")
+        || joined.contains("bootctl")
+        || joined.contains("efi")
+    {
         msg.push_str(&format!(
             "\nCause: EFI bootloader installation failed (verify UEFI boot mode and /boot mount).\nFix: Verify {}/boot is mounted and use 'Repair Existing Target'.",
             target_root.display()
@@ -1028,8 +1061,8 @@ pub fn execute_install_pipeline(
     super::ensure_installer_runtime_env();
 
     if cfg.dry_run.value {
-        let clean = stage_dry_run_install(cfg, raw_preseed, target_root)
-            .map_err(|errs| errs.join("\n"))?;
+        let clean =
+            stage_dry_run_install(cfg, raw_preseed, target_root).map_err(|errs| errs.join("\n"))?;
         on_progress(ProgressEvent {
             percent: 100,
             phase: "Simulation Complete".into(),
@@ -1175,7 +1208,11 @@ pub fn execute_install_pipeline(
     let mut zram_events: Vec<ProgressEvent> = Vec::new();
     let stage_res = std::thread::scope(|s| {
         let h_stage = s.spawn(|| {
-            stage_clean_flake_copy(&cfg.flake_dir.value, &stage_flake_guard.path, &disko_manifest)
+            stage_clean_flake_copy(
+                &cfg.flake_dir.value,
+                &stage_flake_guard.path,
+                &disko_manifest,
+            )
         });
         ensure_live_zram_swap(&mut |ev| zram_events.push(ev));
         h_stage
@@ -1222,7 +1259,10 @@ pub fn execute_install_pipeline(
     on_progress(ProgressEvent {
         percent: 15,
         phase: "Phase 2/5: Disko".into(),
-        detail: format!("Evaluating & running partition plan on {} (GPT + Btrfs)", disk),
+        detail: format!(
+            "Evaluating & running partition plan on {} (GPT + Btrfs)",
+            disk
+        ),
         log_line: Some(format!(
             ":: Phase 2/5: Disko partitioning on {} ({})",
             disk, res_profile.summary
@@ -1233,7 +1273,10 @@ pub fn execute_install_pipeline(
         "path:{}#nixosConfigurations.strata.config.system.build.diskoScript",
         stage_flake_guard.path.display()
     );
-    append_install_log(&format!("=== Starting Disko script build ({}) ===", disko_attr));
+    append_install_log(&format!(
+        "=== Starting Disko script build ({}) ===",
+        disko_attr
+    ));
 
     let mut build_cmd = Command::new("nix");
     build_cmd.args([
@@ -1266,7 +1309,11 @@ pub fn execute_install_pipeline(
                 42,
                 on_progress,
             ) {
-                return Err(format_install_diagnosis("Disko script", &recent, target_root));
+                return Err(format_install_diagnosis(
+                    "Disko script",
+                    &recent,
+                    target_root,
+                ));
             }
             disko_done = true;
         }
@@ -1290,7 +1337,11 @@ pub fn execute_install_pipeline(
             42,
             on_progress,
         ) {
-            return Err(format_install_diagnosis("Disko partitioning", &recent, target_root));
+            return Err(format_install_diagnosis(
+                "Disko partitioning",
+                &recent,
+                target_root,
+            ));
         }
     }
 
@@ -1307,8 +1358,11 @@ pub fn execute_install_pipeline(
     on_progress(ProgressEvent {
         percent: 45,
         phase: "Phase 3–4/5: Target Prep".into(),
-        detail: "Writing 0600 secret, machine-id, target flake & hardware config concurrently".into(),
-        log_line: Some(":: Phase 3–4/5: Provisioning secrets, machine-id, flake & hardware config".into()),
+        detail: "Writing 0600 secret, machine-id, target flake & hardware config concurrently"
+            .into(),
+        log_line: Some(
+            ":: Phase 3–4/5: Provisioning secrets, machine-id, flake & hardware config".into(),
+        ),
     });
 
     let secrets_dir = target_root.join("persist/secrets");
@@ -1323,7 +1377,8 @@ pub fn execute_install_pipeline(
             let _ = chown(&pw_file, Some(0), Some(0));
             ensure_target_machine_id(target_root)
         });
-        let h_flake = s.spawn(|| stage_clean_flake_copy(&cfg.flake_dir.value, &target_etc, &clean_manifest));
+        let h_flake =
+            s.spawn(|| stage_clean_flake_copy(&cfg.flake_dir.value, &target_etc, &clean_manifest));
         let h_hw = s.spawn(|| {
             Command::new("nixos-generate-config")
                 .args(["--no-filesystems", "--show-hardware-config", "--root"])
@@ -1331,8 +1386,12 @@ pub fn execute_install_pipeline(
                 .output()
         });
 
-        let r_sec = h_sec.join().unwrap_or_else(|_| Err("secret worker panicked".into()));
-        let r_flake = h_flake.join().unwrap_or_else(|_| Err("flake worker panicked".into()));
+        let r_sec = h_sec
+            .join()
+            .unwrap_or_else(|_| Err("secret worker panicked".into()));
+        let r_flake = h_flake
+            .join()
+            .unwrap_or_else(|_| Err("flake worker panicked".into()));
         let r_hw = h_hw.join().ok().and_then(|res| res.ok());
         (r_sec, r_flake, r_hw)
     });
@@ -1389,15 +1448,12 @@ pub fn execute_install_pipeline(
         let phase_lbl = if attempt == 1 {
             "Phase 4/5: Installing NixOS & Bootloader".to_string()
         } else {
-            format!("Phase 4/5: Installing NixOS & Bootloader (attempt {}/3)", attempt)
+            format!(
+                "Phase 4/5: Installing NixOS & Bootloader (attempt {}/3)",
+                attempt
+            )
         };
-        match run_logged_command_with_progress(
-            &mut cmd,
-            &phase_lbl,
-            60,
-            95,
-            on_progress,
-        ) {
+        match run_logged_command_with_progress(&mut cmd, &phase_lbl, 60, 95, on_progress) {
             Ok(()) => {
                 installed = true;
                 break;
@@ -1408,8 +1464,14 @@ pub fn execute_install_pipeline(
                     on_progress(ProgressEvent {
                         percent: 60,
                         phase: "Phase 4/5: Retrying Download".into(),
-                        detail: format!("Transient network failure on attempt {}/3; retrying...", attempt),
-                        log_line: Some(format!("warning: transient network error on attempt {}; retrying", attempt)),
+                        detail: format!(
+                            "Transient network failure on attempt {}/3; retrying...",
+                            attempt
+                        ),
+                        log_line: Some(format!(
+                            "warning: transient network error on attempt {}; retrying",
+                            attempt
+                        )),
                     });
                     continue;
                 }
@@ -1440,7 +1502,10 @@ pub fn execute_install_pipeline(
         percent: 96,
         phase: "Phase 5/5: Verification & Finalization".into(),
         detail: "Verifying system profile, manifest, machine-id, and EFI bootloader...".into(),
-        log_line: Some(":: Phase 5/5: Verifying installed target and cleaning temporary build scratch...".into()),
+        log_line: Some(
+            ":: Phase 5/5: Verifying installed target and cleaning temporary build scratch..."
+                .into(),
+        ),
     });
 
     if let Some(ref bdir) = disk_build_dir {
@@ -1565,26 +1630,29 @@ pub fn execute_repair_pipeline(
         .arg(target_root)
         .args(["--flake", &flake_uri]);
     apply_nix_resource_args(&mut cmd, &res_profile, disk_build_dir.as_deref());
-    let res = run_logged_command_with_progress(&mut cmd, "Repair: nixos-install", 30, 95, on_progress)
-        .map_err(|(_, recent)| format_install_diagnosis("repair nixos-install", &recent, target_root))
-        .and_then(|_| {
-            let verified_items = verify_installed_target(target_root)?;
-            on_progress(ProgressEvent {
-                percent: 100,
-                phase: "Repair Complete".into(),
-                detail: format!("Verified: {}", verified_items.join(", ")),
-                log_line: Some(format!(
-                    "✓ StrataOS repair verified on {} ({}).",
+    let res =
+        run_logged_command_with_progress(&mut cmd, "Repair: nixos-install", 30, 95, on_progress)
+            .map_err(|(_, recent)| {
+                format_install_diagnosis("repair nixos-install", &recent, target_root)
+            })
+            .and_then(|_| {
+                let verified_items = verify_installed_target(target_root)?;
+                on_progress(ProgressEvent {
+                    percent: 100,
+                    phase: "Repair Complete".into(),
+                    detail: format!("Verified: {}", verified_items.join(", ")),
+                    log_line: Some(format!(
+                        "✓ StrataOS repair verified on {} ({}).",
+                        target_root.display(),
+                        verified_items.join(", ")
+                    )),
+                });
+                Ok(format!(
+                    "StrataOS repair and bootloader recovery verified on {} ({}).",
                     target_root.display(),
                     verified_items.join(", ")
-                )),
+                ))
             });
-            Ok(format!(
-                "StrataOS repair and bootloader recovery verified on {} ({}).",
-                target_root.display(),
-                verified_items.join(", ")
-            ))
-        });
     if let Some(ref bdir) = disk_build_dir {
         cleanup_disk_build_dir(bdir);
     }
@@ -1637,8 +1705,8 @@ pub fn ensure_live_zram_swap(on_progress: &mut dyn FnMut(ProgressEvent)) {
     }
 
     // 50% of physical RAM, clamped between 1 GiB and 4 GiB
-    let target_bytes: u64 = ((mem.total_mib / 2) * 1024 * 1024)
-        .clamp(1024 * 1024 * 1024, 4 * 1024 * 1024 * 1024);
+    let target_bytes: u64 =
+        ((mem.total_mib / 2) * 1024 * 1024).clamp(1024 * 1024 * 1024, 4 * 1024 * 1024 * 1024);
 
     if fs::write(sys_dir.join("comp_algorithm"), b"zstd\n").is_err() {
         let _ = fs::write(sys_dir.join("comp_algorithm"), b"lz4\n");
@@ -1804,7 +1872,9 @@ mod tests {
             92,
             25,
         );
-        assert!(m2.as_deref().is_some_and(|s| s.contains("Building abc-bar.drv")));
+        assert!(m2
+            .as_deref()
+            .is_some_and(|s| s.contains("Building abc-bar.drv")));
         assert_eq!(built, 1);
 
         let m3 = parse_install_milestone(

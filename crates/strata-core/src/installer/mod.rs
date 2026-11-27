@@ -114,7 +114,11 @@ impl InstallerWizardState {
         }
     }
 
-    pub fn validate(&self, mounts_content: &str, enforce_live_disk: bool) -> Result<(), Vec<String>> {
+    pub fn validate(
+        &self,
+        mounts_content: &str,
+        enforce_live_disk: bool,
+    ) -> Result<(), Vec<String>> {
         let mut errs = Vec::new();
         let disk = self.disk.trim();
         if !is_whole_disk_path(disk) {
@@ -145,7 +149,8 @@ impl InstallerWizardState {
             errs.push("Username must start with a lowercase letter/underscore and contain only a-z, 0-9, '_', '-'.".into());
         }
 
-        let has_usable_hash = !self.password_hash.trim().is_empty() && self.password_hash.trim() != "!";
+        let has_usable_hash =
+            !self.password_hash.trim().is_empty() && self.password_hash.trim() != "!";
         if !self.password.is_empty() {
             if self.password != self.password_confirm {
                 errs.push("User login passwords do not match.".into());
@@ -176,11 +181,21 @@ impl InstallerWizardState {
             errs.push(format!("Invalid DNS mode '{}'.", self.dns_mode));
         }
         if !is_valid_timezone(self.timezone.trim()) {
-            errs.push("Timezone must be a valid IANA identifier (e.g. 'UTC', 'Europe/Berlin').".into());
+            errs.push(
+                "Timezone must be a valid IANA identifier (e.g. 'UTC', 'Europe/Berlin').".into(),
+            );
         }
         let kb = self.keyboard_layout.trim();
-        if kb.is_empty() || kb.contains('"') || kb.contains('\'') || kb.contains('\\') || kb.contains('\n') {
-            errs.push("Keyboard layout must be a valid non-empty XKB code without quotes/backslashes.".into());
+        if kb.is_empty()
+            || kb.contains('"')
+            || kb.contains('\'')
+            || kb.contains('\\')
+            || kb.contains('\n')
+        {
+            errs.push(
+                "Keyboard layout must be a valid non-empty XKB code without quotes/backslashes."
+                    .into(),
+            );
         }
 
         if errs.is_empty() {
@@ -209,11 +224,23 @@ impl InstallerWizardState {
 
         let mut doc = JsonValue::Object(vec![
             ("schemaVersion".into(), JsonValue::Number(2.0)),
-            ("hostname".into(), JsonValue::String(self.hostname.trim().to_string())),
-            ("username".into(), JsonValue::String(self.username.trim().to_string())),
+            (
+                "hostname".into(),
+                JsonValue::String(self.hostname.trim().to_string()),
+            ),
+            (
+                "username".into(),
+                JsonValue::String(self.username.trim().to_string()),
+            ),
             ("passwordHash".into(), JsonValue::String(pw_hash)),
-            ("timezone".into(), JsonValue::String(self.timezone.trim().to_string())),
-            ("locale".into(), JsonValue::String(self.locale.trim().to_string())),
+            (
+                "timezone".into(),
+                JsonValue::String(self.timezone.trim().to_string()),
+            ),
+            (
+                "locale".into(),
+                JsonValue::String(self.locale.trim().to_string()),
+            ),
             ("profile".into(), JsonValue::String(self.profile.clone())),
             (
                 "keyboard".into(),
@@ -232,13 +259,19 @@ impl InstallerWizardState {
             (
                 "storage".into(),
                 JsonValue::Object(vec![
-                    ("disk".into(), JsonValue::String(self.disk.trim().to_string())),
+                    (
+                        "disk".into(),
+                        JsonValue::String(self.disk.trim().to_string()),
+                    ),
                     ("encryption".into(), JsonValue::Bool(self.encryption)),
                 ]),
             ),
             (
                 "network".into(),
-                JsonValue::Object(vec![("dns".into(), JsonValue::String(self.dns_mode.clone()))]),
+                JsonValue::Object(vec![(
+                    "dns".into(),
+                    JsonValue::String(self.dns_mode.clone()),
+                )]),
             ),
             ("hardware".into(), JsonValue::Object(hw_obj)),
         ]);
@@ -617,8 +650,14 @@ mod tests {
         let (vendors, prime) = gpu_topology_from_devices(&hybrid);
         assert_eq!(vendors, vec!["intel", "nvidia"]);
         let pr = prime.expect("prime object generated");
-        assert_eq!(pr.get("intelBusId").and_then(|v| v.as_str()), Some("PCI:0:2:0"));
-        assert_eq!(pr.get("nvidiaBusId").and_then(|v| v.as_str()), Some("PCI:1:0:0"));
+        assert_eq!(
+            pr.get("intelBusId").and_then(|v| v.as_str()),
+            Some("PCI:0:2:0")
+        );
+        assert_eq!(
+            pr.get("nvidiaBusId").and_then(|v| v.as_str()),
+            Some("PCI:1:0:0")
+        );
     }
 
     #[test]
@@ -683,7 +722,11 @@ mod tests {
         fs::write(src.join("modules/core.nix"), "{ }\n").unwrap();
         fs::write(src.join("install.sh"), "#!/bin/sh\n").unwrap();
         fs::set_permissions(src.join("install.sh"), fs::Permissions::from_mode(0o555)).unwrap();
-        fs::set_permissions(src.join("modules/core.nix"), fs::Permissions::from_mode(0o444)).unwrap();
+        fs::set_permissions(
+            src.join("modules/core.nix"),
+            fs::Permissions::from_mode(0o444),
+        )
+        .unwrap();
 
         let doc = JsonValue::parse(r#"{"schemaVersion":2,"hostname":"strata"}"#).unwrap();
         stage_clean_flake_copy(&src, &dst, &doc).unwrap();
@@ -693,11 +736,19 @@ mod tests {
         assert!(!dst.join(".git").exists(), ".git must be skipped");
         assert!(!dst.join("target").exists(), "target must be skipped");
         assert_eq!(
-            fs::metadata(dst.join("install.sh")).unwrap().permissions().mode() & 0o777,
+            fs::metadata(dst.join("install.sh"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
             0o755
         );
         assert_eq!(
-            fs::metadata(dst.join("modules/core.nix")).unwrap().permissions().mode() & 0o777,
+            fs::metadata(dst.join("modules/core.nix"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
             0o644
         );
 
@@ -714,10 +765,19 @@ mod tests {
         assert!(cycle_err.contains("symlink cycle"), "got: {}", cycle_err);
 
         let timings = vec![
-            StageTiming { stage: "Preflight".into(), elapsed_ms: 150 },
-            StageTiming { stage: "Disko".into(), elapsed_ms: 4200 },
+            StageTiming {
+                stage: "Preflight".into(),
+                elapsed_ms: 150,
+            },
+            StageTiming {
+                stage: "Disko".into(),
+                elapsed_ms: 4200,
+            },
         ];
-        assert_eq!(format_stage_timings(&timings), "Preflight 0.1s · Disko 4.2s");
+        assert_eq!(
+            format_stage_timings(&timings),
+            "Preflight 0.1s · Disko 4.2s"
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -728,7 +788,8 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
 
-        let cfg = AppConfig::resolve_with_env(&ConfigOverrides::default(), &BTreeMap::new()).unwrap();
+        let cfg =
+            AppConfig::resolve_with_env(&ConfigOverrides::default(), &BTreeMap::new()).unwrap();
         let mut wiz = InstallerWizardState::new_detected(&cfg);
         wiz.disk = "/dev/vda".into();
         wiz.encryption = true;
@@ -743,7 +804,10 @@ mod tests {
         assert!(imported.encryption);
         assert!(!imported.password_hash.is_empty());
         assert!(!imported.use_login_pw_for_luks);
-        assert!(imported.validate("", false).is_err(), "empty LUKS passphrase must fail");
+        assert!(
+            imported.validate("", false).is_err(),
+            "empty LUKS passphrase must fail"
+        );
 
         imported.luks_password = "luks-only-pass".into();
         imported.luks_password_confirm = "luks-only-pass".into();
@@ -756,7 +820,10 @@ mod tests {
         imported.password_confirm = "new-login-pass".into();
         assert!(imported.validate("", false).is_ok());
         let doc = imported.to_preseed_doc().unwrap();
-        assert_ne!(doc.get("passwordHash").and_then(|v| v.as_str()).unwrap(), old_hash);
+        assert_ne!(
+            doc.get("passwordHash").and_then(|v| v.as_str()).unwrap(),
+            old_hash
+        );
 
         imported.password.clear();
         imported.password_confirm.clear();
@@ -788,8 +855,14 @@ mod tests {
 
         let out = dir.join("preseed.json");
         wiz.export_preseed_file(&out).unwrap();
-        assert_eq!(fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o755);
-        assert_eq!(fs::metadata(&out).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(
+            fs::metadata(&dir).unwrap().permissions().mode() & 0o777,
+            0o755
+        );
+        assert_eq!(
+            fs::metadata(&out).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
         let raw = fs::read_to_string(&out).unwrap();
         assert!(!raw.contains("test-pw-123"));
         assert!(raw.contains("passwordHash"));
@@ -826,13 +899,16 @@ mod tests {
 
         let raw_doc = JsonValue::parse(&fs::read_to_string(&preseed_v2_path).unwrap()).unwrap();
         let stage_root = dir.join("mnt");
-        let cfg = AppConfig::resolve_with_env(&ConfigOverrides::default(), &BTreeMap::new()).unwrap();
+        let cfg =
+            AppConfig::resolve_with_env(&ConfigOverrides::default(), &BTreeMap::new()).unwrap();
         let clean = stage_dry_run_install(&cfg, &raw_doc, &stage_root).unwrap();
 
         assert_eq!(clean.get("schemaVersion").and_then(|v| v.as_i64()), Some(2));
         assert!(clean.get("password").is_none());
         assert_eq!(
-            clean.get_path(&["features", "gaming"]).and_then(|v| v.as_bool()),
+            clean
+                .get_path(&["features", "gaming"])
+                .and_then(|v| v.as_bool()),
             Some(true)
         );
 
@@ -842,11 +918,23 @@ mod tests {
         let mid_r = stage_root.join("etc/machine-id");
         assert!(pw_file.exists());
         assert!(mf_file.exists());
-        assert!(is_valid_machine_id_content(&fs::read_to_string(&mid_p).unwrap()));
-        assert!(is_valid_machine_id_content(&fs::read_to_string(&mid_r).unwrap()));
-        assert_eq!(fs::metadata(&pw_file).unwrap().permissions().mode() & 0o777, 0o600);
-        assert_eq!(fs::metadata(&mf_file).unwrap().permissions().mode() & 0o777, 0o644);
-        assert!(!fs::read_to_string(&mf_file).unwrap().contains("secret-plain-password"));
+        assert!(is_valid_machine_id_content(
+            &fs::read_to_string(&mid_p).unwrap()
+        ));
+        assert!(is_valid_machine_id_content(
+            &fs::read_to_string(&mid_r).unwrap()
+        ));
+        assert_eq!(
+            fs::metadata(&pw_file).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(
+            fs::metadata(&mf_file).unwrap().permissions().mode() & 0o777,
+            0o644
+        );
+        assert!(!fs::read_to_string(&mf_file)
+            .unwrap()
+            .contains("secret-plain-password"));
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -880,7 +968,8 @@ mod tests {
         assert_eq!(p16.max_substitution_jobs, 24);
         assert!(!p16.low_memory_mode);
 
-        let sample_32g = "MemTotal: 33554432 kB\nMemAvailable: 25165824 kB\nSwapTotal: 0 kB\nSwapFree: 0 kB\n";
+        let sample_32g =
+            "MemTotal: 33554432 kB\nMemAvailable: 25165824 kB\nSwapTotal: 0 kB\nSwapFree: 0 kB\n";
         let m32 = parse_meminfo(sample_32g);
         let p32 = compute_nix_resource_profile(&m32, 16);
         assert_eq!(p32.max_jobs, 6);
@@ -909,7 +998,11 @@ mod tests {
 
         // Populate all required post-install artifacts
         fs::create_dir_all(dir.join("nix/var/nix/profiles")).unwrap();
-        std::os::unix::fs::symlink("/nix/store/fake-system", dir.join("nix/var/nix/profiles/system")).unwrap();
+        std::os::unix::fs::symlink(
+            "/nix/store/fake-system",
+            dir.join("nix/var/nix/profiles/system"),
+        )
+        .unwrap();
         fs::create_dir_all(dir.join("persist/etc/nixos")).unwrap();
         fs::write(dir.join("persist/etc/nixos/manifest.json"), "{}\n").unwrap();
         ensure_target_machine_id(&dir).unwrap();

@@ -56,21 +56,45 @@ impl StrataApp {
                 self.installer.use_login_pw_luks = loaded.use_login_pw_for_luks;
                 self.installer.dns = loaded.dns_mode.clone();
 
-                self.installer.disk.update(cx, |i, cx| i.set_text(loaded.disk, cx));
-                self.installer.hostname.update(cx, |i, cx| i.set_text(loaded.hostname, cx));
-                self.installer.username.update(cx, |i, cx| i.set_text(loaded.username, cx));
-                self.installer.pw1.update(cx, |i, cx| i.set_text(loaded.password, cx));
-                self.installer.pw2.update(cx, |i, cx| i.set_text(loaded.password_confirm, cx));
-                self.installer.luks_pw1.update(cx, |i, cx| i.set_text(loaded.luks_password, cx));
-                self.installer.luks_pw2.update(cx, |i, cx| i.set_text(loaded.luks_password_confirm, cx));
-                self.installer.locale.update(cx, |i, cx| i.set_text(loaded.locale, cx));
-                self.installer.keyboard.update(cx, |i, cx| i.set_text(loaded.keyboard_layout, cx));
-                self.installer.timezone.update(cx, |i, cx| i.set_text(loaded.timezone, cx));
+                self.installer
+                    .disk
+                    .update(cx, |i, cx| i.set_text(loaded.disk, cx));
+                self.installer
+                    .hostname
+                    .update(cx, |i, cx| i.set_text(loaded.hostname, cx));
+                self.installer
+                    .username
+                    .update(cx, |i, cx| i.set_text(loaded.username, cx));
+                self.installer
+                    .pw1
+                    .update(cx, |i, cx| i.set_text(loaded.password, cx));
+                self.installer
+                    .pw2
+                    .update(cx, |i, cx| i.set_text(loaded.password_confirm, cx));
+                self.installer
+                    .luks_pw1
+                    .update(cx, |i, cx| i.set_text(loaded.luks_password, cx));
+                self.installer
+                    .luks_pw2
+                    .update(cx, |i, cx| i.set_text(loaded.luks_password_confirm, cx));
+                self.installer
+                    .locale
+                    .update(cx, |i, cx| i.set_text(loaded.locale, cx));
+                self.installer
+                    .keyboard
+                    .update(cx, |i, cx| i.set_text(loaded.keyboard_layout, cx));
+                self.installer
+                    .timezone
+                    .update(cx, |i, cx| i.set_text(loaded.timezone, cx));
 
                 let msg = if warns.is_empty() {
                     format!("Imported preseed configuration from {}", path.display())
                 } else {
-                    format!("Imported {} (Warning: {})", path.display(), warns.join("; "))
+                    format!(
+                        "Imported {} (Warning: {})",
+                        path.display(),
+                        warns.join("; ")
+                    )
                 };
                 self.installer.current_step = 4;
                 self.set_status(true, msg, cx);
@@ -319,11 +343,65 @@ impl StrataApp {
                 .flex_row()
                 .flex_wrap()
                 .gap(px(10.0))
-                .child(metric_tile("PROCESSOR", format!("{} cores · {}", pf.cpu_count, pf.cpu_uarch), pf.cpu_model.clone(), BadgeTone::Ok, &t))
-                .child(metric_tile("MEMORY", format!("{} GiB RAM", pf.memory_gib), pf.resource_profile.summary.clone(), if pf.resource_profile.low_memory_mode { BadgeTone::Warn } else { BadgeTone::Ok }, &t))
-                .child(metric_tile("FIRMWARE", if pf.uefi_booted { "UEFI Ready" } else { "Legacy BIOS" }, if pf.uefi_booted { "systemd-boot supported" } else { "UEFI mode required" }, if pf.uefi_booted { BadgeTone::Ok } else { BadgeTone::Warn }, &t))
-                .child(metric_tile("GRAPHICS", gpu_main, if pf.prime.is_some() { "Hybrid PRIME auto-detected" } else { "Single / unified GPU" }, BadgeTone::Ok, &t))
-                .child(metric_tile("TARGET DISKS", format!("{} available", elig_n), format!("{} detected in {}ms", pf.disks.len(), pf.preflight_ms), if elig_n > 0 { BadgeTone::Ok } else { BadgeTone::Warn }, &t));
+                .child(metric_tile(
+                    "PROCESSOR",
+                    format!("{} cores · {}", pf.cpu_count, pf.cpu_uarch),
+                    pf.cpu_model.clone(),
+                    BadgeTone::Ok,
+                    &t,
+                ))
+                .child(metric_tile(
+                    "MEMORY",
+                    format!("{} GiB RAM", pf.memory_gib),
+                    pf.resource_profile.summary.clone(),
+                    if pf.resource_profile.low_memory_mode {
+                        BadgeTone::Warn
+                    } else {
+                        BadgeTone::Ok
+                    },
+                    &t,
+                ))
+                .child(metric_tile(
+                    "FIRMWARE",
+                    if pf.uefi_booted {
+                        "UEFI Ready"
+                    } else {
+                        "Legacy BIOS"
+                    },
+                    if pf.uefi_booted {
+                        "systemd-boot supported"
+                    } else {
+                        "UEFI mode required"
+                    },
+                    if pf.uefi_booted {
+                        BadgeTone::Ok
+                    } else {
+                        BadgeTone::Warn
+                    },
+                    &t,
+                ))
+                .child(metric_tile(
+                    "GRAPHICS",
+                    gpu_main,
+                    if pf.prime.is_some() {
+                        "Hybrid PRIME auto-detected"
+                    } else {
+                        "Single / unified GPU"
+                    },
+                    BadgeTone::Ok,
+                    &t,
+                ))
+                .child(metric_tile(
+                    "TARGET DISKS",
+                    format!("{} available", elig_n),
+                    format!("{} detected in {}ms", pf.disks.len(), pf.preflight_ms),
+                    if elig_n > 0 {
+                        BadgeTone::Ok
+                    } else {
+                        BadgeTone::Warn
+                    },
+                    &t,
+                ));
 
             let net_det = if pf.network_online {
                 let det: Vec<String> = pf
@@ -348,24 +426,46 @@ impl StrataApp {
                     } else if pf.has_passwordless_sudo {
                         "Unprivileged UI · passwordless sudo ready for install backend".into()
                     } else if pf.can_elevate {
-                        "Unprivileged UI · administrator prompt (pkexec) ready for install backend".into()
+                        "Unprivileged UI · administrator prompt (pkexec) ready for install backend"
+                            .into()
                     } else {
-                        "Non-root (Dry-Run & Preseed only; sudo/pkexec required for live install)".into()
+                        "Non-root (Dry-Run & Preseed only; sudo/pkexec required for live install)"
+                            .into()
                     },
                 ),
-                ("Network", if pf.network_online { "ok" } else { "warn" }, net_det),
+                (
+                    "Network",
+                    if pf.network_online { "ok" } else { "warn" },
+                    net_det,
+                ),
                 (
                     "Source Flake",
                     if pf.flake_found { "ok" } else { "fail" },
-                    format!("{} ({})", pf.flake_dir, if pf.flake_found { "verified" } else { "missing flake.nix" }),
+                    format!(
+                        "{} ({})",
+                        pf.flake_dir,
+                        if pf.flake_found {
+                            "verified"
+                        } else {
+                            "missing flake.nix"
+                        }
+                    ),
                 ),
                 (
                     "Environment",
                     "ok",
                     format!(
                         "{} · {} · Swap {} MiB",
-                        if pf.is_live_cd { "Live Installer Media" } else { "Installed Host" },
-                        if pf.has_battery { "Laptop / Battery" } else { "Desktop / AC Power" },
+                        if pf.is_live_cd {
+                            "Live Installer Media"
+                        } else {
+                            "Installed Host"
+                        },
+                        if pf.has_battery {
+                            "Laptop / Battery"
+                        } else {
+                            "Desktop / AC Power"
+                        },
                         pf.swap_mib
                     ),
                 ),
@@ -397,7 +497,10 @@ impl StrataApp {
         } else {
             panel(&t)
                 .child(section_header("System Readiness Check", None, None, &t))
-                .child(loading_state("Scanning hardware, PCI devices, firmware, and drives...", &t))
+                .child(loading_state(
+                    "Scanning hardware, PCI devices, firmware, and drives...",
+                    &t,
+                ))
         };
 
         div()
@@ -409,18 +512,19 @@ impl StrataApp {
             .child(welcome_hero)
             .child(hw_panel)
             .child(
-                div()
-                    .w_full()
-                    .flex()
-                    .flex_row()
-                    .justify_end()
-                    .child(
-                        btn("in-s1-next", "Continue to Disk & Encryption →", BtnVariant::Primary, false, &t)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.installer.current_step = 1;
-                                cx.notify();
-                            })),
-                    ),
+                div().w_full().flex().flex_row().justify_end().child(
+                    btn(
+                        "in-s1-next",
+                        "Continue to Disk & Encryption →",
+                        BtnVariant::Primary,
+                        false,
+                        &t,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.installer.current_step = 1;
+                        cx.notify();
+                    })),
+                ),
             )
             .into_any_element()
     }
@@ -671,14 +775,27 @@ impl StrataApp {
                     .flex_wrap()
                     .justify_between()
                     .gap(px(8.0))
-                    .child(btn("in-s2-back", "← Back", BtnVariant::Secondary, false, &t).on_click(cx.listener(|this, _, _, cx| {
-                        this.installer.current_step = 0;
-                        cx.notify();
-                    })))
-                    .child(btn("in-s2-next", "Continue to Account & Region →", BtnVariant::Primary, false, &t).on_click(cx.listener(|this, _, _, cx| {
-                        this.installer.current_step = 2;
-                        cx.notify();
-                    }))),
+                    .child(
+                        btn("in-s2-back", "← Back", BtnVariant::Secondary, false, &t).on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.installer.current_step = 0;
+                                cx.notify();
+                            }),
+                        ),
+                    )
+                    .child(
+                        btn(
+                            "in-s2-next",
+                            "Continue to Account & Region →",
+                            BtnVariant::Primary,
+                            false,
+                            &t,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.installer.current_step = 2;
+                            cx.notify();
+                        })),
+                    ),
             )
             .into_any_element()
     }
@@ -723,7 +840,11 @@ impl StrataApp {
                 btn(
                     format!("in-dns-{}", dm),
                     dm,
-                    if active { BtnVariant::ChipActive } else { BtnVariant::ChipIdle },
+                    if active {
+                        BtnVariant::ChipActive
+                    } else {
+                        BtnVariant::ChipIdle
+                    },
                     false,
                     &t,
                 )
@@ -755,7 +876,10 @@ impl StrataApp {
             .flex()
             .flex_col()
             .gap(px(14.0))
-            .child(split_two_col(id_panel.into_any_element(), reg_panel.into_any_element()))
+            .child(split_two_col(
+                id_panel.into_any_element(),
+                reg_panel.into_any_element(),
+            ))
             .child(
                 div()
                     .w_full()
@@ -764,14 +888,27 @@ impl StrataApp {
                     .flex_wrap()
                     .justify_between()
                     .gap(px(8.0))
-                    .child(btn("in-s3-back", "← Back", BtnVariant::Secondary, false, &t).on_click(cx.listener(|this, _, _, cx| {
-                        this.installer.current_step = 1;
-                        cx.notify();
-                    })))
-                    .child(btn("in-s3-next", "Continue to Profile & Theme →", BtnVariant::Primary, false, &t).on_click(cx.listener(|this, _, _, cx| {
-                        this.installer.current_step = 3;
-                        cx.notify();
-                    }))),
+                    .child(
+                        btn("in-s3-back", "← Back", BtnVariant::Secondary, false, &t).on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.installer.current_step = 1;
+                                cx.notify();
+                            }),
+                        ),
+                    )
+                    .child(
+                        btn(
+                            "in-s3-next",
+                            "Continue to Profile & Theme →",
+                            BtnVariant::Primary,
+                            false,
+                            &t,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.installer.current_step = 3;
+                            cx.notify();
+                        })),
+                    ),
             )
             .into_any_element()
     }
@@ -815,7 +952,11 @@ impl StrataApp {
                         btn(
                             format!("in-pr-{}", p),
                             p,
-                            if active { BtnVariant::ChipActive } else { BtnVariant::ChipIdle },
+                            if active {
+                                BtnVariant::ChipActive
+                            } else {
+                                BtnVariant::ChipIdle
+                            },
                             false,
                             &t,
                         )
@@ -827,16 +968,44 @@ impl StrataApp {
             )
             .child(
                 inset_box(&t)
-                    .child(eyebrow(format!("PROFILE · {}", detail.title.to_ascii_uppercase()), &t))
-                    .child(div().w_full().min_w_0().text_size(px(12.0)).text_color(t.fg).child(detail.summary))
-                    .child(div().w_full().min_w_0().text_size(px(11.5)).text_color(t.fg_muted).child(format!(
-                        "Desktop: {} · Scheduler: {} · Power: {} · Persistence: {}",
-                        if detail.desktop_enabled { "KDE Plasma 6" } else { "Headless Server" },
-                        detail.scheduler,
-                        detail.power_policy,
-                        detail.recommended_persistence
-                    )))
-                    .child(div().w_full().min_w_0().text_size(px(11.5)).text_color(t.fg_muted).child(gpu_line)),
+                    .child(eyebrow(
+                        format!("PROFILE · {}", detail.title.to_ascii_uppercase()),
+                        &t,
+                    ))
+                    .child(
+                        div()
+                            .w_full()
+                            .min_w_0()
+                            .text_size(px(12.0))
+                            .text_color(t.fg)
+                            .child(detail.summary),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .min_w_0()
+                            .text_size(px(11.5))
+                            .text_color(t.fg_muted)
+                            .child(format!(
+                                "Desktop: {} · Scheduler: {} · Power: {} · Persistence: {}",
+                                if detail.desktop_enabled {
+                                    "KDE Plasma 6"
+                                } else {
+                                    "Headless Server"
+                                },
+                                detail.scheduler,
+                                detail.power_policy,
+                                detail.recommended_persistence
+                            )),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .min_w_0()
+                            .text_size(px(11.5))
+                            .text_color(t.fg_muted)
+                            .child(gpu_line),
+                    ),
             );
 
         let pal_col = div()
@@ -860,7 +1029,11 @@ impl StrataApp {
                         btn(
                             format!("in-pa-{}", p),
                             p,
-                            if active { BtnVariant::ChipActive } else { BtnVariant::ChipIdle },
+                            if active {
+                                BtnVariant::ChipActive
+                            } else {
+                                BtnVariant::ChipIdle
+                            },
                             false,
                             &t,
                         )
@@ -873,10 +1046,22 @@ impl StrataApp {
             .child(
                 inset_box(&t)
                     .child(eyebrow(
-                        format!("{} · {} · WCAG {}", th.name, th.mode.to_ascii_uppercase(), th.contrast),
+                        format!(
+                            "{} · {} · WCAG {}",
+                            th.name,
+                            th.mode.to_ascii_uppercase(),
+                            th.contrast
+                        ),
                         &t,
                     ))
-                    .child(div().w_full().min_w_0().text_size(px(12.0)).text_color(t.fg_muted).child(th.description))
+                    .child(
+                        div()
+                            .w_full()
+                            .min_w_0()
+                            .text_size(px(12.0))
+                            .text_color(t.fg_muted)
+                            .child(th.description),
+                    )
                     .child(
                         div()
                             .w_full()
@@ -901,7 +1086,10 @@ impl StrataApp {
                 None,
                 &t,
             ))
-            .child(split_two_col(prof_col.into_any_element(), pal_col.into_any_element()));
+            .child(split_two_col(
+                prof_col.into_any_element(),
+                pal_col.into_any_element(),
+            ));
 
         div()
             .w_full()
@@ -918,15 +1106,29 @@ impl StrataApp {
                     .flex_wrap()
                     .justify_between()
                     .gap(px(8.0))
-                    .child(btn("in-s4-back", "← Back", BtnVariant::Secondary, false, &t).on_click(cx.listener(|this, _, _, cx| {
-                        this.installer.current_step = 2;
-                        cx.notify();
-                    })))
-                    .child(btn("in-s4-next", "Continue to Review →", BtnVariant::Primary, false, &t).on_click(cx.listener(|this, _, _, cx| {
-                        this.installer.mounts_cache = std::fs::read_to_string("/proc/mounts").unwrap_or_default();
-                        this.installer.current_step = 4;
-                        cx.notify();
-                    }))),
+                    .child(
+                        btn("in-s4-back", "← Back", BtnVariant::Secondary, false, &t).on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.installer.current_step = 2;
+                                cx.notify();
+                            }),
+                        ),
+                    )
+                    .child(
+                        btn(
+                            "in-s4-next",
+                            "Continue to Review →",
+                            BtnVariant::Primary,
+                            false,
+                            &t,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.installer.mounts_cache =
+                                std::fs::read_to_string("/proc/mounts").unwrap_or_default();
+                            this.installer.current_step = 4;
+                            cx.notify();
+                        })),
+                    ),
             )
             .into_any_element()
     }
@@ -969,14 +1171,25 @@ impl StrataApp {
                 },
                 1,
             ),
-            ("Computer / Account", format!("{} / {}", wiz.hostname, wiz.username), 2),
+            (
+                "Computer / Account",
+                format!("{} / {}", wiz.hostname, wiz.username),
+                2,
+            ),
             (
                 "Region & Keyboard",
-                format!("{} · keymap {} · {}", wiz.locale, wiz.keyboard_layout, wiz.timezone),
+                format!(
+                    "{} · keymap {} · {}",
+                    wiz.locale, wiz.keyboard_layout, wiz.timezone
+                ),
                 2,
             ),
             ("DNS Resolver", wiz.dns_mode.clone(), 2),
-            ("Role & Color Theme", format!("{} · {}", wiz.profile, wiz.palette), 3),
+            (
+                "Role & Color Theme",
+                format!("{} · {}", wiz.profile, wiz.palette),
+                3,
+            ),
             (
                 "Graphics",
                 if wiz.gpus.is_empty() {
@@ -985,7 +1198,11 @@ impl StrataApp {
                     format!(
                         "{}{}",
                         wiz.gpus.join(" + "),
-                        if wiz.prime.is_some() { " (Hybrid PRIME)" } else { "" }
+                        if wiz.prime.is_some() {
+                            " (Hybrid PRIME)"
+                        } else {
+                            ""
+                        }
                     )
                 },
                 3,
@@ -1156,19 +1373,22 @@ impl StrataApp {
         let wiz = self.read_installer_wizard_state(cx);
 
         let stages = [
-            ("1 · Preflight Checks, Flake Staging & Memory Guard", 0usize, 14usize),
-            ("2 · Disk Partitioning, Encryption & Btrfs Subvolumes", 15, 44),
+            (
+                "1 · Preflight Checks, Flake Staging & Memory Guard",
+                0usize,
+                14usize,
+            ),
+            (
+                "2 · Disk Partitioning, Encryption & Btrfs Subvolumes",
+                15,
+                44,
+            ),
             ("3 · User Credentials, Machine-ID & Hardware Config", 45, 57),
             ("4 · NixOS Packages & UEFI Bootloader Installation", 58, 95),
             ("5 · Target Verification & Finalization", 96, 100),
         ];
 
-        let mut root_col = div()
-            .w_full()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .gap(px(14.0));
+        let mut root_col = div().w_full().min_w_0().flex().flex_col().gap(px(14.0));
 
         // Prominent Final Completion Screen right at the TOP when installation finishes!
         if succeeded {

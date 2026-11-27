@@ -678,6 +678,54 @@ in
       };
     };
 
+    resilience = {
+      enable = mkOption {
+        type = types.bool;
+        default = true;
+        description = "Enable Round 4 predictive resilience engines (runtime configuration drift, multi-signal incident correlation, hardware trends, DR readiness, network transition tracking, and post-activation verification).";
+      };
+      configDriftCheck = mkOption {
+        type = types.bool;
+        default = true;
+        description = "Compare live kernel sysctls, mounts, AppArmor, and core units against declared NixOS manifest with lifecycle attribution.";
+      };
+      incidentCorrelation = mkOption {
+        type = types.bool;
+        default = true;
+        description = "Correlate auth/audit bursts, integrity drift, zero-trust /proc anomalies, and security control drift into bounded forensic incidents.";
+      };
+      hardwareTrends = mkOption {
+        type = types.bool;
+        default = true;
+        description = "Track rolling NVMe, thermal, and EDAC memory error trends for predictive hardware degradation warnings.";
+      };
+      postActivationVerify = mkOption {
+        type = types.bool;
+        default = true;
+        description = "Run confined post-activation verification service (strata-post-activation-verify.service) writing /run/strata/activation-verify.json and recommending rollback on deployment failure.";
+      };
+      maxRpoHours = mkOption {
+        type = types.ints.between 1 720;
+        default = 36;
+        description = "Maximum allowed age in hours of the newest verified /persist Btrfs recovery point (RPO target, 1-720).";
+      };
+      minVerifiedSnapshots = mkOption {
+        type = types.ints.between 1 30;
+        default = 1;
+        description = "Minimum required number of verified read-only snapshots under /persist/.snapshots (1-30).";
+      };
+      networkFlapThreshold = mkOption {
+        type = types.ints.between 2 20;
+        default = 3;
+        description = "Connectivity state transitions per hour above which recurring network instability is flagged (2-20).";
+      };
+      offHostTarget = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        description = "Optional validated replication URI or mount path (ssh://, btrfs://, s3://, /mnt/, /media/, /run/media/) preparing for encrypted off-host Btrfs send.";
+      };
+    };
+
     persistence = {
       preset = mkOption {
         type = types.enum contract.persistencePresets;

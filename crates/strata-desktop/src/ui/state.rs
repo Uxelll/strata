@@ -58,7 +58,8 @@ pub const NAV_ITEMS: &[NavItem] = &[
         title: "Packages",
         group: "DECLARATIVE STATE",
         icon_glyph: "◫",
-        keywords: "extraPackages software nix install add remove search verify bundle import export",
+        keywords:
+            "extraPackages software nix install add remove search verify bundle import export",
     },
     NavItem {
         id: "nix_profiles",
@@ -305,6 +306,9 @@ pub struct IntelligenceState {
     pub events: Vec<crate::intelligence::HealthEvent>,
     pub decision_queue: crate::autonomy::DecisionQueue,
     pub runtime_audit: Option<crate::autonomy::RuntimeSecurityAudit>,
+    pub resilience: Option<crate::resilience::ResilienceSnapshot>,
+    pub incidents: Vec<crate::resilience::SecurityIncident>,
+    pub activation_verify: Option<crate::resilience::ActivationVerifyReport>,
     pub event_filter: String,
     pub self_heal_enable: bool,
     pub self_heal_mode: String,
@@ -324,6 +328,15 @@ pub struct IntelligenceState {
     pub orch_defer_bat: bool,
     pub orch_defer_psi: i64,
     pub sec_runtime_audit: bool,
+    pub res_enable: bool,
+    pub res_drift: bool,
+    pub res_incidents: bool,
+    pub res_hw_trends: bool,
+    pub res_post_verify: bool,
+    pub res_max_rpo: i64,
+    pub res_min_snaps: i64,
+    pub res_flap_thresh: i64,
+    pub res_off_host_target: Option<String>,
 }
 
 impl Default for IntelligenceState {
@@ -334,6 +347,9 @@ impl Default for IntelligenceState {
             events: Vec::new(),
             decision_queue: crate::autonomy::DecisionQueue::default(),
             runtime_audit: None,
+            resilience: None,
+            incidents: Vec::new(),
+            activation_verify: None,
             event_filter: "all".into(),
             self_heal_enable: true,
             self_heal_mode: "safe".into(),
@@ -353,6 +369,15 @@ impl Default for IntelligenceState {
             orch_defer_bat: true,
             orch_defer_psi: 15,
             sec_runtime_audit: true,
+            res_enable: true,
+            res_drift: true,
+            res_incidents: true,
+            res_hw_trends: true,
+            res_post_verify: true,
+            res_max_rpo: 36,
+            res_min_snaps: 1,
+            res_flap_thresh: 3,
+            res_off_host_target: None,
         }
     }
 }

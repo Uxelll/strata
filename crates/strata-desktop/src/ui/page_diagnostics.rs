@@ -296,16 +296,26 @@ impl StrataApp {
                                 )),
                         )
                         .child(
-                            btn(format!("dg-persist-{}", idx), "Persist", BtnVariant::Tonal, false, &t)
-                                .on_click(cx.listener(move |this, _, _, cx| {
+                            btn(
+                                format!("dg-persist-{}", idx),
+                                "Persist",
+                                BtnVariant::Tonal,
+                                false,
+                                &t,
+                            )
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
                                     let cfg = this.cfg.clone();
                                     let f = fname.clone();
                                     this.run_save(
                                         None,
-                                        move || add_persist_path(&cfg, PersistScope::User, kind, &f),
+                                        move || {
+                                            add_persist_path(&cfg, PersistScope::User, kind, &f)
+                                        },
                                         cx,
                                     );
-                                })),
+                                },
+                            )),
                         )
                 }))
                 .into_any_element()
@@ -321,12 +331,8 @@ impl StrataApp {
             .child(drift_body);
 
         let sugg_body: AnyElement = if rep.suggestions.is_empty() {
-            empty_state(
-                "System Aligned",
-                "No recommended remediation actions.",
-                &t,
-            )
-            .into_any_element()
+            empty_state("System Aligned", "No recommended remediation actions.", &t)
+                .into_any_element()
         } else {
             div()
                 .flex()
@@ -343,7 +349,14 @@ impl StrataApp {
                             .items_center()
                             .gap(px(8.0))
                             .child(badge("TIP", BadgeTone::Info, &t))
-                            .child(div().flex_1().min_w(px(180.0)).text_size(px(12.0)).text_color(t.fg).child(s.clone())),
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(180.0))
+                                    .text_size(px(12.0))
+                                    .text_color(t.fg)
+                                    .child(s.clone()),
+                            ),
                     )
                 }))
                 .into_any_element()

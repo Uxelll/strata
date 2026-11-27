@@ -357,7 +357,10 @@ mod tests {
         let ok = IpcMessage::Ok {
             message: "Installed\nLine 2".into(),
         };
-        assert_eq!(decode_ipc_message(&encode_ipc_message(&ok), 0, ""), Some(ok));
+        assert_eq!(
+            decode_ipc_message(&encode_ipc_message(&ok), 0, ""),
+            Some(ok)
+        );
 
         let err = IpcMessage::Err {
             message: "Failed | detail\nmore".into(),

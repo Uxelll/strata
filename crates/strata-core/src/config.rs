@@ -150,7 +150,8 @@ impl AppConfig {
         if let Some(v) = &overrides.flake_dir {
             cfg.flake_dir.set(v.clone(), Origin::Override);
             if overrides.manifest_path.is_none() && !manifest_explicit {
-                cfg.manifest_path.set(v.join("manifest.json"), Origin::Override);
+                cfg.manifest_path
+                    .set(v.join("manifest.json"), Origin::Override);
             }
         }
         if let Some(v) = &overrides.manifest_path {
@@ -246,7 +247,10 @@ mod tests {
         let resolved = AppConfig::resolve_with_env(&overrides, &env_map).unwrap();
         assert_eq!(resolved.flake_dir.value, PathBuf::from("/from/env"));
         assert_eq!(resolved.flake_dir.origin, Origin::Env);
-        assert_eq!(resolved.manifest_path.value, PathBuf::from("/from/env/manifest.json"));
+        assert_eq!(
+            resolved.manifest_path.value,
+            PathBuf::from("/from/env/manifest.json")
+        );
         assert!(resolved.verbose.value);
         assert_eq!(resolved.verbose.origin, Origin::Env);
         assert!(resolved.dry_run.value);

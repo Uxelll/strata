@@ -154,10 +154,7 @@ pub fn is_valid_ssh_key(s: &str) -> bool {
     let Some((key_type, rest)) = s.split_once(' ') else {
         return false;
     };
-    let blob = rest
-        .split([' ', '\t'])
-        .next()
-        .unwrap_or("");
+    let blob = rest.split([' ', '\t']).next().unwrap_or("");
     let valid_type = matches!(
         key_type,
         "ssh-ed25519"
@@ -285,7 +282,9 @@ pub fn validate_manifest(doc: &JsonValue) -> Result<(), Vec<String>> {
     if let Some(h) = doc.get("hostname") {
         match h.as_str() {
             Some(s) if is_valid_hostname(s) => {}
-            _ => errors.push("hostname must match RFC 1123 lowercase format (e.g. 'strata')".into()),
+            _ => {
+                errors.push("hostname must match RFC 1123 lowercase format (e.g. 'strata')".into())
+            }
         }
     }
 
@@ -295,9 +294,8 @@ pub fn validate_manifest(doc: &JsonValue) -> Result<(), Vec<String>> {
             Some(s) if reserved_usernames().contains(&s) => {
                 errors.push(format!("username '{}' is a reserved system account", s));
             }
-            _ => errors.push(
-                "username must match ^[a-z_][a-z0-9_-]{0,30}$ and not be reserved".into(),
-            ),
+            _ => errors
+                .push("username must match ^[a-z_][a-z0-9_-]{0,30}$ and not be reserved".into()),
         }
     }
 
@@ -344,7 +342,12 @@ pub fn validate_manifest(doc: &JsonValue) -> Result<(), Vec<String>> {
         }
     }
     check_bool(doc, &["storage", "smartd"], "storage.smartd", &mut errors);
-    check_bool(doc, &["storage", "tpm2Unlock"], "storage.tpm2Unlock", &mut errors);
+    check_bool(
+        doc,
+        &["storage", "tpm2Unlock"],
+        "storage.tpm2Unlock",
+        &mut errors,
+    );
     check_bool(
         doc,
         &["storage", "btrfsAutoBalance"],
@@ -511,7 +514,12 @@ pub fn validate_manifest(doc: &JsonValue) -> Result<(), Vec<String>> {
         "hardware.thunderbolt",
         &mut errors,
     );
-    check_bool(doc, &["hardware", "sensors"], "hardware.sensors", &mut errors);
+    check_bool(
+        doc,
+        &["hardware", "sensors"],
+        "hardware.sensors",
+        &mut errors,
+    );
     if let Some(lim) = doc.get_path(&["hardware", "batteryChargeLimit"]) {
         if !lim.is_null() {
             check_int_range(
@@ -546,8 +554,18 @@ pub fn validate_manifest(doc: &JsonValue) -> Result<(), Vec<String>> {
         "security.allowedUdpPorts",
         &mut errors,
     );
-    check_bool(doc, &["security", "apparmor"], "security.apparmor", &mut errors);
-    check_bool(doc, &["security", "usbGuard"], "security.usbGuard", &mut errors);
+    check_bool(
+        doc,
+        &["security", "apparmor"],
+        "security.apparmor",
+        &mut errors,
+    );
+    check_bool(
+        doc,
+        &["security", "usbGuard"],
+        "security.usbGuard",
+        &mut errors,
+    );
     check_bool(doc, &["security", "fido2"], "security.fido2", &mut errors);
     check_bool(doc, &["security", "auditd"], "security.auditd", &mut errors);
     check_bool(
@@ -579,7 +597,8 @@ pub fn validate_manifest(doc: &JsonValue) -> Result<(), Vec<String>> {
                             }
                         }
                     } else {
-                        errors.push("extraUsers[].authorizedKeys must be an array of strings".into());
+                        errors
+                            .push("extraUsers[].authorizedKeys must be an array of strings".into());
                     }
                 }
             }
@@ -665,7 +684,10 @@ pub fn validate_manifest(doc: &JsonValue) -> Result<(), Vec<String>> {
                     }
                 }
             } else {
-                errors.push(format!("persistence.{} must be an array of strings", sys_field));
+                errors.push(format!(
+                    "persistence.{} must be an array of strings",
+                    sys_field
+                ));
             }
         }
     }
@@ -823,7 +845,9 @@ pub fn validate_manifest(doc: &JsonValue) -> Result<(), Vec<String>> {
             for p in ports {
                 match p.as_str() {
                     Some(s) if is_valid_port_spec(s) => {}
-                    _ => errors.push("network.qos.udpPorts contains an invalid port or range".into()),
+                    _ => {
+                        errors.push("network.qos.udpPorts contains an invalid port or range".into())
+                    }
                 }
             }
         } else {
@@ -843,7 +867,8 @@ pub fn validate_manifest(doc: &JsonValue) -> Result<(), Vec<String>> {
     if let Some(sc_max) = doc.get_path(&["performance", "shaderCacheMaxGiB"]) {
         match sc_max.as_i64() {
             Some(v) if (1..=64).contains(&v) => {}
-            _ => errors.push("performance.shaderCacheMaxGiB must be an integer between 1 and 64".into()),
+            _ => errors
+                .push("performance.shaderCacheMaxGiB must be an integer between 1 and 64".into()),
         }
     }
     check_bool(
@@ -1034,6 +1059,78 @@ pub fn validate_manifest(doc: &JsonValue) -> Result<(), Vec<String>> {
         }
     }
 
+    if let Some(res) = doc.get("resilience") {
+        if res.as_object().is_none() {
+            errors.push("resilience must be an object".into());
+        } else {
+            check_bool(
+                doc,
+                &["resilience", "enable"],
+                "resilience.enable",
+                &mut errors,
+            );
+            check_bool(
+                doc,
+                &["resilience", "configDriftCheck"],
+                "resilience.configDriftCheck",
+                &mut errors,
+            );
+            check_bool(
+                doc,
+                &["resilience", "incidentCorrelation"],
+                "resilience.incidentCorrelation",
+                &mut errors,
+            );
+            check_bool(
+                doc,
+                &["resilience", "hardwareTrends"],
+                "resilience.hardwareTrends",
+                &mut errors,
+            );
+            check_bool(
+                doc,
+                &["resilience", "postActivationVerify"],
+                "resilience.postActivationVerify",
+                &mut errors,
+            );
+            check_int_range(
+                doc,
+                &["resilience", "maxRpoHours"],
+                1,
+                720,
+                "resilience.maxRpoHours",
+                &mut errors,
+            );
+            check_int_range(
+                doc,
+                &["resilience", "minVerifiedSnapshots"],
+                1,
+                30,
+                "resilience.minVerifiedSnapshots",
+                &mut errors,
+            );
+            check_int_range(
+                doc,
+                &["resilience", "networkFlapThreshold"],
+                2,
+                20,
+                "resilience.networkFlapThreshold",
+                &mut errors,
+            );
+            if let Some(t) = doc.get_path(&["resilience", "offHostTarget"]) {
+                if !t.is_null() {
+                    match t.as_str() {
+                        Some(s) if crate::resilience::is_valid_off_host_target(s) => {}
+                        _ => errors.push(
+                            "resilience.offHostTarget must be null or a valid ssh://, btrfs://, s3://, /mnt/, /media/, or /run/media/ target without whitespace or shell metacharacters"
+                                .into(),
+                        ),
+                    }
+                }
+            }
+        }
+    }
+
     for kf in ["layout", "variant", "options"] {
         if let Some(val) = doc.get_path(&["keyboard", kf]) {
             match val.as_str() {
@@ -1075,7 +1172,9 @@ pub fn validate_manifest(doc: &JsonValue) -> Result<(), Vec<String>> {
                     .map(|s| !s.is_empty() && !s.contains(char::is_whitespace))
                     .unwrap_or(false);
                 if !out_ok {
-                    errors.push("desktop.monitors[].output must be a non-empty connector name".into());
+                    errors.push(
+                        "desktop.monitors[].output must be a non-empty connector name".into(),
+                    );
                 }
                 if let Some(vrr_val) = mon.get("vrr") {
                     if !matches!(vrr_val, JsonValue::Null) {
@@ -1297,8 +1396,12 @@ mod tests {
         )
         .unwrap();
         let errs = validate_manifest(&bad).unwrap_err();
-        assert!(errs.iter().any(|e| e.contains("/etc/shared") && e.contains("persistence.directories")));
-        assert!(errs.iter().any(|e| e.contains(".gtkrc-2.0") && e.contains("persistence.user.directories")));
+        assert!(errs
+            .iter()
+            .any(|e| e.contains("/etc/shared") && e.contains("persistence.directories")));
+        assert!(errs
+            .iter()
+            .any(|e| e.contains(".gtkrc-2.0") && e.contains("persistence.user.directories")));
     }
 
     #[test]
@@ -1353,9 +1456,15 @@ mod tests {
         assert!(!is_valid_port_spec("80-090"));
         assert!(is_valid_port_spec("80-443"));
 
-        assert!(!is_valid_ssh_key("  ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGb4 user@host"));
-        assert!(!is_valid_ssh_key("ssh-ed25519  AAAAC3NzaC1lZDI1NTE5AAAAIGb4 user@host"));
-        assert!(is_valid_ssh_key("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGb4 user@host"));
+        assert!(!is_valid_ssh_key(
+            "  ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGb4 user@host"
+        ));
+        assert!(!is_valid_ssh_key(
+            "ssh-ed25519  AAAAC3NzaC1lZDI1NTE5AAAAIGb4 user@host"
+        ));
+        assert!(is_valid_ssh_key(
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGb4 user@host"
+        ));
 
         let bad = JsonValue::parse(
             r#"{
@@ -1374,8 +1483,12 @@ mod tests {
         let errs = validate_manifest(&bad).unwrap_err();
         assert!(errs.iter().any(|e| e.contains("keyboard.layout")));
         assert!(errs.iter().any(|e| e.contains("monitors[].vrr")));
-        assert!(errs.iter().any(|e| e.contains("duplicate username 'alice'")));
-        assert!(errs.iter().any(|e| e.contains("extraUsers[].authorizedKeys")));
+        assert!(errs
+            .iter()
+            .any(|e| e.contains("duplicate username 'alice'")));
+        assert!(errs
+            .iter()
+            .any(|e| e.contains("extraUsers[].authorizedKeys")));
     }
 
     #[test]
@@ -1437,11 +1550,15 @@ mod tests {
         assert!(errs.iter().any(|e| e.contains("recovery.schedule")));
         assert!(errs.iter().any(|e| e.contains("recovery.retention")));
         assert!(errs.iter().any(|e| e.contains("recovery.minFreePercent")));
-        assert!(errs.iter().any(|e| e.contains("recovery.preRebuildSnapshot")));
+        assert!(errs
+            .iter()
+            .any(|e| e.contains("recovery.preRebuildSnapshot")));
         assert!(errs.iter().any(|e| e.contains("recovery.bootHealthCheck")));
         assert!(errs.iter().any(|e| e.contains("selfHeal.mode")));
         assert!(errs.iter().any(|e| e.contains("selfHeal.intervalSecs")));
         assert!(errs.iter().any(|e| e.contains("selfHeal.cooldownSecs")));
-        assert!(errs.iter().any(|e| e.contains("selfHeal.maxRetriesPerHour")));
+        assert!(errs
+            .iter()
+            .any(|e| e.contains("selfHeal.maxRetriesPerHour")));
     }
 }

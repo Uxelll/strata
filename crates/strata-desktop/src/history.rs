@@ -79,7 +79,10 @@ fn parse_records(raw: &str) -> Vec<OperationRecord> {
                 .unwrap_or("")
                 .to_string();
             let ok = item.get("ok").and_then(|v| v.as_bool()).unwrap_or(true);
-            let dry_run = item.get("dryRun").and_then(|v| v.as_bool()).unwrap_or(false);
+            let dry_run = item
+                .get("dryRun")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
             let summary = item
                 .get("summary")
                 .and_then(|v| v.as_str())
@@ -104,7 +107,10 @@ fn encode_records(records: &[OperationRecord]) -> String {
         .iter()
         .map(|r| {
             JsonValue::Object(vec![
-                ("timestampUtc".into(), JsonValue::String(r.timestamp_utc.clone())),
+                (
+                    "timestampUtc".into(),
+                    JsonValue::String(r.timestamp_utc.clone()),
+                ),
                 ("epochSecs".into(), JsonValue::Number(r.epoch_secs as f64)),
                 ("category".into(), JsonValue::String(r.category.clone())),
                 ("action".into(), JsonValue::String(r.action.clone())),
@@ -176,7 +182,15 @@ pub fn record_operation(
     summary: &str,
 ) {
     let path = resolve_history_path();
-    record_operation_at(path.as_deref(), category, action, target, ok, dry_run, summary);
+    record_operation_at(
+        path.as_deref(),
+        category,
+        action,
+        target,
+        ok,
+        dry_run,
+        summary,
+    );
 }
 
 pub fn load_history_at(path: Option<&Path>, limit: usize) -> Vec<OperationRecord> {

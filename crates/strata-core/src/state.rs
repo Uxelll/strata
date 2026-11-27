@@ -7,7 +7,9 @@ use crate::contract::{
     kernels, palettes, persistence_presets, profiles, recovery_schedules, schedulers, virt_types,
 };
 use crate::json::JsonValue;
-use crate::lock::{is_permission_denied, is_root, is_writable_path, run_priv_op, sha256_hex, FileLock};
+use crate::lock::{
+    is_permission_denied, is_root, is_writable_path, run_priv_op, sha256_hex, FileLock,
+};
 use crate::schema::{
     is_valid_pkg_attr, is_valid_port_spec, is_valid_rtt, is_valid_ssh_key,
     is_valid_system_persist_path, is_valid_user_persist_path, is_valid_username, normalize_to_v2,
@@ -41,7 +43,11 @@ impl fmt::Display for StateError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             StateError::Validation(errs) => {
-                write!(f, "Manifest validation failed:\n  - {}", errs.join("\n  - "))
+                write!(
+                    f,
+                    "Manifest validation failed:\n  - {}",
+                    errs.join("\n  - ")
+                )
             }
             StateError::Locked(msg) => write!(f, "Concurrency lock active: {}", msg),
             StateError::Io(msg) => write!(f, "{}", msg),
@@ -140,16 +146,16 @@ where
     };
 
     if !cfg.dry_run.value && can_write_manifest_directly(target) {
-        let _lock = FileLock::acquire_strict(&cfg.lock_file.value, true).map_err(StateError::Locked)?;
+        let _lock =
+            FileLock::acquire_strict(&cfg.lock_file.value, true).map_err(StateError::Locked)?;
         let mut doc = load_doc()?;
         mutate_fn(&mut doc)?;
         if let Err(errs) = validate_manifest(&doc) {
             return Err(StateError::Validation(errs));
         }
         let pretty = format!("{}\n", doc.to_string_pretty());
-        let backup_path = atomic_write_manifest_file(target, pretty.as_bytes()).map_err(|e| {
-            StateError::Io(format!("failed to write {}: {}", target.display(), e))
-        })?;
+        let backup_path = atomic_write_manifest_file(target, pretty.as_bytes())
+            .map_err(|e| StateError::Io(format!("failed to write {}: {}", target.display(), e)))?;
         return Ok(SaveOutcome {
             message: summary_msg.to_string(),
             dry_run: false,
@@ -196,7 +202,8 @@ pub fn save_manifest_atomic_cas(
 
     let target = &cfg.manifest_path.value;
     if can_write_manifest_directly(target) {
-        let _lock = FileLock::acquire_strict(&cfg.lock_file.value, true).map_err(StateError::Locked)?;
+        let _lock =
+            FileLock::acquire_strict(&cfg.lock_file.value, true).map_err(StateError::Locked)?;
         if let Some(exp) = expected_hash {
             let cur = manifest_disk_hash(target)?;
             if cur != exp {
@@ -258,7 +265,10 @@ pub fn atomic_write_manifest_file(target: &Path, content: &[u8]) -> io::Result<O
         if meta.file_type().is_symlink() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                format!("refusing to write manifest through symlink {}", target.display()),
+                format!(
+                    "refusing to write manifest through symlink {}",
+                    target.display()
+                ),
             ));
         }
     }
@@ -503,7 +513,11 @@ pub fn add_packages(cfg: &AppConfig, pkgs: &[String]) -> Result<SaveOutcome, Sta
         },
     )?;
 
-    let prefix = if out.dry_run { "[Simulation Mode] " } else { "" };
+    let prefix = if out.dry_run {
+        "[Simulation Mode] "
+    } else {
+        ""
+    };
     if added.is_empty() && already > 0 {
         out.message = format!(
             "{}All {} specified package(s) are already declared in extraPackages.",
@@ -558,11 +572,21 @@ pub fn remove_packages(cfg: &AppConfig, pkgs: &[String]) -> Result<SaveOutcome, 
             Ok(())
         },
     )?;
-    let prefix = if out.dry_run { "[Simulation Mode] " } else { "" };
+    let prefix = if out.dry_run {
+        "[Simulation Mode] "
+    } else {
+        ""
+    };
     if removed_count == 0 {
-        out.message = format!("{}No matching declared packages were found to remove.", prefix);
+        out.message = format!(
+            "{}No matching declared packages were found to remove.",
+            prefix
+        );
     } else if cleaned.len() > 3 {
-        out.message = format!("{}Removed {} package(s) from extraPackages.", prefix, removed_count);
+        out.message = format!(
+            "{}Removed {} package(s) from extraPackages.",
+            prefix, removed_count
+        );
     }
     Ok(out)
 }
@@ -576,7 +600,11 @@ pub fn clear_packages(cfg: &AppConfig) -> Result<SaveOutcome, StateError> {
         Ok(())
     })?;
     if prev_count > 0 {
-        let prefix = if out.dry_run { "[Simulation Mode] " } else { "" };
+        let prefix = if out.dry_run {
+            "[Simulation Mode] "
+        } else {
+            ""
+        };
         out.message = format!(
             "{}Cleared {} declared package(s) from extraPackages.",
             prefix, prev_count
@@ -600,8 +628,15 @@ pub fn sort_packages(cfg: &AppConfig) -> Result<SaveOutcome, StateError> {
         doc.set("extraPackages", json_arr);
         Ok(())
     })?;
-    let prefix = if out.dry_run { "[Simulation Mode] " } else { "" };
-    out.message = format!("{}Sorted {} package(s) alphabetically in manifest.json.", prefix, count);
+    let prefix = if out.dry_run {
+        "[Simulation Mode] "
+    } else {
+        ""
+    };
+    out.message = format!(
+        "{}Sorted {} package(s) alphabetically in manifest.json.",
+        prefix, count
+    );
     Ok(out)
 }
 
@@ -907,19 +942,15 @@ pub fn remove_persist_path(
         (PersistScope::User, PersistKind::File) => vec!["persistence", "user", "files"],
     };
 
-    mutate_manifest(
-        cfg,
-        &format!("Removed persistent path '{}'", path),
-        |doc| {
-            let mut list = doc.get_string_list(&key_path);
-            list.retain(|x| x != path);
-            doc.set_path(
-                &key_path,
-                JsonValue::Array(list.into_iter().map(JsonValue::String).collect()),
-            );
-            Ok(())
-        },
-    )
+    mutate_manifest(cfg, &format!("Removed persistent path '{}'", path), |doc| {
+        let mut list = doc.get_string_list(&key_path);
+        list.retain(|x| x != path);
+        doc.set_path(
+            &key_path,
+            JsonValue::Array(list.into_iter().map(JsonValue::String).collect()),
+        );
+        Ok(())
+    })
 }
 
 // ── Features ────────────────────────────────────────────────────────────────
@@ -1234,22 +1265,74 @@ pub fn compare_profiles(doc: &JsonValue, target_profile: &str) -> Vec<ProfileCom
     let yn = |b: bool| if b { "Enabled" } else { "Disabled" }.to_string();
 
     let rows = [
-        ("Hardware Profile", cur.title.to_string(), tgt.title.to_string()),
+        (
+            "Hardware Profile",
+            cur.title.to_string(),
+            tgt.title.to_string(),
+        ),
         (
             "Desktop Environment",
-            if cur.desktop_enabled { "KDE Plasma 6 Wayland".into() } else { "Headless (No GUI)".into() },
-            if tgt.desktop_enabled { "KDE Plasma 6 Wayland".into() } else { "Headless (No GUI)".into() },
+            if cur.desktop_enabled {
+                "KDE Plasma 6 Wayland".into()
+            } else {
+                "Headless (No GUI)".into()
+            },
+            if tgt.desktop_enabled {
+                "KDE Plasma 6 Wayland".into()
+            } else {
+                "Headless (No GUI)".into()
+            },
         ),
-        ("sched_ext Scheduler", cur.scheduler.to_string(), tgt.scheduler.to_string()),
-        ("Performance Tuning", yn(cur.default_tuning), yn(tgt.default_tuning)),
-        ("Power Profile", cur.power_policy.to_string(), tgt.power_policy.to_string()),
-        ("PipeWire Audio", cur.default_audio.to_string(), tgt.default_audio.to_string()),
-        ("Nix Daemon Isolation", yn(cur.default_nix_iso), yn(tgt.default_nix_iso)),
-        ("Wi-Fi MAC Randomization", yn(cur.default_mac_rand), yn(tgt.default_mac_rand)),
-        ("Intel Thermald", yn(cur.default_thermald), yn(tgt.default_thermald)),
-        ("IRQ Balance", yn(cur.default_irqbalance), yn(tgt.default_irqbalance)),
-        ("Default Gaming Feature", yn(cur.default_gaming), yn(tgt.default_gaming)),
-        ("Recommended Persistence", cur.recommended_persistence.to_string(), tgt.recommended_persistence.to_string()),
+        (
+            "sched_ext Scheduler",
+            cur.scheduler.to_string(),
+            tgt.scheduler.to_string(),
+        ),
+        (
+            "Performance Tuning",
+            yn(cur.default_tuning),
+            yn(tgt.default_tuning),
+        ),
+        (
+            "Power Profile",
+            cur.power_policy.to_string(),
+            tgt.power_policy.to_string(),
+        ),
+        (
+            "PipeWire Audio",
+            cur.default_audio.to_string(),
+            tgt.default_audio.to_string(),
+        ),
+        (
+            "Nix Daemon Isolation",
+            yn(cur.default_nix_iso),
+            yn(tgt.default_nix_iso),
+        ),
+        (
+            "Wi-Fi MAC Randomization",
+            yn(cur.default_mac_rand),
+            yn(tgt.default_mac_rand),
+        ),
+        (
+            "Intel Thermald",
+            yn(cur.default_thermald),
+            yn(tgt.default_thermald),
+        ),
+        (
+            "IRQ Balance",
+            yn(cur.default_irqbalance),
+            yn(tgt.default_irqbalance),
+        ),
+        (
+            "Default Gaming Feature",
+            yn(cur.default_gaming),
+            yn(tgt.default_gaming),
+        ),
+        (
+            "Recommended Persistence",
+            cur.recommended_persistence.to_string(),
+            tgt.recommended_persistence.to_string(),
+        ),
     ];
 
     rows.into_iter()
@@ -1290,7 +1373,10 @@ pub fn export_profile_bundle_to_file(cfg: &AppConfig, path: &Path) -> Result<Str
     }
     fs::write(path, content.as_bytes())
         .map_err(|e| format!("failed to write {}: {}", path.display(), e))?;
-    Ok(format!("Exported profile & feature preset to {}", path.display()))
+    Ok(format!(
+        "Exported profile & feature preset to {}",
+        path.display()
+    ))
 }
 
 pub fn import_profile_bundle_from_file(
@@ -1302,11 +1388,15 @@ pub fn import_profile_bundle_from_file(
     let imported = JsonValue::parse(&raw)
         .map_err(|e| StateError::InvalidInput(format!("Invalid preset JSON: {}", e)))?;
     if !imported.is_object() {
-        return Err(StateError::InvalidInput("Preset root must be a JSON object.".into()));
+        return Err(StateError::InvalidInput(
+            "Preset root must be a JSON object.".into(),
+        ));
     }
     if let Some(p) = imported.get("profile") {
         let Some(ps) = p.as_str() else {
-            return Err(StateError::InvalidInput("preset.profile must be a string.".into()));
+            return Err(StateError::InvalidInput(
+                "preset.profile must be a string.".into(),
+            ));
         };
         if !profiles().contains(&ps) {
             return Err(StateError::InvalidInput(format!(
@@ -1318,14 +1408,22 @@ pub fn import_profile_bundle_from_file(
     }
     if let Some(feat_obj) = imported.get("features") {
         let Some(entries) = feat_obj.as_object() else {
-            return Err(StateError::InvalidInput("preset.features must be an object.".into()));
+            return Err(StateError::InvalidInput(
+                "preset.features must be an object.".into(),
+            ));
         };
         for (k, v) in entries {
             if !features().contains(&k.as_str()) {
-                return Err(StateError::InvalidInput(format!("unknown feature '{}' in preset", k)));
+                return Err(StateError::InvalidInput(format!(
+                    "unknown feature '{}' in preset",
+                    k
+                )));
             }
             if v.as_bool().is_none() {
-                return Err(StateError::InvalidInput(format!("features.{} must be boolean", k)));
+                return Err(StateError::InvalidInput(format!(
+                    "features.{} must be boolean",
+                    k
+                )));
             }
         }
     }
@@ -1873,7 +1971,8 @@ pub fn set_monitor(cfg: &AppConfig, mon: MonitorConfig) -> Result<SaveOutcome, S
                 .and_then(|v| v.as_array())
                 .cloned()
                 .unwrap_or_default();
-            monitors.retain(|m| m.get("output").and_then(|v| v.as_str()) != Some(output_name.as_str()));
+            monitors
+                .retain(|m| m.get("output").and_then(|v| v.as_str()) != Some(output_name.as_str()));
             monitors.push(entry);
             doc.set_path(&["desktop", "monitors"], JsonValue::Array(monitors));
             Ok(())
@@ -2363,6 +2462,127 @@ pub fn update_orchestration_policy(
     )
 }
 
+pub fn get_resilience_policy(doc: &JsonValue) -> crate::resilience::ResiliencePolicy {
+    crate::resilience::ResiliencePolicy {
+        enable: doc
+            .get_path(&["resilience", "enable"])
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true),
+        config_drift_check: doc
+            .get_path(&["resilience", "configDriftCheck"])
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true),
+        incident_correlation: doc
+            .get_path(&["resilience", "incidentCorrelation"])
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true),
+        hardware_trends: doc
+            .get_path(&["resilience", "hardwareTrends"])
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true),
+        post_activation_verify: doc
+            .get_path(&["resilience", "postActivationVerify"])
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true),
+        max_rpo_hours: doc
+            .get_path(&["resilience", "maxRpoHours"])
+            .and_then(|v| v.as_i64())
+            .unwrap_or(36),
+        min_verified_snapshots: doc
+            .get_path(&["resilience", "minVerifiedSnapshots"])
+            .and_then(|v| v.as_i64())
+            .unwrap_or(1),
+        network_flap_threshold: doc
+            .get_path(&["resilience", "networkFlapThreshold"])
+            .and_then(|v| v.as_i64())
+            .unwrap_or(3),
+        off_host_target: doc
+            .get_path(&["resilience", "offHostTarget"])
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
+            .map(str::to_string),
+    }
+}
+
+pub fn update_resilience_policy(
+    cfg: &AppConfig,
+    pol: &crate::resilience::ResiliencePolicy,
+) -> Result<SaveOutcome, StateError> {
+    if !(1..=720).contains(&pol.max_rpo_hours) {
+        return Err(StateError::InvalidInput(
+            "resilience.maxRpoHours must be between 1 and 720".into(),
+        ));
+    }
+    if !(1..=30).contains(&pol.min_verified_snapshots) {
+        return Err(StateError::InvalidInput(
+            "resilience.minVerifiedSnapshots must be between 1 and 30".into(),
+        ));
+    }
+    if !(2..=20).contains(&pol.network_flap_threshold) {
+        return Err(StateError::InvalidInput(
+            "resilience.networkFlapThreshold must be between 2 and 20".into(),
+        ));
+    }
+    if let Some(ref target) = pol.off_host_target {
+        if !target.trim().is_empty() && !crate::resilience::is_valid_off_host_target(target) {
+            return Err(StateError::InvalidInput(
+                "resilience.offHostTarget must be a valid ssh://, btrfs://, s3://, or /mnt/ target without unsafe characters"
+                    .into(),
+            ));
+        }
+    }
+    mutate_manifest(
+        cfg,
+        &format!(
+            "Updated predictive resilience policy (enable={}, drift={}, incidents={}, rpo={}h, postVerify={})",
+            pol.enable,
+            pol.config_drift_check,
+            pol.incident_correlation,
+            pol.max_rpo_hours,
+            pol.post_activation_verify
+        ),
+        |doc| {
+            doc.set_path(&["resilience", "enable"], JsonValue::Bool(pol.enable));
+            doc.set_path(
+                &["resilience", "configDriftCheck"],
+                JsonValue::Bool(pol.config_drift_check),
+            );
+            doc.set_path(
+                &["resilience", "incidentCorrelation"],
+                JsonValue::Bool(pol.incident_correlation),
+            );
+            doc.set_path(
+                &["resilience", "hardwareTrends"],
+                JsonValue::Bool(pol.hardware_trends),
+            );
+            doc.set_path(
+                &["resilience", "postActivationVerify"],
+                JsonValue::Bool(pol.post_activation_verify),
+            );
+            doc.set_path(
+                &["resilience", "maxRpoHours"],
+                JsonValue::Number(pol.max_rpo_hours as f64),
+            );
+            doc.set_path(
+                &["resilience", "minVerifiedSnapshots"],
+                JsonValue::Number(pol.min_verified_snapshots as f64),
+            );
+            doc.set_path(
+                &["resilience", "networkFlapThreshold"],
+                JsonValue::Number(pol.network_flap_threshold as f64),
+            );
+            doc.set_path(
+                &["resilience", "offHostTarget"],
+                match &pol.off_host_target {
+                    Some(t) if !t.trim().is_empty() => JsonValue::String(t.trim().to_string()),
+                    _ => JsonValue::Null,
+                },
+            );
+            Ok(())
+        },
+    )
+}
+
 // ── Setup, Hardware, Storage, Network, Performance & Raw Manifest Studio ────
 
 #[derive(Clone, Debug)]
@@ -2681,7 +2901,10 @@ pub fn extract_setup_spec(doc: &JsonValue) -> SystemSetupSpec {
     }
 }
 
-pub fn apply_setup_spec(cfg: &AppConfig, spec: &SystemSetupSpec) -> Result<SaveOutcome, StateError> {
+pub fn apply_setup_spec(
+    cfg: &AppConfig,
+    spec: &SystemSetupSpec,
+) -> Result<SaveOutcome, StateError> {
     if !profiles().contains(&spec.profile.as_str()) {
         return Err(StateError::InvalidInput(format!(
             "invalid profile '{}'",
@@ -2838,12 +3061,21 @@ pub fn apply_setup_spec(cfg: &AppConfig, spec: &SystemSetupSpec) -> Result<SaveO
                 JsonValue::String(spec.keyboard_options.trim().into()),
             );
 
-            doc.set_path(&["theme", "palette"], JsonValue::String(spec.palette.clone()));
+            doc.set_path(
+                &["theme", "palette"],
+                JsonValue::String(spec.palette.clone()),
+            );
 
-            doc.set_path(&["storage", "disk"], JsonValue::String(spec.disk.trim().into()));
+            doc.set_path(
+                &["storage", "disk"],
+                JsonValue::String(spec.disk.trim().into()),
+            );
             doc.set_path(&["storage", "encryption"], JsonValue::Bool(spec.encryption));
             doc.set_path(&["storage", "smartd"], JsonValue::Bool(spec.smartd));
-            doc.set_path(&["storage", "tpm2Unlock"], JsonValue::Bool(spec.tpm2_unlock));
+            doc.set_path(
+                &["storage", "tpm2Unlock"],
+                JsonValue::Bool(spec.tpm2_unlock),
+            );
             doc.set_path(
                 &["storage", "tmpfsRootSize"],
                 JsonValue::String(spec.tmpfs_root_size.trim().into()),
@@ -2900,9 +3132,15 @@ pub fn apply_setup_spec(cfg: &AppConfig, spec: &SystemSetupSpec) -> Result<SaveO
                 &["hardware", "virtualization"],
                 JsonValue::String(spec.virtualization.clone()),
             );
-            doc.set_path(&["hardware", "kernel"], JsonValue::String(spec.kernel.clone()));
+            doc.set_path(
+                &["hardware", "kernel"],
+                JsonValue::String(spec.kernel.clone()),
+            );
             doc.set_path(&["hardware", "fwupd"], JsonValue::Bool(spec.fwupd));
-            doc.set_path(&["hardware", "thunderbolt"], JsonValue::Bool(spec.thunderbolt));
+            doc.set_path(
+                &["hardware", "thunderbolt"],
+                JsonValue::Bool(spec.thunderbolt),
+            );
             doc.set_path(&["hardware", "sensors"], JsonValue::Bool(spec.sensors));
             doc.set_path(
                 &["hardware", "batteryChargeLimit"],
@@ -2917,7 +3155,10 @@ pub fn apply_setup_spec(cfg: &AppConfig, spec: &SystemSetupSpec) -> Result<SaveO
                 &["network", "dnsOverTls"],
                 JsonValue::String(spec.dns_over_tls.clone()),
             );
-            doc.set_path(&["network", "dnssec"], JsonValue::String(spec.dnssec.clone()));
+            doc.set_path(
+                &["network", "dnssec"],
+                JsonValue::String(spec.dnssec.clone()),
+            );
             doc.set_path(&["network", "mdns"], JsonValue::Bool(spec.mdns));
             doc.set_path(
                 &["network", "macRandomization"],
@@ -2930,7 +3171,10 @@ pub fn apply_setup_spec(cfg: &AppConfig, spec: &SystemSetupSpec) -> Result<SaveO
                 &["network", "tcpMtuProbing"],
                 JsonValue::Bool(spec.tcp_mtu_probing),
             );
-            doc.set_path(&["network", "sqm", "enable"], JsonValue::Bool(spec.sqm_enable));
+            doc.set_path(
+                &["network", "sqm", "enable"],
+                JsonValue::Bool(spec.sqm_enable),
+            );
             doc.set_path(
                 &["network", "sqm", "uploadMbit"],
                 JsonValue::Number(spec.sqm_upload_mbit as f64),
@@ -2943,7 +3187,10 @@ pub fn apply_setup_spec(cfg: &AppConfig, spec: &SystemSetupSpec) -> Result<SaveO
                 &["network", "sqm", "rtt"],
                 JsonValue::String(spec.sqm_rtt.trim().into()),
             );
-            doc.set_path(&["network", "qos", "enable"], JsonValue::Bool(spec.qos_enable));
+            doc.set_path(
+                &["network", "qos", "enable"],
+                JsonValue::Bool(spec.qos_enable),
+            );
             doc.set_path(
                 &["network", "qos", "dscp"],
                 JsonValue::String(spec.qos_dscp.clone()),
@@ -2962,7 +3209,10 @@ pub fn apply_setup_spec(cfg: &AppConfig, spec: &SystemSetupSpec) -> Result<SaveO
                 ),
             );
 
-            doc.set_path(&["performance", "tuning"], JsonValue::Bool(spec.perf_tuning));
+            doc.set_path(
+                &["performance", "tuning"],
+                JsonValue::Bool(spec.perf_tuning),
+            );
             doc.set_path(
                 &["performance", "scheduler"],
                 JsonValue::String(spec.perf_scheduler.clone()),
@@ -3073,7 +3323,9 @@ pub fn upsert_extra_user(
 pub fn remove_extra_user(cfg: &AppConfig, raw_username: &str) -> Result<SaveOutcome, StateError> {
     let user = raw_username.trim();
     if user.is_empty() {
-        return Err(StateError::InvalidInput("Specify a username to remove.".into()));
+        return Err(StateError::InvalidInput(
+            "Specify a username to remove.".into(),
+        ));
     }
     mutate_manifest(cfg, &format!("Removed extra user '{}'", user), |doc| {
         let mut users: Vec<JsonValue> = doc
@@ -3154,7 +3406,8 @@ mod tests {
     use std::env;
 
     fn test_cfg(name: &str) -> (PathBuf, AppConfig) {
-        let dir = env::temp_dir().join(format!("strata-state-test-{}-{}", name, std::process::id()));
+        let dir =
+            env::temp_dir().join(format!("strata-state-test-{}-{}", name, std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let overrides = ConfigOverrides {
@@ -3277,11 +3530,15 @@ mod tests {
         set_performance_tuning(&cfg, true, "scx_bpfland", 8).unwrap();
         let updated = load_manifest(&cfg.manifest_path.value).unwrap();
         assert_eq!(
-            updated.get_path(&["performance", "tuning"]).and_then(|v| v.as_bool()),
+            updated
+                .get_path(&["performance", "tuning"])
+                .and_then(|v| v.as_bool()),
             Some(true)
         );
         assert_eq!(
-            updated.get_path(&["performance", "scheduler"]).and_then(|v| v.as_str()),
+            updated
+                .get_path(&["performance", "scheduler"])
+                .and_then(|v| v.as_str()),
             Some("scx_bpfland")
         );
         assert_eq!(
@@ -3376,18 +3633,32 @@ mod tests {
         let (dir, cfg) = test_cfg("persist-kind");
         let user_persist = cfg.persist_root.value.join("homes/user");
         fs::create_dir_all(user_persist.join("MyFolder")).unwrap();
-        fs::write(user_persist.join(".test-gtkrc"), b"gtk-theme-name=\"Breeze-Dark\"\n").unwrap();
+        fs::write(
+            user_persist.join(".test-gtkrc"),
+            b"gtk-theme-name=\"Breeze-Dark\"\n",
+        )
+        .unwrap();
         let sys_persist = cfg.persist_root.value.join("etc");
         fs::create_dir_all(&sys_persist).unwrap();
         fs::write(sys_persist.join("test-token"), b"abc\n").unwrap();
 
         // 1. Reject adding an existing regular file as a Directory
         assert!(matches!(
-            add_persist_path(&cfg, PersistScope::User, PersistKind::Directory, ".test-gtkrc"),
+            add_persist_path(
+                &cfg,
+                PersistScope::User,
+                PersistKind::Directory,
+                ".test-gtkrc"
+            ),
             Err(StateError::InvalidInput(_))
         ));
         assert!(matches!(
-            add_persist_path(&cfg, PersistScope::System, PersistKind::Directory, "/etc/test-token"),
+            add_persist_path(
+                &cfg,
+                PersistScope::System,
+                PersistKind::Directory,
+                "/etc/test-token"
+            ),
             Err(StateError::InvalidInput(_))
         ));
 
@@ -3400,7 +3671,12 @@ mod tests {
         // 3. Adding with matching kind succeeds, and adding same path to opposite list is rejected
         add_persist_path(&cfg, PersistScope::User, PersistKind::File, ".test-gtkrc").unwrap();
         assert!(matches!(
-            add_persist_path(&cfg, PersistScope::User, PersistKind::Directory, ".test-gtkrc"),
+            add_persist_path(
+                &cfg,
+                PersistScope::User,
+                PersistKind::Directory,
+                ".test-gtkrc"
+            ),
             Err(StateError::InvalidInput(_))
         ));
 
@@ -3428,7 +3704,12 @@ mod tests {
             Err(StateError::InvalidInput(_))
         ));
         assert!(matches!(
-            add_persist_path(&cfg, PersistScope::System, PersistKind::Directory, "/etc/machine-id"),
+            add_persist_path(
+                &cfg,
+                PersistScope::System,
+                PersistKind::Directory,
+                "/etc/machine-id"
+            ),
             Err(StateError::InvalidInput(_))
         ));
         std::env::remove_var("STRATA_PERSISTENCE_JSON");
@@ -3447,7 +3728,12 @@ mod tests {
         let doc = load_manifest(&cfg.manifest_path.value).unwrap();
         let fl = list_features(&doc);
         assert_eq!(fl.len(), 9);
-        assert!(fl.iter().find(|f| f.name == "virtualization").unwrap().enabled);
+        assert!(
+            fl.iter()
+                .find(|f| f.name == "virtualization")
+                .unwrap()
+                .enabled
+        );
         assert!(fl.iter().find(|f| f.name == "scanning").unwrap().enabled);
         assert!(fl.iter().find(|f| f.name == "nixLd").unwrap().enabled);
 
@@ -3564,13 +3850,7 @@ mod tests {
             Err(StateError::InvalidInput(_))
         ));
         assert!(matches!(
-            update_security_spec(
-                &cfg,
-                &SecurityPolicySpec {
-                    ssh_port: 0,
-                    ..sec
-                }
-            ),
+            update_security_spec(&cfg, &SecurityPolicySpec { ssh_port: 0, ..sec }),
             Err(StateError::InvalidInput(_))
         ));
 
@@ -3610,20 +3890,22 @@ mod tests {
     #[test]
     fn test_package_list_parsing_sorting_clearing_and_import_export() {
         assert_eq!(
-            parse_package_input("tmux, jq; htop\n# full comment line\nbat # inline comment\ntmux\n"),
+            parse_package_input(
+                "tmux, jq; htop\n# full comment line\nbat # inline comment\ntmux\n"
+            ),
             vec!["tmux", "jq", "htop", "bat"]
         );
 
-        let txt_pkgs = parse_package_list_file("# header\ntmux\nkdePackages.okular, bat; jq\n").unwrap();
+        let txt_pkgs =
+            parse_package_list_file("# header\ntmux\nkdePackages.okular, bat; jq\n").unwrap();
         assert_eq!(txt_pkgs, vec!["tmux", "kdePackages.okular", "bat", "jq"]);
 
         let arr_pkgs = parse_package_list_file(r#"["zoxide", "tmux", "zoxide"]"#).unwrap();
         assert_eq!(arr_pkgs, vec!["zoxide", "tmux"]);
 
-        let manifest_pkgs = parse_package_list_file(
-            r#"{"schemaVersion":2,"extraPackages":["eza","starship"]}"#,
-        )
-        .unwrap();
+        let manifest_pkgs =
+            parse_package_list_file(r#"{"schemaVersion":2,"extraPackages":["eza","starship"]}"#)
+                .unwrap();
         assert_eq!(manifest_pkgs, vec!["eza", "starship"]);
 
         assert!(matches!(
@@ -3639,12 +3921,19 @@ mod tests {
             Err(StateError::InvalidInput(_))
         ));
 
-        let exported_txt = format_package_list_export(&["tmux".into(), "bat".into(), "tmux".into()], false);
+        let exported_txt =
+            format_package_list_export(&["tmux".into(), "bat".into(), "tmux".into()], false);
         assert!(exported_txt.starts_with("# StrataOS"));
-        assert_eq!(parse_package_list_file(&exported_txt).unwrap(), vec!["bat", "tmux"]);
+        assert_eq!(
+            parse_package_list_file(&exported_txt).unwrap(),
+            vec!["bat", "tmux"]
+        );
 
         let exported_json = format_package_list_export(&["tmux".into(), "bat".into()], true);
-        assert_eq!(parse_package_list_file(&exported_json).unwrap(), vec!["bat", "tmux"]);
+        assert_eq!(
+            parse_package_list_file(&exported_json).unwrap(),
+            vec!["bat", "tmux"]
+        );
 
         let (dir, mut cfg) = test_cfg("pkg-workbench");
         add_packages(&cfg, &["zoxide".into(), "bat".into(), "htop".into()]).unwrap();
@@ -3694,8 +3983,12 @@ mod tests {
 
         // Profile comparison & feature overrides
         let cmp = compare_profiles(&doc, "server");
-        assert!(cmp.iter().any(|c| c.setting == "Desktop Environment" && c.changed));
-        assert!(cmp.iter().any(|c| c.setting == "sched_ext Scheduler" && c.changed));
+        assert!(cmp
+            .iter()
+            .any(|c| c.setting == "Desktop Environment" && c.changed));
+        assert!(cmp
+            .iter()
+            .any(|c| c.setting == "sched_ext Scheduler" && c.changed));
 
         set_feature(&cfg, "containers", true).unwrap();
         let fl = list_features(&load_manifest(&cfg.manifest_path.value).unwrap());
@@ -3716,8 +4009,16 @@ mod tests {
         set_feature(&cfg, "nixLd", false).unwrap();
         import_profile_bundle_from_file(&cfg, &bundle_path).unwrap();
         let restored = load_manifest(&cfg.manifest_path.value).unwrap();
-        assert_eq!(restored.get("profile").and_then(|v| v.as_str()), Some("workstation"));
-        assert_eq!(restored.get_path(&["features", "nixLd"]).and_then(|v| v.as_bool()), Some(true));
+        assert_eq!(
+            restored.get("profile").and_then(|v| v.as_str()),
+            Some("workstation")
+        );
+        assert_eq!(
+            restored
+                .get_path(&["features", "nixLd"])
+                .and_then(|v| v.as_bool()),
+            Some(true)
+        );
 
         // extraUsers CRUD + primary collision guard
         upsert_extra_user(&cfg, "bob", true).unwrap();

@@ -1,8 +1,8 @@
 //! Workspace 8: Display, Hardware Topology & Wayland Monitors (`display`).
 
 use super::design_system::{
-    badge, btn, btn_click, code_pill, empty_state, kv_row, list_row, number_stepper,
-    page_header, panel, section_header, split_two_col, toggle_switch, BadgeTone, BtnVariant,
+    badge, btn, btn_click, code_pill, empty_state, kv_row, list_row, number_stepper, page_header,
+    panel, section_header, split_two_col, toggle_switch, BadgeTone, BtnVariant,
 };
 use super::state::ConfirmAction;
 use super::StrataApp;
@@ -48,7 +48,11 @@ impl StrataApp {
                 btn(
                     format!("dsp-mp-{}", mp),
                     mp,
-                    if active { BtnVariant::ChipActive } else { BtnVariant::ChipIdle },
+                    if active {
+                        BtnVariant::ChipActive
+                    } else {
+                        BtnVariant::ChipIdle
+                    },
                     false,
                     &t,
                 )
@@ -70,7 +74,11 @@ impl StrataApp {
                 btn(
                     format!("dsp-ap-{}", ap),
                     ap,
-                    if active { BtnVariant::ChipActive } else { BtnVariant::ChipIdle },
+                    if active {
+                        BtnVariant::ChipActive
+                    } else {
+                        BtnVariant::ChipIdle
+                    },
                     false,
                     &t,
                 )
@@ -188,14 +196,24 @@ impl StrataApp {
                                         .items_center()
                                         .gap(px(8.0))
                                         .child(code_pill(m.output.clone(), &t))
-                                        .child(div().text_size(px(12.5)).text_color(t.fg).child(m.mode.clone())),
+                                        .child(
+                                            div()
+                                                .text_size(px(12.5))
+                                                .text_color(t.fg)
+                                                .child(m.mode.clone()),
+                                        ),
                                 )
-                                .child(div().w_full().min_w_0().text_size(px(11.5)).text_color(t.fg_muted).child(
-                                    format!(
-                                        "pos={} · scale={} · vrr={} · rot={}",
-                                        m.position, m.scale, m.vrr, m.rotation
-                                    ),
-                                )),
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .min_w_0()
+                                        .text_size(px(11.5))
+                                        .text_color(t.fg_muted)
+                                        .child(format!(
+                                            "pos={} · scale={} · vrr={} · rot={}",
+                                            m.position, m.scale, m.vrr, m.rotation
+                                        )),
+                                ),
                         )
                         .child(
                             div()
@@ -205,8 +223,15 @@ impl StrataApp {
                                 .flex_wrap()
                                 .gap(px(6.0))
                                 .child(
-                                    btn(format!("dsp-ed-{}", ix), "Edit", BtnVariant::Tonal, false, &t)
-                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                    btn(
+                                        format!("dsp-ed-{}", ix),
+                                        "Edit",
+                                        BtnVariant::Tonal,
+                                        false,
+                                        &t,
+                                    )
+                                    .on_click(cx.listener(
+                                        move |this, _, _, cx| {
                                             this.display.out_input.update(cx, |i, cx| {
                                                 i.set_text(m_edit.output.clone(), cx)
                                             });
@@ -222,11 +247,19 @@ impl StrataApp {
                                             this.display.vrr = m_edit.vrr.clone();
                                             this.display.rotation = m_edit.rotation.clone();
                                             cx.notify();
-                                        })),
+                                        },
+                                    )),
                                 )
                                 .child(
-                                    btn(format!("dsp-rm-{}", ix), "Remove", BtnVariant::Danger, false, &t)
-                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                    btn(
+                                        format!("dsp-rm-{}", ix),
+                                        "Remove",
+                                        BtnVariant::Danger,
+                                        false,
+                                        &t,
+                                    )
+                                    .on_click(cx.listener(
+                                        move |this, _, _, cx| {
                                             let cfg = this.cfg.clone();
                                             let o = out_rm.clone();
                                             this.run_save(
@@ -234,7 +267,8 @@ impl StrataApp {
                                                 move || remove_monitor(&cfg, &o),
                                                 cx,
                                             );
-                                        })),
+                                        },
+                                    )),
                                 ),
                         )
                 }))
@@ -270,7 +304,14 @@ impl StrataApp {
             ))
             .child(mons_body);
 
-        let left_col = div().w_full().min_w_0().flex().flex_col().gap(px(14.0)).child(prefs_panel).child(list_panel);
+        let left_col = div()
+            .w_full()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(14.0))
+            .child(prefs_panel)
+            .child(list_panel);
 
         // Right Column: Detected Kernel DRM Connectors + Monitor Output Editor
         let det_body: AnyElement = if self.display.detected_outputs.is_empty() {
@@ -282,47 +323,70 @@ impl StrataApp {
                 .flex()
                 .flex_col()
                 .gap(px(6.0))
-                .children(self.display.detected_outputs.iter().enumerate().map(|(ix, d)| {
-                    let conn = d.connector.clone();
-                    let mode_str = d
-                        .modes
-                        .first()
-                        .cloned()
-                        .unwrap_or_else(|| "preferred".into());
-                    let ms_pick = mode_str.clone();
-                    list_row(&t)
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w(px(180.0))
-                                .flex()
-                                .flex_row()
-                                .flex_wrap()
-                                .items_center()
-                                .gap(px(8.0))
-                                .child(code_pill(d.connector.clone(), &t))
-                                .child(badge(
-                                    if d.connected { "CONNECTED" } else { "OFFLINE" },
-                                    if d.connected { BadgeTone::Ok } else { BadgeTone::Muted },
-                                    &t,
-                                ))
-                                .child(div().text_size(px(11.5)).text_color(t.fg_muted).child(mode_str)),
-                        )
-                        .child(
-                            btn(format!("dsp-use-{}", ix), "Use", BtnVariant::Tonal, false, &t)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.display.out_input.update(cx, |i, cx| {
-                                        i.set_text(conn.clone(), cx)
-                                    });
-                                    if ms_pick != "preferred" {
-                                        this.display.mode_input.update(cx, |i, cx| {
-                                            i.set_text(ms_pick.clone(), cx)
-                                        });
-                                    }
-                                    cx.notify();
-                                })),
-                        )
-                }))
+                .children(
+                    self.display
+                        .detected_outputs
+                        .iter()
+                        .enumerate()
+                        .map(|(ix, d)| {
+                            let conn = d.connector.clone();
+                            let mode_str = d
+                                .modes
+                                .first()
+                                .cloned()
+                                .unwrap_or_else(|| "preferred".into());
+                            let ms_pick = mode_str.clone();
+                            list_row(&t)
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(180.0))
+                                        .flex()
+                                        .flex_row()
+                                        .flex_wrap()
+                                        .items_center()
+                                        .gap(px(8.0))
+                                        .child(code_pill(d.connector.clone(), &t))
+                                        .child(badge(
+                                            if d.connected { "CONNECTED" } else { "OFFLINE" },
+                                            if d.connected {
+                                                BadgeTone::Ok
+                                            } else {
+                                                BadgeTone::Muted
+                                            },
+                                            &t,
+                                        ))
+                                        .child(
+                                            div()
+                                                .text_size(px(11.5))
+                                                .text_color(t.fg_muted)
+                                                .child(mode_str),
+                                        ),
+                                )
+                                .child(
+                                    btn(
+                                        format!("dsp-use-{}", ix),
+                                        "Use",
+                                        BtnVariant::Tonal,
+                                        false,
+                                        &t,
+                                    )
+                                    .on_click(cx.listener(
+                                        move |this, _, _, cx| {
+                                            this.display
+                                                .out_input
+                                                .update(cx, |i, cx| i.set_text(conn.clone(), cx));
+                                            if ms_pick != "preferred" {
+                                                this.display.mode_input.update(cx, |i, cx| {
+                                                    i.set_text(ms_pick.clone(), cx)
+                                                });
+                                            }
+                                            cx.notify();
+                                        },
+                                    )),
+                                )
+                        }),
+                )
                 .into_any_element()
         };
 
@@ -360,7 +424,11 @@ impl StrataApp {
                 btn(
                     format!("dsp-vrr-{}", v),
                     v,
-                    if active { BtnVariant::ChipActive } else { BtnVariant::ChipIdle },
+                    if active {
+                        BtnVariant::ChipActive
+                    } else {
+                        BtnVariant::ChipIdle
+                    },
                     false,
                     &t,
                 )
@@ -382,7 +450,11 @@ impl StrataApp {
                 btn(
                     format!("dsp-rot-{}", r),
                     r,
-                    if active { BtnVariant::ChipActive } else { BtnVariant::ChipIdle },
+                    if active {
+                        BtnVariant::ChipActive
+                    } else {
+                        BtnVariant::ChipIdle
+                    },
                     false,
                     &t,
                 )
@@ -398,31 +470,60 @@ impl StrataApp {
                 "Monitor Output Editor",
                 Some("Add or update a Wayland connector override"),
                 Some(
-                    btn("dsp-save-mon", "Save Output", BtnVariant::Primary, false, &t)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            let cfg = this.cfg.clone();
-                            let mon = MonitorConfig {
-                                output: this.display.out_input.read(cx).text().to_string(),
-                                mode: this.display.mode_input.read(cx).text().to_string(),
-                                position: this.display.pos_input.read(cx).text().to_string(),
-                                scale: this.display.scale_input.read(cx).text().to_string(),
-                                vrr: this.display.vrr.clone(),
-                                rotation: this.display.rotation.clone(),
-                            };
-                            this.run_save(None, move || set_monitor(&cfg, mon), cx);
-                        }))
-                        .into_any_element(),
+                    btn(
+                        "dsp-save-mon",
+                        "Save Output",
+                        BtnVariant::Primary,
+                        false,
+                        &t,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        let cfg = this.cfg.clone();
+                        let mon = MonitorConfig {
+                            output: this.display.out_input.read(cx).text().to_string(),
+                            mode: this.display.mode_input.read(cx).text().to_string(),
+                            position: this.display.pos_input.read(cx).text().to_string(),
+                            scale: this.display.scale_input.read(cx).text().to_string(),
+                            vrr: this.display.vrr.clone(),
+                            rotation: this.display.rotation.clone(),
+                        };
+                        this.run_save(None, move || set_monitor(&cfg, mon), cx);
+                    }))
+                    .into_any_element(),
                 ),
                 &t,
             ))
-            .child(kv_row("Connector", self.display.out_input.clone().into_any_element(), &t))
-            .child(kv_row("Mode / Refresh", self.display.mode_input.clone().into_any_element(), &t))
-            .child(kv_row("Logical Position", self.display.pos_input.clone().into_any_element(), &t))
-            .child(kv_row("Scale Factor", self.display.scale_input.clone().into_any_element(), &t))
+            .child(kv_row(
+                "Connector",
+                self.display.out_input.clone().into_any_element(),
+                &t,
+            ))
+            .child(kv_row(
+                "Mode / Refresh",
+                self.display.mode_input.clone().into_any_element(),
+                &t,
+            ))
+            .child(kv_row(
+                "Logical Position",
+                self.display.pos_input.clone().into_any_element(),
+                &t,
+            ))
+            .child(kv_row(
+                "Scale Factor",
+                self.display.scale_input.clone().into_any_element(),
+                &t,
+            ))
             .child(kv_row("VRR Policy", vrr_sel, &t))
             .child(kv_row("Rotation", rot_sel, &t));
 
-        let right_col = div().w_full().min_w_0().flex().flex_col().gap(px(14.0)).child(det_panel).child(edit_panel);
+        let right_col = div()
+            .w_full()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(14.0))
+            .child(det_panel)
+            .child(edit_panel);
 
         div()
             .w_full()

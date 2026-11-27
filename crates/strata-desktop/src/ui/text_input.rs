@@ -4,11 +4,11 @@
 
 use crate::theme::DesignTokens;
 use gpui::{
-    actions, div, fill, point, prelude::*, px, relative, size, App, Bounds, ClipboardItem,
-    Context, CursorStyle, Element, ElementId, ElementInputHandler, Entity, EntityInputHandler,
-    EventEmitter, FocusHandle, Focusable, GlobalElementId, KeyBinding, LayoutId, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, ShapedLine,
-    SharedString, Style, TextRun, UTF16Selection, UnderlineStyle, Window,
+    actions, div, fill, point, prelude::*, px, relative, size, App, Bounds, ClipboardItem, Context,
+    CursorStyle, Element, ElementId, ElementInputHandler, Entity, EntityInputHandler, EventEmitter,
+    FocusHandle, Focusable, GlobalElementId, KeyBinding, LayoutId, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, ShapedLine, SharedString, Style,
+    TextRun, UTF16Selection, UnderlineStyle, Window,
 };
 use std::ops::Range;
 
@@ -464,7 +464,9 @@ impl TextInput {
                 .multi_rows
                 .get(row_ix)
                 .unwrap_or_else(|| self.multi_rows.last().unwrap());
-            let rel_byte = row.shaped.closest_index_for_x((position.x - bounds.left()).max(px(0.0)));
+            let rel_byte = row
+                .shaped
+                .closest_index_for_x((position.x - bounds.left()).max(px(0.0)));
             let clamped_rel = rel_byte.min(row.byte_end.saturating_sub(row.byte_start));
             return self.clamp_boundary(row.byte_start + clamped_rel);
         }
@@ -948,7 +950,10 @@ impl Element for SingleLineTextElement {
                 let s = marked.start.min(display_text.len());
                 let e = marked.end.min(display_text.len());
                 vec![
-                    TextRun { len: s, ..base_run.clone() },
+                    TextRun {
+                        len: s,
+                        ..base_run.clone()
+                    },
                     TextRun {
                         len: e.saturating_sub(s),
                         underline: Some(UnderlineStyle {
@@ -1158,9 +1163,7 @@ impl Element for MultiLineTextElement {
                 underline: None,
                 strikethrough: None,
             };
-            let shaped = window
-                .text_system()
-                .shape_line(ph, font_size, &[run], None);
+            let shaped = window.text_system().shape_line(ph, font_size, &[run], None);
             rows.push(MultiLineLayoutRow {
                 byte_start: 0,
                 byte_end: 0,
@@ -1214,7 +1217,11 @@ impl Element for MultiLineTextElement {
                             tokens.primary_soft,
                         ));
                     }
-                } else if !has_sel && cursor.is_none() && cursor_off >= r.start && cursor_off <= r.end {
+                } else if !has_sel
+                    && cursor.is_none()
+                    && cursor_off >= r.start
+                    && cursor_off <= r.end
+                {
                     let cx_pos = shaped.x_for_index(cursor_off - r.start);
                     cursor = Some(fill(
                         Bounds::new(
@@ -1283,7 +1290,11 @@ impl Render for TextInput {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let focused = self.focus_handle.is_focused(window);
         let t = self.tokens;
-        let border = if focused { t.primary } else { t.hairline_strong };
+        let border = if focused {
+            t.primary
+        } else {
+            t.hairline_strong
+        };
 
         let mut outer = div()
             .key_context("TextInput")
@@ -1329,7 +1340,8 @@ impl Render for TextInput {
         }
 
         if self.multiline {
-            let unique_id = SharedString::from(format!("multiline-input-{}", cx.entity_id().as_u64()));
+            let unique_id =
+                SharedString::from(format!("multiline-input-{}", cx.entity_id().as_u64()));
             return outer
                 .id(unique_id)
                 .h(px(self.height_px))

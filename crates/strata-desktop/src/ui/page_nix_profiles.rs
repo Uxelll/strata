@@ -32,19 +32,34 @@ impl StrataApp {
     }
 
     pub(super) fn action_open_custom_nix_profile(&mut self, cx: &mut Context<Self>) {
-        let raw = self.nix_profiles.custom_path.read(cx).text().trim().to_string();
+        let raw = self
+            .nix_profiles
+            .custom_path
+            .read(cx)
+            .text()
+            .trim()
+            .to_string();
         if raw.is_empty() {
-            self.set_status(false, "Enter a profile name (e.g. dev) or absolute path.", cx);
+            self.set_status(
+                false,
+                "Enter a profile name (e.g. dev) or absolute path.",
+                cx,
+            );
             return;
         }
         match validate_custom_profile_path(&raw) {
             Ok(path) => {
                 self.nix_profiles.selected_profile_path = Some(path.clone());
-                self.nix_profiles.custom_path.update(cx, |i, cx| i.clear(cx));
+                self.nix_profiles
+                    .custom_path
+                    .update(cx, |i, cx| i.clear(cx));
                 self.nix_profiles.compare_from_gen = None;
                 self.nix_profiles.compare_to_gen = None;
                 self.trigger_async_nix_profiles(
-                    Some(&format!("Switched view to Nix profile '{}'.", path.display())),
+                    Some(&format!(
+                        "Switched view to Nix profile '{}'.",
+                        path.display()
+                    )),
                     cx,
                 );
             }
@@ -87,8 +102,14 @@ impl StrataApp {
                     let _ = tx.send(WorkerMsg::Progress(ev));
                 });
                 let _ = tx.send(match res {
-                    Ok(m) => WorkerMsg::Finished { ok: true, summary: m },
-                    Err(e) => WorkerMsg::Finished { ok: false, summary: e },
+                    Ok(m) => WorkerMsg::Finished {
+                        ok: true,
+                        summary: m,
+                    },
+                    Err(e) => WorkerMsg::Finished {
+                        ok: false,
+                        summary: e,
+                    },
                 });
             },
             cx,
@@ -209,10 +230,7 @@ impl StrataApp {
                 .into_any_element();
         };
 
-        let sel_summary = snap
-            .profiles
-            .iter()
-            .find(|p| p.path == snap.selected_path);
+        let sel_summary = snap.profiles.iter().find(|p| p.path == snap.selected_path);
         let cur_gen_str = sel_summary
             .and_then(|p| p.current_generation)
             .map(|g| format!("Generation {}", g))
@@ -437,7 +455,11 @@ impl StrataApp {
                 "INSTALLED PACKAGES",
                 snap.packages.len().to_string(),
                 format!("{} upgradable via flake", upgradable_n),
-                if snap.packages.is_empty() { BadgeTone::Muted } else { BadgeTone::Ok },
+                if snap.packages.is_empty() {
+                    BadgeTone::Muted
+                } else {
+                    BadgeTone::Ok
+                },
                 &t,
             ))
             .child(metric_tile(
@@ -456,9 +478,17 @@ impl StrataApp {
             ))
             .child(metric_tile(
                 "NIX RUNTIME",
-                if snap.env_info.daemon_socket_present { "Daemon Online" } else { "Local / Direct" },
+                if snap.env_info.daemon_socket_present {
+                    "Daemon Online"
+                } else {
+                    "Local / Direct"
+                },
                 snap.env_info.nix_version.clone(),
-                if snap.env_info.nix_available { BadgeTone::Ok } else { BadgeTone::Err },
+                if snap.env_info.nix_available {
+                    BadgeTone::Ok
+                } else {
+                    BadgeTone::Err
+                },
                 &t,
             ));
 
@@ -473,8 +503,17 @@ impl StrataApp {
             .children(
                 [
                     (0usize, format!("Packages ({})", snap.packages.len())),
-                    (1, format!("History & Rollback ({})", snap.history.len().max(snap.generations.len()))),
-                    (2, format!("Closure Differences ({})", snap.closure_diffs.len())),
+                    (
+                        1,
+                        format!(
+                            "History & Rollback ({})",
+                            snap.history.len().max(snap.generations.len())
+                        ),
+                    ),
+                    (
+                        2,
+                        format!("Closure Differences ({})", snap.closure_diffs.len()),
+                    ),
                 ]
                 .into_iter()
                 .map(|(ix, lbl)| {
@@ -482,7 +521,11 @@ impl StrataApp {
                     btn(
                         format!("np-tab-{}", ix),
                         lbl,
-                        if active { BtnVariant::ChipActive } else { BtnVariant::ChipIdle },
+                        if active {
+                            BtnVariant::ChipActive
+                        } else {
+                            BtnVariant::ChipIdle
+                        },
                         false,
                         &t,
                     )
@@ -519,7 +562,11 @@ impl StrataApp {
             Some(
                 btn(
                     "np-hist-tog",
-                    if self.nix_profiles.show_history { "Hide Details" } else { "Show Details" },
+                    if self.nix_profiles.show_history {
+                        "Hide Details"
+                    } else {
+                        "Show Details"
+                    },
                     BtnVariant::Secondary,
                     false,
                     &t,
@@ -536,10 +583,27 @@ impl StrataApp {
         if self.nix_profiles.show_history {
             let env_left = inset_box(&t)
                 .child(eyebrow("ENVIRONMENT", &t))
-                .child(kv_row("Nix Version", code_pill(snap.env_info.nix_version.clone(), &t).into_any_element(), &t))
-                .child(kv_row("Profiles Directory", code_pill(snap.env_info.profiles_dir.display().to_string(), &t).into_any_element(), &t))
-                .child(kv_row("User Profile Link", code_pill(active_link_str, &t).into_any_element(), &t))
-                .child(kv_row("Link Target", code_pill(active_tgt_str, &t).into_any_element(), &t));
+                .child(kv_row(
+                    "Nix Version",
+                    code_pill(snap.env_info.nix_version.clone(), &t).into_any_element(),
+                    &t,
+                ))
+                .child(kv_row(
+                    "Profiles Directory",
+                    code_pill(snap.env_info.profiles_dir.display().to_string(), &t)
+                        .into_any_element(),
+                    &t,
+                ))
+                .child(kv_row(
+                    "User Profile Link",
+                    code_pill(active_link_str, &t).into_any_element(),
+                    &t,
+                ))
+                .child(kv_row(
+                    "Link Target",
+                    code_pill(active_tgt_str, &t).into_any_element(),
+                    &t,
+                ));
 
             let diag_right = inset_box(&t)
                 .child(eyebrow("CONSISTENCY CHECKS", &t))
@@ -594,8 +658,20 @@ impl StrataApp {
                                     if r.ok { BadgeTone::Ok } else { BadgeTone::Err },
                                     &t,
                                 ))
-                                .child(div().text_size(px(11.0)).text_color(t.fg_muted).child(r.timestamp_utc))
-                                .child(div().flex_1().min_w(px(180.0)).text_size(px(12.0)).text_color(t.fg).child(r.summary)),
+                                .child(
+                                    div()
+                                        .text_size(px(11.0))
+                                        .text_color(t.fg_muted)
+                                        .child(r.timestamp_utc),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(180.0))
+                                        .text_size(px(12.0))
+                                        .text_color(t.fg)
+                                        .child(r.summary),
+                                ),
                         )
                     }));
             }
@@ -630,7 +706,13 @@ impl StrataApp {
         let t = self.tokens;
         let declared_pkgs = list_packages(&self.cached_doc());
         let conflicts = detect_profile_package_conflicts(&snap.packages, &declared_pkgs);
-        let filter_q = self.nix_profiles.pkg_filter.read(cx).text().trim().to_ascii_lowercase();
+        let filter_q = self
+            .nix_profiles
+            .pkg_filter
+            .read(cx)
+            .text()
+            .trim()
+            .to_ascii_lowercase();
         let filtered_pkgs: Vec<_> = snap
             .packages
             .iter()
@@ -725,11 +807,17 @@ impl StrataApp {
                 format!("Package Overlap Notice ({})", conflicts.len()),
                 body,
                 Some(
-                    btn("np-rev-man", "System Packages →", BtnVariant::Tonal, false, &t)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.switch_to_page("packages", cx);
-                        }))
-                        .into_any_element(),
+                    btn(
+                        "np-rev-man",
+                        "System Packages →",
+                        BtnVariant::Tonal,
+                        false,
+                        &t,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.switch_to_page("packages", cx);
+                    }))
+                    .into_any_element(),
                 ),
                 &t,
             ));
@@ -754,173 +842,224 @@ impl StrataApp {
         } else {
             let prof_path = snap.selected_path.clone();
             let sel_name = snap.selected_name.clone();
-            pkgs_panel = pkgs_panel.children(filtered_pkgs.into_iter().enumerate().map(|(ix, pkg)| {
-                let first_sp = pkg.store_paths.first().cloned();
-                let el_deps = pkg.element_name.clone();
-                let promo_attr = crate::nix_profiles::promote_attr_from_profile_pkg(pkg);
-                let can_promo = is_valid_pkg_attr(&promo_attr);
-                let pp_upg = prof_path.clone();
-                let el_upg = pkg.element_name.clone();
-                let pp_rm = prof_path.clone();
-                let el_rm = pkg.element_name.clone();
-                let sn_rm = sel_name.clone();
+            pkgs_panel =
+                pkgs_panel.children(filtered_pkgs.into_iter().enumerate().map(|(ix, pkg)| {
+                    let first_sp = pkg.store_paths.first().cloned();
+                    let el_deps = pkg.element_name.clone();
+                    let promo_attr = crate::nix_profiles::promote_attr_from_profile_pkg(pkg);
+                    let can_promo = is_valid_pkg_attr(&promo_attr);
+                    let pp_upg = prof_path.clone();
+                    let el_upg = pkg.element_name.clone();
+                    let pp_rm = prof_path.clone();
+                    let el_rm = pkg.element_name.clone();
+                    let sn_rm = sel_name.clone();
 
-                let mut source_parts = Vec::new();
-                if !pkg.original_url.is_empty() {
-                    source_parts.push(pkg.original_url.clone());
-                }
-                if !pkg.attr_path.is_empty() {
-                    source_parts.push(pkg.attr_path.clone());
-                }
-                let src_line = if source_parts.is_empty() {
-                    first_sp.clone().unwrap_or_else(|| "(direct store path)".into())
-                } else {
-                    source_parts.join(" · ")
-                };
+                    let mut source_parts = Vec::new();
+                    if !pkg.original_url.is_empty() {
+                        source_parts.push(pkg.original_url.clone());
+                    }
+                    if !pkg.attr_path.is_empty() {
+                        source_parts.push(pkg.attr_path.clone());
+                    }
+                    let src_line = if source_parts.is_empty() {
+                        first_sp
+                            .clone()
+                            .unwrap_or_else(|| "(direct store path)".into())
+                    } else {
+                        source_parts.join(" · ")
+                    };
 
-                list_row(&t)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(240.0))
-                            .flex()
-                            .flex_col()
-                            .gap(px(4.0))
-                            .child(
-                                div()
-                                    .w_full()
-                                    .min_w_0()
-                                    .flex()
-                                    .flex_row()
-                                    .flex_wrap()
-                                    .items_center()
-                                    .gap(px(6.0))
-                                    .child(code_pill(pkg.element_name.clone(), &t))
-                                    .when(!pkg.version.is_empty(), |d| {
-                                        d.child(badge(format!("v{}", pkg.version), BadgeTone::Info, &t))
-                                    })
-                                    .child(badge(
-                                        if pkg.upgradable { "UPGRADABLE" } else { "PINNED" },
-                                        if pkg.upgradable { BadgeTone::Ok } else { BadgeTone::Muted },
+                    list_row(&t)
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(240.0))
+                                .flex()
+                                .flex_col()
+                                .gap(px(4.0))
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .min_w_0()
+                                        .flex()
+                                        .flex_row()
+                                        .flex_wrap()
+                                        .items_center()
+                                        .gap(px(6.0))
+                                        .child(code_pill(pkg.element_name.clone(), &t))
+                                        .when(!pkg.version.is_empty(), |d| {
+                                            d.child(badge(
+                                                format!("v{}", pkg.version),
+                                                BadgeTone::Info,
+                                                &t,
+                                            ))
+                                        })
+                                        .child(badge(
+                                            if pkg.upgradable {
+                                                "UPGRADABLE"
+                                            } else {
+                                                "PINNED"
+                                            },
+                                            if pkg.upgradable {
+                                                BadgeTone::Ok
+                                            } else {
+                                                BadgeTone::Muted
+                                            },
+                                            &t,
+                                        ))
+                                        .when(pkg.priority != 5, |d| {
+                                            d.child(code_pill(
+                                                format!("priority {}", pkg.priority),
+                                                &t,
+                                            ))
+                                        }),
+                                )
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .min_w_0()
+                                        .font_family("JetBrains Mono")
+                                        .text_size(px(11.0))
+                                        .text_color(t.fg_muted)
+                                        .child(src_line),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .flex()
+                                .flex_row()
+                                .flex_wrap()
+                                .gap(px(6.0))
+                                .when_some(first_sp, |d, sp| {
+                                    d.child(
+                                        btn(
+                                            format!("np-deps-{}", ix),
+                                            "Deps",
+                                            BtnVariant::Secondary,
+                                            false,
+                                            &t,
+                                        )
+                                        .on_click(
+                                            cx.listener(move |this, _, _, cx| {
+                                                let s2 = sp.clone();
+                                                let s_sub = s2.clone();
+                                                let e2 = el_deps.clone();
+                                                this.trigger_async_info_modal(
+                                                    &format!("Store Dependencies: {}", e2),
+                                                    &s_sub,
+                                                    move || {
+                                                        let refs = inspect_store_dependencies(&s2)?;
+                                                        Ok(if refs.is_empty() {
+                                                            "(No direct Nix store references.)"
+                                                                .into()
+                                                        } else {
+                                                            format!(
+                                                        "{} direct /nix/store references:\n\n{}",
+                                                        refs.len(),
+                                                        refs.join("\n")
+                                                    )
+                                                        })
+                                                    },
+                                                    cx,
+                                                );
+                                            }),
+                                        ),
+                                    )
+                                })
+                                .when(can_promo, |d| {
+                                    let pa = promo_attr.clone();
+                                    d.child(
+                                        btn(
+                                            format!("np-prom-{}", ix),
+                                            "Promote to System",
+                                            BtnVariant::Secondary,
+                                            false,
+                                            &t,
+                                        )
+                                        .on_click(
+                                            cx.listener(move |this, _, _, cx| {
+                                                let cfg = this.cfg.clone();
+                                                let a = pa.clone();
+                                                this.run_save(
+                                                    None,
+                                                    move || add_packages(&cfg, &[a]),
+                                                    cx,
+                                                );
+                                            }),
+                                        ),
+                                    )
+                                })
+                                .when(pkg.upgradable, |d| {
+                                    d.child(btn_click(
+                                        format!("np-upg-{}", ix),
+                                        "Upgrade",
+                                        BtnVariant::Tonal,
+                                        !can_mutate,
                                         &t,
-                                    ))
-                                    .when(pkg.priority != 5, |d| {
-                                        d.child(code_pill(format!("priority {}", pkg.priority), &t))
-                                    }),
-                            )
-                            .child(
-                                div()
-                                    .w_full()
-                                    .min_w_0()
-                                    .font_family("JetBrains Mono")
-                                    .text_size(px(11.0))
-                                    .text_color(t.fg_muted)
-                                    .child(src_line),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .flex()
-                            .flex_row()
-                            .flex_wrap()
-                            .gap(px(6.0))
-                            .when_some(first_sp, |d, sp| {
-                                d.child(
-                                    btn(format!("np-deps-{}", ix), "Deps", BtnVariant::Secondary, false, &t)
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            let s2 = sp.clone();
-                                            let s_sub = s2.clone();
-                                            let e2 = el_deps.clone();
-                                            this.trigger_async_info_modal(
-                                                &format!("Store Dependencies: {}", e2),
-                                                &s_sub,
-                                                move || {
-                                                    let refs = inspect_store_dependencies(&s2)?;
-                                                    Ok(if refs.is_empty() {
-                                                        "(No direct Nix store references.)".into()
-                                                    } else {
-                                                        format!(
-                                                            "{} direct /nix/store references:\n\n{}",
-                                                            refs.len(),
-                                                            refs.join("\n")
-                                                        )
-                                                    })
+                                        cx.listener(move |this, _, _, cx| {
+                                            let cfg = this.cfg.clone();
+                                            let pp = pp_upg.clone();
+                                            let el = el_upg.clone();
+                                            this.spawn_worker(
+                                                &format!("Running `nix profile upgrade {}`...", el),
+                                                move |tx| {
+                                                    let res = profile_upgrade_packages(
+                                                        &cfg,
+                                                        &pp,
+                                                        Some(&el),
+                                                        &mut |ev| {
+                                                            let _ =
+                                                                tx.send(WorkerMsg::Progress(ev));
+                                                        },
+                                                    );
+                                                    let _ = tx.send(match res {
+                                                        Ok(m) => WorkerMsg::Finished {
+                                                            ok: true,
+                                                            summary: m,
+                                                        },
+                                                        Err(e) => WorkerMsg::Finished {
+                                                            ok: false,
+                                                            summary: e,
+                                                        },
+                                                    });
                                                 },
                                                 cx,
                                             );
-                                        })),
-                                )
-                            })
-                            .when(can_promo, |d| {
-                                let pa = promo_attr.clone();
-                                d.child(
-                                    btn(format!("np-prom-{}", ix), "Promote to System", BtnVariant::Secondary, false, &t)
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            let cfg = this.cfg.clone();
-                                            let a = pa.clone();
-                                            this.run_save(None, move || add_packages(&cfg, &[a]), cx);
-                                        })),
-                                )
-                            })
-                            .when(pkg.upgradable, |d| {
-                                d.child(btn_click(
-                                    format!("np-upg-{}", ix),
-                                    "Upgrade",
-                                    BtnVariant::Tonal,
+                                        }),
+                                    ))
+                                })
+                                .child(btn_click(
+                                    format!("np-rmp-{}", ix),
+                                    "Remove",
+                                    BtnVariant::Danger,
                                     !can_mutate,
                                     &t,
                                     cx.listener(move |this, _, _, cx| {
-                                        let cfg = this.cfg.clone();
-                                        let pp = pp_upg.clone();
-                                        let el = el_upg.clone();
-                                        this.spawn_worker(
-                                            &format!("Running `nix profile upgrade {}`...", el),
-                                            move |tx| {
-                                                let res = profile_upgrade_packages(&cfg, &pp, Some(&el), &mut |ev| {
-                                                    let _ = tx.send(WorkerMsg::Progress(ev));
-                                                });
-                                                let _ = tx.send(match res {
-                                                    Ok(m) => WorkerMsg::Finished { ok: true, summary: m },
-                                                    Err(e) => WorkerMsg::Finished { ok: false, summary: e },
-                                                });
+                                        this.open_confirm(
+                                            "Remove Profile Package",
+                                            format!(
+                                                "Run `nix profile remove {}` on profile '{}'?",
+                                                el_rm, sn_rm
+                                            ),
+                                            Some(format!(
+                                                "Command: nix profile remove --profile {} {}",
+                                                pp_rm.display(),
+                                                el_rm
+                                            )),
+                                            "Remove Package",
+                                            true,
+                                            ConfirmAction::RemoveProfilePackage {
+                                                name: sn_rm.clone(),
+                                                path: pp_rm.clone(),
+                                                element: el_rm.clone(),
                                             },
                                             cx,
                                         );
                                     }),
-                                ))
-                            })
-                            .child(btn_click(
-                                format!("np-rmp-{}", ix),
-                                "Remove",
-                                BtnVariant::Danger,
-                                !can_mutate,
-                                &t,
-                                cx.listener(move |this, _, _, cx| {
-                                    this.open_confirm(
-                                        "Remove Profile Package",
-                                        format!(
-                                            "Run `nix profile remove {}` on profile '{}'?",
-                                            el_rm, sn_rm
-                                        ),
-                                        Some(format!(
-                                            "Command: nix profile remove --profile {} {}",
-                                            pp_rm.display(),
-                                            el_rm
-                                        )),
-                                        "Remove Package",
-                                        true,
-                                        ConfirmAction::RemoveProfilePackage {
-                                            name: sn_rm.clone(),
-                                            path: pp_rm.clone(),
-                                            element: el_rm.clone(),
-                                        },
-                                        cx,
-                                    );
-                                }),
-                            )),
-                    )
-            }));
+                                )),
+                        )
+                }));
         }
 
         pkgs_panel.into_any_element()
@@ -1198,10 +1337,21 @@ impl StrataApp {
                             .flex_wrap()
                             .items_center()
                             .gap(px(8.0))
-                            .child(div().text_size(px(12.5)).font_weight(gpui::FontWeight::BOLD).text_color(t.fg).child(format!("Generation {}", g.number)))
+                            .child(
+                                div()
+                                    .text_size(px(12.5))
+                                    .font_weight(gpui::FontWeight::BOLD)
+                                    .text_color(t.fg)
+                                    .child(format!("Generation {}", g.number)),
+                            )
                             .when(g.current, |d| d.child(badge("CURRENT", BadgeTone::Ok, &t)))
                             .child(code_pill(format!("{} pkg(s)", g.package_count), &t))
-                            .child(div().text_size(px(11.5)).text_color(t.fg_muted).child(g.created_utc.clone())),
+                            .child(
+                                div()
+                                    .text_size(px(11.5))
+                                    .text_color(t.fg_muted)
+                                    .child(g.created_utc.clone()),
+                            ),
                     )
                 }))
                 .into_any_element()
@@ -1209,17 +1359,26 @@ impl StrataApp {
 
         let raw_btn = (!snap.history_raw.is_empty()).then(|| {
             let raw_copy = snap.history_raw.clone();
-            let sub = format!("nix profile history --profile {}", snap.selected_path.display());
-            btn("np-raw-hist", "Raw CLI Output", BtnVariant::Secondary, false, &t)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.active_modal = Some(super::state::ModalState::Info {
-                        title: "nix profile history".into(),
-                        subtitle: sub.clone(),
-                        body: raw_copy.clone(),
-                    });
-                    cx.notify();
-                }))
-                .into_any_element()
+            let sub = format!(
+                "nix profile history --profile {}",
+                snap.selected_path.display()
+            );
+            btn(
+                "np-raw-hist",
+                "Raw CLI Output",
+                BtnVariant::Secondary,
+                false,
+                &t,
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.active_modal = Some(super::state::ModalState::Info {
+                    title: "nix profile history".into(),
+                    subtitle: sub.clone(),
+                    body: raw_copy.clone(),
+                });
+                cx.notify();
+            }))
+            .into_any_element()
         });
 
         let hist_panel = panel(&t)

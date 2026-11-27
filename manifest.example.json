@@ -156,6 +156,17 @@
     "deferMaintenanceOnBattery": true,
     "deferMaintenancePsiLimit": 15
   },
+  "resilience": {
+    "enable": true,
+    "configDriftCheck": true,
+    "incidentCorrelation": true,
+    "hardwareTrends": true,
+    "postActivationVerify": true,
+    "maxRpoHours": 36,
+    "minVerifiedSnapshots": 1,
+    "networkFlapThreshold": 3,
+    "offHostTarget": null
+  },
   "extraUsers": [],
   "extraPackages": []
 }

@@ -54,7 +54,10 @@ pub fn parse_meminfo(meminfo: &str) -> MemoryTelemetry {
     for line in meminfo.lines() {
         let mut parts = line.split_whitespace();
         let Some(key) = parts.next() else { continue };
-        let val = parts.next().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+        let val = parts
+            .next()
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(0);
         match key {
             "MemTotal:" => mem_total_kb = val,
             "MemAvailable:" => mem_avail_kb = val,
@@ -151,7 +154,11 @@ pub fn compute_nix_resource_profile(mem: &MemoryTelemetry, cpu_count: usize) -> 
         max_jobs,
         cores,
         max_sub,
-        if low_mem { "low-RAM guard" } else { "balanced guard" }
+        if low_mem {
+            "low-RAM guard"
+        } else {
+            "balanced guard"
+        }
     );
     NixResourceProfile {
         max_jobs,
@@ -202,13 +209,8 @@ pub fn detect_x86_64_uarch_from(cpuinfo: &str) -> &'static str {
         && has("sse4_1")
         && has("sse4_2")
         && has("ssse3");
-    let v3 = v2
-        && has("avx")
-        && has("avx2")
-        && has("bmi1")
-        && has("bmi2")
-        && has("fma")
-        && has("movbe");
+    let v3 =
+        v2 && has("avx") && has("avx2") && has("bmi1") && has("bmi2") && has("fma") && has("movbe");
     let v4 = v3
         && has("avx512f")
         && has("avx512bw")
@@ -299,7 +301,11 @@ pub fn detect_pci_gpu_devices() -> Vec<GpuDeviceInfo> {
             .to_string();
         let driver = fs::read_link(path.join("driver"))
             .ok()
-            .and_then(|p| p.file_name().and_then(|s| s.to_str()).map(|s| s.to_string()))
+            .and_then(|p| {
+                p.file_name()
+                    .and_then(|s| s.to_str())
+                    .map(|s| s.to_string())
+            })
             .unwrap_or_else(|| "unbound".to_string());
         let decimal_bus_id = pci_bdf_to_decimal_bus_id(&bdf).unwrap_or_default();
         gpus.push(GpuDeviceInfo {
@@ -407,7 +413,8 @@ pub fn detect_drm_outputs() -> Vec<LiveDisplayOutput> {
             continue;
         };
         let suffix = card_part.trim_start_matches("card");
-        if suffix.is_empty() || !suffix.bytes().all(|b| b.is_ascii_digit()) || connector.is_empty() {
+        if suffix.is_empty() || !suffix.bytes().all(|b| b.is_ascii_digit()) || connector.is_empty()
+        {
             continue;
         }
         let path = entry.path();
@@ -434,7 +441,11 @@ pub fn detect_drm_outputs() -> Vec<LiveDisplayOutput> {
             modes,
         });
     }
-    outputs.sort_by(|a, b| b.connected.cmp(&a.connected).then_with(|| a.connector.cmp(&b.connector)));
+    outputs.sort_by(|a, b| {
+        b.connected
+            .cmp(&a.connected)
+            .then_with(|| a.connector.cmp(&b.connector))
+    });
     outputs
 }
 
@@ -476,7 +487,11 @@ pub fn read_mount_usage(path: &Path) -> Option<MountUsage> {
         return None;
     }
     let st = rustix::fs::statvfs(path).ok()?;
-    let frag = if st.f_frsize > 0 { st.f_frsize } else { st.f_bsize } as f64;
+    let frag = if st.f_frsize > 0 {
+        st.f_frsize
+    } else {
+        st.f_bsize
+    } as f64;
     if frag <= 0.0 || st.f_blocks == 0 {
         return None;
     }

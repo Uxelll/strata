@@ -268,9 +268,7 @@ pub fn validate_profile_name(name: &str) -> Result<String, String> {
         .bytes()
         .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
     {
-        return Err(
-            "Profile name may contain only ASCII letters, digits, '-', or '_'.".into(),
-        );
+        return Err("Profile name may contain only ASCII letters, digits, '-', or '_'.".into());
     }
     if trimmed == "system" || trimmed == "per-user" || trimmed.ends_with("-link") {
         return Err(format!(
@@ -291,7 +289,8 @@ pub fn validate_custom_profile_path(raw: &str) -> Result<PathBuf, String> {
     }
     // Expand leading `~/` to `$HOME/`
     let expanded = if let Some(rest) = trimmed.strip_prefix("~/") {
-        let home = env::var("HOME").map_err(|_| "HOME environment variable is not set.".to_string())?;
+        let home =
+            env::var("HOME").map_err(|_| "HOME environment variable is not set.".to_string())?;
         PathBuf::from(home).join(rest)
     } else if !trimmed.contains('/') {
         let clean = validate_profile_name(trimmed)?;
@@ -300,7 +299,9 @@ pub fn validate_custom_profile_path(raw: &str) -> Result<PathBuf, String> {
         PathBuf::from(trimmed)
     };
     if !expanded.is_absolute() {
-        return Err("Custom profile path must be an absolute path (or a simple profile name).".into());
+        return Err(
+            "Custom profile path must be an absolute path (or a simple profile name).".into(),
+        );
     }
     if !expanded
         .components()
@@ -309,14 +310,18 @@ pub fn validate_custom_profile_path(raw: &str) -> Result<PathBuf, String> {
         return Err("Profile path cannot contain '.' or '..' segments.".into());
     }
     if expanded == Path::new("/nix/var/nix/profiles/system") {
-        return Err("The NixOS system profile is managed via System Lifecycle, not `nix profile`.".into());
+        return Err(
+            "The NixOS system profile is managed via System Lifecycle, not `nix profile`.".into(),
+        );
     }
     if expanded
         .file_name()
         .and_then(|s| s.to_str())
         .is_some_and(|n| is_generation_link_name(n).is_some())
     {
-        return Err("Select the profile link itself rather than an individual '-N-link' generation.".into());
+        return Err(
+            "Select the profile link itself rather than an individual '-N-link' generation.".into(),
+        );
     }
     Ok(expanded)
 }
@@ -335,11 +340,10 @@ pub fn validate_installable(raw: &str) -> Result<String, String> {
     if trimmed.starts_with('-') {
         return Err("Installable specification cannot start with '-'.".into());
     }
-    if trimmed
-        .chars()
-        .any(|c| c.is_control() || c.is_whitespace())
-    {
-        return Err("Installable specification cannot contain whitespace or control characters.".into());
+    if trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err(
+            "Installable specification cannot contain whitespace or control characters.".into(),
+        );
     }
     if trimmed.bytes().any(|b| {
         matches!(
@@ -392,11 +396,7 @@ pub fn validate_element_name(raw: &str) -> Result<String, String> {
     if trimmed.is_empty() || trimmed.len() > 160 {
         return Err("Profile package element name must be 1..160 characters.".into());
     }
-    if trimmed.starts_with('-')
-        || trimmed
-            .chars()
-            .any(|c| c.is_control() || c.is_whitespace())
-    {
+    if trimmed.starts_with('-') || trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
         return Err("Invalid profile package element name.".into());
     }
     Ok(trimmed.to_string())
@@ -499,8 +499,7 @@ fn parse_element_entry(default_name: String, obj: &JsonValue) -> Option<NixProfi
 pub fn parse_profile_manifest_json(
     raw: &str,
 ) -> Result<(ProfileFormat, Vec<NixProfilePackage>), String> {
-    let doc = JsonValue::parse(raw)
-        .map_err(|e| format!("invalid profile manifest JSON: {}", e))?;
+    let doc = JsonValue::parse(raw).map_err(|e| format!("invalid profile manifest JSON: {}", e))?;
     let version = doc.get("version").and_then(|v| v.as_i64()).unwrap_or(0);
 
     let mut packages = Vec::new();
@@ -688,13 +687,7 @@ pub fn parse_profile_history_output(raw: &str) -> Vec<ProfileHistoryEntry> {
                     .unwrap_or_default();
                 let previous_version = rest
                     .split_once("<-")
-                    .and_then(|(_, after)| {
-                        after
-                            .trim()
-                            .trim_end_matches(':')
-                            .parse::<u64>()
-                            .ok()
-                    });
+                    .and_then(|(_, after)| after.trim().trim_end_matches(':').parse::<u64>().ok());
                 entries.push(ProfileHistoryEntry {
                     version,
                     date,
@@ -749,7 +742,9 @@ pub fn parse_diff_closures_output(raw: &str) -> Vec<ClosureDiffSection> {
         }
         if let Some(rest) = trimmed.strip_prefix("Version ") {
             let header = rest.trim_end_matches(':');
-            let arrow_split = header.split_once(" -> ").or_else(|| header.split_once(" → "));
+            let arrow_split = header
+                .split_once(" -> ")
+                .or_else(|| header.split_once(" → "));
             if let Some((a, b)) = arrow_split {
                 if let (Ok(from_v), Ok(to_v)) = (a.trim().parse::<u64>(), b.trim().parse::<u64>()) {
                     sections.push(ClosureDiffSection {
@@ -798,7 +793,8 @@ pub fn profile_history(profile_path: &Path) -> Result<(Vec<ProfileHistoryEntry>,
 
     // Enrich with generation symlink metadata (`current`, `store_path`, `link_path`)
     let gens = list_profile_generations(profile_path);
-    let gen_map: BTreeMap<u64, &NixProfileGeneration> = gens.iter().map(|g| (g.number, g)).collect();
+    let gen_map: BTreeMap<u64, &NixProfileGeneration> =
+        gens.iter().map(|g| (g.number, g)).collect();
     for entry in &mut entries {
         if let Some(g) = gen_map.get(&entry.version) {
             entry.current = g.current;
@@ -868,9 +864,7 @@ fn active_profile_target_path(active_link: Option<&Path>) -> Option<PathBuf> {
     let resolved = if target.is_absolute() {
         target
     } else {
-        link.parent()
-            .unwrap_or_else(|| Path::new("/"))
-            .join(target)
+        link.parent().unwrap_or_else(|| Path::new("/")).join(target)
     };
     Some(resolved)
 }
@@ -885,7 +879,11 @@ pub fn list_profile_generations(profile_path: &Path) -> Vec<NixProfileGeneration
 
     let current_target_name = fs::read_link(profile_path)
         .ok()
-        .and_then(|pb| pb.file_name().and_then(|s| s.to_str()).map(|s| s.to_string()))
+        .and_then(|pb| {
+            pb.file_name()
+                .and_then(|s| s.to_str())
+                .map(|s| s.to_string())
+        })
         .unwrap_or_default();
 
     let mut gens = Vec::new();
@@ -934,10 +932,7 @@ pub fn list_profile_generations(profile_path: &Path) -> Vec<NixProfileGeneration
     gens
 }
 
-pub fn inspect_profile_summary(
-    path: &Path,
-    active_target: Option<&Path>,
-) -> NixProfileSummary {
+pub fn inspect_profile_summary(path: &Path, active_target: Option<&Path>) -> NixProfileSummary {
     let name = path
         .file_name()
         .and_then(|s| s.to_str())
@@ -1107,7 +1102,9 @@ pub fn profile_add_packages(
         let msg = format!(
             "[Simulation Mode] Would run: nix profile add --profile {}{} {}",
             profile_path.display(),
-            priority.map(|p| format!(" --priority {}", p)).unwrap_or_default(),
+            priority
+                .map(|p| format!(" --priority {}", p))
+                .unwrap_or_default(),
             installables.join(" ")
         );
         on_progress(ProgressEvent {
@@ -1347,7 +1344,9 @@ pub fn profile_wipe_history(
             "Removed non-current profile generations older than {} (current generation preserved).",
             d
         ),
-        None => "Removed all non-current profile generations (current generation preserved).".into(),
+        None => {
+            "Removed all non-current profile generations (current generation preserved).".into()
+        }
     })
 }
 
@@ -1427,10 +1426,7 @@ pub fn read_nix_environment_info() -> NixEnvironmentInfo {
     }
 }
 
-pub fn audit_nix_profiles_in(
-    profiles_dir: &Path,
-    active_link: Option<&Path>,
-) -> Vec<CheckItem> {
+pub fn audit_nix_profiles_in(profiles_dir: &Path, active_link: Option<&Path>) -> Vec<CheckItem> {
     let profiles = discover_nix_profiles_in(profiles_dir, active_link);
     audit_nix_profiles_with(profiles_dir, active_link, &profiles)
 }
@@ -1539,10 +1535,8 @@ pub fn audit_nix_profiles() -> Vec<CheckItem> {
 
 pub fn collect_nix_profiles_snapshot(selected_path_hint: Option<&Path>) -> NixProfilesSnapshot {
     let env_info = read_nix_environment_info();
-    let mut profiles = discover_nix_profiles_in(
-        &env_info.profiles_dir,
-        env_info.active_link_path.as_deref(),
-    );
+    let mut profiles =
+        discover_nix_profiles_in(&env_info.profiles_dir, env_info.active_link_path.as_deref());
 
     let selected_path = match selected_path_hint {
         Some(hint) if !hint.as_os_str().is_empty() => {
@@ -1738,7 +1732,10 @@ mod tests {
         assert!(validate_profile_name("foo-link").is_err());
         assert!(validate_profile_name("bad/name").is_err());
 
-        assert_eq!(resolve_installable_spec("ripgrep").unwrap(), "nixpkgs#ripgrep");
+        assert_eq!(
+            resolve_installable_spec("ripgrep").unwrap(),
+            "nixpkgs#ripgrep"
+        );
         assert_eq!(
             resolve_installable_spec("kdePackages.okular").unwrap(),
             "nixpkgs#kdePackages.okular"
@@ -1757,8 +1754,14 @@ mod tests {
         assert!(validate_custom_profile_path("/tmp/profile-1-link").is_err());
         assert!(validate_custom_profile_path("/tmp/my-profile").is_ok());
 
-        assert!(is_unlocked_flake_url("flake:nixpkgs", "github:NixOS/nixpkgs/abc?narHash=sha256-x"));
-        assert!(!is_unlocked_flake_url("github:NixOS/nixpkgs/13d0c311e3ae923a00f734b43fd1d35b47d8943a", ""));
+        assert!(is_unlocked_flake_url(
+            "flake:nixpkgs",
+            "github:NixOS/nixpkgs/abc?narHash=sha256-x"
+        ));
+        assert!(!is_unlocked_flake_url(
+            "github:NixOS/nixpkgs/13d0c311e3ae923a00f734b43fd1d35b47d8943a",
+            ""
+        ));
         assert!(!is_unlocked_flake_url("", ""));
 
         assert_eq!(
@@ -1824,7 +1827,10 @@ Version 2 -> 3:
 
         // Uninitialized
         let missing = dir.join("missing");
-        assert_eq!(detect_profile_format(&missing).0, ProfileFormat::Uninitialized);
+        assert_eq!(
+            detect_profile_format(&missing).0,
+            ProfileFormat::Uninitialized
+        );
 
         // Broken symlink
         let broken = dir.join("broken");
@@ -1837,7 +1843,10 @@ Version 2 -> 3:
         fs::write(legacy_store.join("manifest.nix"), "[]\n").unwrap();
         let legacy = dir.join("legacy");
         symlink(&legacy_store, &legacy).unwrap();
-        assert_eq!(detect_profile_format(&legacy).0, ProfileFormat::LegacyNixEnv);
+        assert_eq!(
+            detect_profile_format(&legacy).0,
+            ProfileFormat::LegacyNixEnv
+        );
         assert!(!ProfileFormat::LegacyNixEnv.is_compatible_with_nix_profile());
 
         // V3 nix profile (real Nix requires originalUrl + url + attrPath together for flake source)
@@ -1869,7 +1878,11 @@ Version 2 -> 3:
         let find_store_dir = |needle: &str| -> Option<String> {
             fs::read_dir("/nix/store").ok()?.flatten().find_map(|e| {
                 let name = e.file_name().into_string().ok()?;
-                if name.contains(needle) && !name.ends_with(".drv") && e.path().is_dir() && e.path().join("bin").is_dir() {
+                if name.contains(needle)
+                    && !name.ends_with(".drv")
+                    && e.path().is_dir()
+                    && e.path().join("bin").is_dir()
+                {
                     Some(e.path().display().to_string())
                 } else {
                     None
@@ -1913,7 +1926,12 @@ Version 2 -> 3:
         assert!(gens.iter().any(|g| g.number == 2 && g.current));
 
         let (hist, hist_raw) = profile_history(&prof).expect("nix profile history");
-        assert!(hist.len() >= 2, "expected >= 2 history entries, got {:?} (raw: {})", hist, hist_raw);
+        assert!(
+            hist.len() >= 2,
+            "expected >= 2 history entries, got {:?} (raw: {})",
+            hist,
+            hist_raw
+        );
         assert!(hist.iter().any(|h| h.version == 2 && !h.changes.is_empty()));
 
         // 5. Real `nix profile diff-closures` + full snapshot collector
@@ -1932,7 +1950,9 @@ Version 2 -> 3:
         // 6. Real `nix profile rollback --to 1` and back `--to 2`
         profile_rollback(&cfg, &prof, Some(1), &mut noop).expect("rollback to 1");
         assert_eq!(list_profile_packages(&prof).unwrap().len(), 1);
-        assert!(list_profile_generations(&prof).iter().any(|g| g.number == 1 && g.current));
+        assert!(list_profile_generations(&prof)
+            .iter()
+            .any(|g| g.number == 1 && g.current));
 
         profile_rollback(&cfg, &prof, Some(2), &mut noop).expect("rollback to 2");
         assert_eq!(list_profile_packages(&prof).unwrap().len(), 2);
@@ -1950,7 +1970,11 @@ Version 2 -> 3:
         // 9. Real `nix profile wipe-history`
         profile_wipe_history(&cfg, &prof, None, &mut noop).expect("wipe-history");
         let gens_after_wipe = list_profile_generations(&prof);
-        assert_eq!(gens_after_wipe.len(), 1, "only current generation should remain after wipe");
+        assert_eq!(
+            gens_after_wipe.len(),
+            1,
+            "only current generation should remain after wipe"
+        );
         assert!(gens_after_wipe[0].current);
 
         let _ = fs::remove_dir_all(&dir);
@@ -1976,7 +2000,10 @@ Version 2 -> 3:
             "ripgrep"
         );
         assert_eq!(
-            promote_attr_from_profile_pkg(&mk("kate", "legacyPackages.aarch64-linux.kdePackages.kate")),
+            promote_attr_from_profile_pkg(&mk(
+                "kate",
+                "legacyPackages.aarch64-linux.kdePackages.kate"
+            )),
             "kdePackages.kate"
         );
         assert_eq!(
@@ -1995,7 +2022,10 @@ Version 2 -> 3:
 
         // Generic `default` flake outputs must not cross-match unrelated `foo.default`
         let default_a = mk("tool-a", "packages.x86_64-linux.default");
-        assert!(!profile_pkg_matches_declared_attr(&default_a, "tool-b.default"));
+        assert!(!profile_pkg_matches_declared_attr(
+            &default_a,
+            "tool-b.default"
+        ));
         assert!(profile_pkg_matches_declared_attr(&default_a, "tool-a"));
     }
 }
