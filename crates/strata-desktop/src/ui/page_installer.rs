@@ -1463,7 +1463,7 @@ impl StrataApp {
                                 .when(tail.is_empty(), |d2| {
                                     d2.child(div().text_color(t.fg_muted).child("Waiting for installer output..."))
                                 })
-                                .children(tail.into_iter().map(|ln| div().w_full().min_w_0().child(ln))),
+                                .children(tail.into_iter().map(|ln| div().w_full().min_w_0().flex_shrink_0().child(ln))),
                         )
                     }),
             );

@@ -55,7 +55,10 @@ fn main() {
     let initial_page = if installer_mode {
         "installer".to_string()
     } else {
-        "overview".to_string()
+        env::var("STRATA_PAGE")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "overview".to_string())
     };
 
     let auto_close_ms = env::var("STRATA_AUTO_CLOSE_MS")

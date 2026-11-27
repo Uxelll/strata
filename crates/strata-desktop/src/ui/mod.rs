@@ -277,7 +277,7 @@ impl StrataApp {
                     .detach();
                     ent
                 },
-                filter_input: mk_input("Filter declared name or description...", "", cx),
+                filter_input: mk_input("Filter declared packages...", "", cx),
                 active_category: "cli".into(),
                 status_filter: "all".into(),
                 sort_asc: true,
@@ -1777,6 +1777,7 @@ impl StrataApp {
         div()
             .w_full()
             .min_w_0()
+            .flex_shrink_0()
             .overflow_hidden()
             .h(px(46.0))
             .px(px(12.0))
@@ -2006,6 +2007,7 @@ impl StrataApp {
             .flex_col()
             .child(
                 div()
+                    .flex_shrink_0()
                     .px(px(14.0))
                     .py(px(12.0))
                     .border_b_1()
@@ -2031,6 +2033,7 @@ impl StrataApp {
                 div()
                     .id("sidebar-scroll")
                     .flex_1()
+                    .min_h_0()
                     .overflow_y_scroll()
                     .p(px(10.0))
                     .flex()
@@ -2040,6 +2043,7 @@ impl StrataApp {
                         let items: Vec<&NavItem> =
                             NAV_ITEMS.iter().filter(|i| i.group == group).collect();
                         div()
+                            .flex_shrink_0()
                             .flex()
                             .flex_col()
                             .gap(px(2.0))
@@ -2134,6 +2138,7 @@ impl StrataApp {
             )
             .child(
                 div()
+                    .flex_shrink_0()
                     .px(px(12.0))
                     .py(px(8.0))
                     .border_t_1()
@@ -2173,7 +2178,7 @@ impl StrataApp {
         div()
             .w_full()
             .min_w_0()
-            .overflow_hidden()
+            .flex_shrink_0()
             .bg(t.surface)
             .border_t_1()
             .border_color(t.hairline)
@@ -2292,7 +2297,7 @@ impl StrataApp {
                                     .child("Operation logs appear here."),
                             )
                         })
-                        .children(tail.into_iter().map(|ln| div().child(ln))),
+                        .children(tail.into_iter().map(|ln| div().w_full().min_w_0().flex_shrink_0().child(ln))),
                 )
             })
             .into_any_element()
@@ -2320,8 +2325,12 @@ impl StrataApp {
                     .children(detail.as_ref().map(|det| {
                         div()
                             .id("confirm-detail-scroll")
+                            .w_full()
+                            .min_w_0()
                             .max_h(px(240.0))
                             .overflow_y_scroll()
+                            .flex()
+                            .flex_col()
                             .p(px(10.0))
                             .rounded(px(6.0))
                             .bg(t.inset_bg)
@@ -2330,7 +2339,7 @@ impl StrataApp {
                             .font_family("JetBrains Mono")
                             .text_size(px(11.5))
                             .text_color(t.fg_muted)
-                            .child(det.clone())
+                            .child(div().w_full().min_w_0().flex_shrink_0().child(det.clone()))
                     }))
                     .into_any_element();
                 let footer = div()
@@ -2371,8 +2380,12 @@ impl StrataApp {
             } => {
                 let body_el = div()
                     .id("info-modal-scroll")
+                    .w_full()
+                    .min_w_0()
                     .max_h(px(460.0))
                     .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
                     .p(px(12.0))
                     .rounded(px(6.0))
                     .bg(t.inset_bg)
@@ -2381,7 +2394,7 @@ impl StrataApp {
                     .font_family("JetBrains Mono")
                     .text_size(px(11.5))
                     .text_color(t.fg)
-                    .child(body.clone())
+                    .child(div().w_full().min_w_0().flex_shrink_0().child(body.clone()))
                     .into_any_element();
                 let footer = btn("info-close", "Close", BtnVariant::Primary, false, &t)
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -2408,13 +2421,18 @@ impl StrataApp {
                     preview.closure_diff.clone()
                 };
                 let body = div()
+                    .w_full()
+                    .min_w_0()
                     .flex()
                     .flex_col()
                     .gap(px(10.0))
                     .child(
                         div()
+                            .w_full()
+                            .min_w_0()
                             .flex()
                             .flex_row()
+                            .flex_wrap()
                             .items_center()
                             .gap(px(8.0))
                             .child(badge(
@@ -2422,13 +2440,25 @@ impl StrataApp {
                                 if bo { BadgeTone::Warn } else { BadgeTone::Ok },
                                 &t,
                             ))
-                            .child(design_system::code_pill(preview.store_path.display().to_string(), &t)),
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(180.0))
+                                    .font_family("JetBrains Mono")
+                                    .text_size(px(11.5))
+                                    .text_color(t.fg_muted)
+                                    .child(preview.store_path.display().to_string()),
+                            ),
                     )
                     .child(
                         div()
                             .id("closure-diff-scroll")
+                            .w_full()
+                            .min_w_0()
                             .max_h(px(400.0))
                             .overflow_y_scroll()
+                            .flex()
+                            .flex_col()
                             .p(px(10.0))
                             .rounded(px(6.0))
                             .bg(t.inset_bg)
@@ -2437,7 +2467,7 @@ impl StrataApp {
                             .font_family("JetBrains Mono")
                             .text_size(px(11.5))
                             .text_color(t.fg)
-                            .child(summary_body),
+                            .child(div().w_full().min_w_0().flex_shrink_0().child(summary_body)),
                     )
                     .into_any_element();
                 let footer = div()
@@ -2511,6 +2541,8 @@ impl StrataApp {
                 } else {
                     div()
                         .id("cmd-pal-scroll")
+                        .w_full()
+                        .min_w_0()
                         .max_h(px(360.0))
                         .overflow_y_scroll()
                         .flex()
@@ -2523,6 +2555,7 @@ impl StrataApp {
                                     .id(gpui::SharedString::from(format!("pal-row-{}", act_id)))
                                     .w_full()
                                     .min_w_0()
+                                    .flex_shrink_0()
                                     .px(px(10.0))
                                     .py(px(8.0))
                                     .rounded(px(6.0))
@@ -2611,7 +2644,13 @@ impl StrataApp {
             } => {
                 let inp_clone = input.clone();
                 let tgt = *target;
-                let body = div().child(inp_clone.clone()).into_any_element();
+                let body = div()
+                    .w_full()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(inp_clone.clone())
+                    .into_any_element();
                 let footer = div()
                     .flex()
                     .flex_row()
@@ -2716,7 +2755,7 @@ impl Render for StrataApp {
             div()
                 .w_full()
                 .min_w_0()
-                .overflow_hidden()
+                .flex_shrink_0()
                 .px(px(16.0))
                 .py(px(8.0))
                 .bg(if *ok { t.ok_bg } else { t.err_bg })
@@ -2796,6 +2835,7 @@ impl Render for StrataApp {
             .child(
                 div()
                     .flex_1()
+                    .min_h_0()
                     .w_full()
                     .overflow_hidden()
                     .flex()
@@ -2807,6 +2847,7 @@ impl Render for StrataApp {
                         div()
                             .flex_1()
                             .min_w_0()
+                            .min_h_0()
                             .h_full()
                             .overflow_hidden()
                             .flex()
@@ -2816,17 +2857,23 @@ impl Render for StrataApp {
                                 div()
                                     .id("workspace-scroll")
                                     .flex_1()
+                                    .min_h_0()
                                     .min_w_0()
                                     .w_full()
                                     .overflow_y_scroll()
+                                    .flex()
+                                    .flex_col()
+                                    .items_center()
                                     .px(px(24.0))
                                     .py(px(18.0))
                                     .child(
                                         div()
                                             .w_full()
                                             .max_w(px(1360.0))
-                                            .mx_auto()
                                             .min_w_0()
+                                            .flex_shrink_0()
+                                            .flex()
+                                            .flex_col()
                                             .child(page_body),
                                     ),
                             )

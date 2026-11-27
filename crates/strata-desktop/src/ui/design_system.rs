@@ -143,7 +143,7 @@ pub fn panel(t: &DesignTokens) -> Div {
     div()
         .w_full()
         .min_w_0()
-        .overflow_hidden()
+        .flex_shrink_0()
         .flex()
         .flex_col()
         .gap(px(SP_MD))
@@ -158,7 +158,7 @@ pub fn panel_active(t: &DesignTokens) -> Div {
     div()
         .w_full()
         .min_w_0()
-        .overflow_hidden()
+        .flex_shrink_0()
         .flex()
         .flex_col()
         .gap(px(SP_MD))
@@ -173,7 +173,7 @@ pub fn inset_box(t: &DesignTokens) -> Div {
     div()
         .w_full()
         .min_w_0()
-        .overflow_hidden()
+        .flex_shrink_0()
         .flex()
         .flex_col()
         .gap(px(6.0))
@@ -189,7 +189,7 @@ pub fn list_row(t: &DesignTokens) -> Div {
     div()
         .w_full()
         .min_w_0()
-        .overflow_hidden()
+        .flex_shrink_0()
         .flex()
         .flex_row()
         .flex_wrap()
@@ -222,7 +222,7 @@ pub fn callout(
     div()
         .w_full()
         .min_w_0()
-        .overflow_hidden()
+        .flex_shrink_0()
         .flex()
         .flex_col()
         .gap(px(SP_XS))
@@ -273,7 +273,9 @@ pub fn badge(label: impl Into<SharedString>, tone: BadgeTone, t: &DesignTokens) 
         BadgeTone::Muted => (t.surface_alt, t.fg_muted, t.hairline),
     };
     div()
+        .flex()
         .flex_shrink_0()
+        .items_center()
         .whitespace_nowrap()
         .px(px(8.0))
         .py(px(2.0))
@@ -283,15 +285,17 @@ pub fn badge(label: impl Into<SharedString>, tone: BadgeTone, t: &DesignTokens) 
         .border_color(border)
         .text_color(fg)
         .text_size(px(10.0))
+        .line_height(px(14.0))
         .font_weight(gpui::FontWeight::BOLD)
         .child(label.into())
 }
 
 pub fn code_pill(text: impl Into<SharedString>, t: &DesignTokens) -> Div {
     div()
-        .max_w_full()
-        .min_w_0()
-        .overflow_hidden()
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .whitespace_nowrap()
         .px(px(8.0))
         .py(px(2.5))
         .rounded(px(R_SM))
@@ -301,6 +305,7 @@ pub fn code_pill(text: impl Into<SharedString>, t: &DesignTokens) -> Div {
         .text_color(t.fg)
         .font_family("JetBrains Mono")
         .text_size(px(11.5))
+        .line_height(px(16.0))
         .child(text.into())
 }
 
@@ -313,6 +318,7 @@ pub fn page_header(
     div()
         .w_full()
         .min_w_0()
+        .flex_shrink_0()
         .flex()
         .flex_row()
         .flex_wrap()
@@ -360,6 +366,7 @@ pub fn section_header(
     div()
         .w_full()
         .min_w_0()
+        .flex_shrink_0()
         .flex()
         .flex_row()
         .flex_wrap()
@@ -369,7 +376,7 @@ pub fn section_header(
         .child(
             div()
                 .flex_1()
-                .min_w(px(200.0))
+                .min_w(px(180.0))
                 .flex()
                 .flex_col()
                 .gap(px(2.0))
@@ -422,15 +429,14 @@ pub fn metric_tile(
 
     div()
         .flex_1()
-        .min_w(px(165.0))
-        .overflow_hidden()
+        .min_w(px(175.0))
         .flex()
         .flex_col()
         .rounded(px(8.0))
         .bg(t.panel_bg)
         .border_1()
         .border_color(t.hairline)
-        .child(div().w_full().h(px(3.0)).bg(top_accent))
+        .child(div().w_full().h(px(3.0)).rounded_t(px(7.0)).bg(top_accent))
         .child(
             div()
                 .w_full()
@@ -465,6 +471,7 @@ pub fn kv_row(label: impl Into<SharedString>, control: AnyElement, t: &DesignTok
     div()
         .w_full()
         .min_w_0()
+        .flex_shrink_0()
         .flex()
         .flex_row()
         .flex_wrap()
@@ -484,7 +491,6 @@ pub fn kv_row(label: impl Into<SharedString>, control: AnyElement, t: &DesignTok
             div()
                 .flex_1()
                 .min_w(px(170.0))
-                .overflow_hidden()
                 .flex()
                 .flex_row()
                 .flex_wrap()
@@ -568,7 +574,7 @@ where
     let has_label = !lbl.is_empty();
     div()
         .id(ElementId::Name(id.into()))
-        .min_w_0()
+        .flex_shrink_0()
         .flex()
         .flex_row()
         .items_center()
@@ -594,8 +600,6 @@ where
         .when(has_label, |d| {
             d.child(
                 div()
-                    .flex_1()
-                    .min_w_0()
                     .text_size(px(12.5))
                     .line_height(px(17.0))
                     .text_color(t.fg)
@@ -632,7 +636,7 @@ where
                 .px(px(9.0))
                 .on_click(on_dec),
         )
-        .child(code_pill(val_str, t).min_w(px(62.0)).text_center())
+        .child(code_pill(val_str, t).min_w(px(62.0)).justify_center())
         .child(
             btn(format!("{}-inc", id_prefix), "+", BtnVariant::Secondary, false, t)
                 .px(px(9.0))
@@ -685,7 +689,7 @@ pub fn empty_state(
     div()
         .w_full()
         .min_w_0()
-        .overflow_hidden()
+        .flex_shrink_0()
         .flex()
         .flex_col()
         .items_center()
@@ -723,7 +727,7 @@ pub fn loading_state(msg: impl Into<SharedString>, t: &DesignTokens) -> Div {
     div()
         .w_full()
         .min_w_0()
-        .overflow_hidden()
+        .flex_shrink_0()
         .flex()
         .flex_row()
         .items_center()
@@ -748,13 +752,28 @@ pub fn split_two_col(left: AnyElement, right: AnyElement) -> Div {
     div()
         .w_full()
         .min_w_0()
+        .flex_shrink_0()
         .flex()
         .flex_row()
         .flex_wrap()
         .items_start()
         .gap(px(SP_LG))
-        .child(div().flex_1().min_w(px(320.0)).overflow_hidden().child(left))
-        .child(div().flex_1().min_w(px(320.0)).overflow_hidden().child(right))
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(380.0))
+                .flex()
+                .flex_col()
+                .child(left),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(380.0))
+                .flex()
+                .flex_col()
+                .child(right),
+        )
 }
 
 pub fn modal_shell(
@@ -814,7 +833,8 @@ pub fn modal_shell(
                 .min_h_0()
                 .min_w_0()
                 .w_full()
-                .overflow_hidden()
+                .flex()
+                .flex_col()
                 .child(body),
         )
         .child(
@@ -835,5 +855,5 @@ pub fn modal_shell(
 }
 
 pub fn separator(t: &DesignTokens) -> Div {
-    div().w_full().h(px(1.0)).bg(t.hairline)
+    div().w_full().h(px(1.0)).flex_shrink_0().bg(t.hairline)
 }

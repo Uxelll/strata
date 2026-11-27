@@ -162,7 +162,6 @@ impl StrataApp {
                                     div()
                                         .w_full()
                                         .min_w_0()
-                                        .overflow_hidden()
                                         .font_family("JetBrains Mono")
                                         .text_size(px(11.0))
                                         .text_color(t.fg_muted)

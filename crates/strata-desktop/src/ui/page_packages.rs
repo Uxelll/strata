@@ -427,6 +427,8 @@ impl StrataApp {
                     d.child(
                         div()
                             .id("pkg-search-scroll")
+                            .w_full()
+                            .min_w_0()
                             .max_h(px(260.0))
                             .overflow_y_scroll()
                             .flex()
