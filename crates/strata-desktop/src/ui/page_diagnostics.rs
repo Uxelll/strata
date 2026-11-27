@@ -1,8 +1,8 @@
 //! Workspace 3: Diagnostics & Maintenance (`diagnostics`).
 
 use super::design_system::{
-    badge, btn, code_pill, empty_state, list_row, loading_state, metric_tile, page_header, panel,
-    section_header, split_two_col, BadgeTone, BtnVariant,
+    badge, btn, btn_click, code_pill, empty_state, list_row, loading_state, metric_tile,
+    page_header, panel, section_header, split_two_col, BadgeTone, BtnVariant,
 };
 use super::state::ConfirmAction;
 use super::StrataApp;
@@ -20,34 +20,41 @@ impl StrataApp {
         let toolbar = div()
             .flex()
             .flex_row()
+            .flex_wrap()
             .gap(px(8.0))
-            .child(
-                btn("dg-run", "Health Check", BtnVariant::Primary, self.diag.loading, &t)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.trigger_async_diagnostics(
-                            false,
-                            false,
-                            false,
-                            Some("Health check complete."),
-                            cx,
-                        );
-                    })),
-            )
-            .child(
-                btn("dg-strict", "Strict Audit", BtnVariant::Tonal, self.diag.loading, &t)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.trigger_async_diagnostics(true, true, false, None, cx);
-                    })),
-            )
-            .child(
-                btn(
-                    "dg-fix",
-                    "Auto-Remediate Drift",
-                    BtnVariant::Danger,
-                    self.diag.loading,
-                    &t,
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
+            .child(btn_click(
+                "dg-run",
+                "Health Check",
+                BtnVariant::Primary,
+                self.diag.loading,
+                &t,
+                cx.listener(|this, _, _, cx| {
+                    this.trigger_async_diagnostics(
+                        false,
+                        false,
+                        false,
+                        Some("Health check complete."),
+                        cx,
+                    );
+                }),
+            ))
+            .child(btn_click(
+                "dg-strict",
+                "Strict Audit",
+                BtnVariant::Tonal,
+                self.diag.loading,
+                &t,
+                cx.listener(|this, _, _, cx| {
+                    this.trigger_async_diagnostics(true, true, false, None, cx);
+                }),
+            ))
+            .child(btn_click(
+                "dg-fix",
+                "Auto-Remediate Drift",
+                BtnVariant::Danger,
+                self.diag.loading,
+                &t,
+                cx.listener(|this, _, _, cx| {
                     this.open_confirm(
                         "Auto-Remediate Safe Drift",
                         "Automatically repair safe drift (e.g. persist unpersisted folders & fix secret permissions)?",
@@ -57,8 +64,8 @@ impl StrataApp {
                         ConfirmAction::AutoRemediateDrift,
                         cx,
                     );
-                })),
-            )
+                }),
+            ))
             .into_any_element();
 
         let filter_bar = div()
@@ -100,6 +107,7 @@ impl StrataApp {
         let maint_btns = div()
             .flex()
             .flex_row()
+            .flex_wrap()
             .gap(px(6.0))
             .child(
                 btn("dg-gc-jump", "Store GC →", BtnVariant::Tonal, false, &t).on_click(
@@ -269,8 +277,11 @@ impl StrataApp {
                     list_row(&t)
                         .child(
                             div()
+                                .flex_1()
+                                .min_w(px(180.0))
                                 .flex()
                                 .flex_row()
+                                .flex_wrap()
                                 .items_center()
                                 .gap(px(8.0))
                                 .child(code_pill(format!("~/{}", item.name), &t))

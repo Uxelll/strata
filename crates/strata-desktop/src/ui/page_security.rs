@@ -1,7 +1,7 @@
 //! Workspace 10: Security, OpenSSH, Extra Users & Persistent Passwords (`security`).
 
 use super::design_system::{
-    badge, btn, callout, checkbox, code_pill, empty_state, inset_box, kv_row, list_row,
+    badge, btn, btn_click, callout, checkbox, code_pill, empty_state, inset_box, kv_row, list_row,
     number_stepper, page_header, panel, section_header, split_two_col, toggle_switch, BadgeTone,
     BtnVariant,
 };
@@ -78,7 +78,7 @@ impl StrataApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = self.tokens;
-        let doc = load_or_default_manifest(&self.cfg);
+        let doc = self.cached_doc();
         let ss = get_security_status(&doc);
         let extra = list_extra_users(&doc);
         let lockout_warn = self.security.ssh_enable
@@ -113,8 +113,13 @@ impl StrataApp {
                 "Host Hardening & OpenSSH",
                 Some("Declarative security posture in manifest.json"),
                 Some(
-                    btn("sec-save-pol", "Save Policy", BtnVariant::Primary, false, &t)
-                        .on_click(cx.listener(|this, _, _, cx| {
+                    btn_click(
+                        "sec-save-pol",
+                        "Save Policy",
+                        BtnVariant::Primary,
+                        lockout_warn,
+                        &t,
+                        cx.listener(|this, _, _, cx| {
                             let spec = SecurityPolicySpec {
                                 hardening: this.security.hardening.clone(),
                                 firewall: this.security.firewall,
@@ -164,8 +169,9 @@ impl StrataApp {
                                 ConfirmAction::SaveSecurityPolicy { spec },
                                 cx,
                             );
-                        }))
-                        .into_any_element(),
+                        }),
+                    )
+                    .into_any_element(),
                 ),
                 &t,
             ))
@@ -299,12 +305,17 @@ impl StrataApp {
                 .gap(px(6.0))
                 .children(ss.authorized_keys.into_iter().enumerate().map(|(ix, key)| {
                     let k_rm = key.clone();
-                    let display_key = if key.len() > 64 {
+                    let display_key = if key.chars().count() > 64 {
                         let parts: Vec<&str> = key.split_whitespace().collect();
                         if parts.len() >= 3 {
-                            format!("{} {}… {}", parts[0], &parts[1][..parts[1].len().min(20)], parts[2])
+                            let body_prefix: String = parts[1].chars().take(20).collect();
+                            format!("{} {}… {}", parts[0], body_prefix, parts[2])
                         } else {
-                            format!("{}…{}", &key[..36], &key[key.len().saturating_sub(16)..])
+                            let head: String = key.chars().take(36).collect();
+                            let tail_chars: Vec<char> = key.chars().collect();
+                            let tail_start = tail_chars.len().saturating_sub(16);
+                            let tail: String = tail_chars[tail_start..].iter().collect();
+                            format!("{}…{}", head, tail)
                         }
                     } else {
                         key.clone()
@@ -342,10 +353,12 @@ impl StrataApp {
             .child(
                 div()
                     .w_full()
+                    .min_w_0()
                     .flex()
                     .flex_row()
+                    .flex_wrap()
                     .gap(px(8.0))
-                    .child(div().flex_1().child(self.security.new_key.clone()))
+                    .child(div().flex_1().min_w(px(200.0)).child(self.security.new_key.clone()))
                     .child(
                         btn("sec-add-key", "Add Key", BtnVariant::Primary, false, &t).on_click(
                             cx.listener(|this, _, _, cx| {
@@ -361,6 +374,18 @@ impl StrataApp {
 
         let left_col = div().w_full().min_w_0().flex().flex_col().gap(px(14.0)).child(pol_panel).child(keys_panel);
 
+        let sec_p1 = self.security.pw1.read(cx).text();
+        let sec_p2 = self.security.pw2.read(cx).text();
+        let (pw_match_txt, pw_match_tone, pw_can_submit) = if sec_p1.is_empty() {
+            ("Enter a new password", BadgeTone::Muted, false)
+        } else if sec_p2.is_empty() {
+            ("Confirm new password", BadgeTone::Warn, false)
+        } else if sec_p1 == sec_p2 {
+            ("Passwords match ✓", BadgeTone::Ok, true)
+        } else {
+            ("Passwords do not match", BadgeTone::Err, false)
+        };
+
         let pw_panel = panel(&t)
             .child(section_header(
                 "Persistent User Password",
@@ -374,26 +399,35 @@ impl StrataApp {
             .child(kv_row("Target Username", self.security.pw_user.clone().into_any_element(), &t))
             .child(kv_row("New Password", self.security.pw1.clone().into_any_element(), &t))
             .child(kv_row("Confirm Password", self.security.pw2.clone().into_any_element(), &t))
-            .child(
-                btn("sec-upd-pw", "Update Persistent Password", BtnVariant::Primary, false, &t)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        let cfg = this.cfg.clone();
-                        let u = this.security.pw_user.read(cx).text().to_string();
-                        let p1 = this.security.pw1.read(cx).text().to_string();
-                        let p2 = this.security.pw2.read(cx).text().to_string();
-                        let e1 = this.security.pw1.clone();
-                        let e2 = this.security.pw2.clone();
-                        this.run_action(
-                            "Hashing and writing persistent password (0600)...",
-                            None,
-                            true,
-                            move || update_user_password(&cfg, &u, &p1, &p2),
-                            cx,
-                        );
-                        e1.update(cx, |i, cx| i.clear(cx));
-                        e2.update(cx, |i, cx| i.clear(cx));
-                    })),
-            );
+            .child(kv_row("Status", badge(pw_match_txt, pw_match_tone, &t).into_any_element(), &t))
+            .child(btn_click(
+                "sec-upd-pw",
+                "Update Persistent Password",
+                BtnVariant::Primary,
+                !pw_can_submit,
+                &t,
+                cx.listener(|this, _, _, cx| {
+                    let cfg = this.cfg.clone();
+                    let u = this.security.pw_user.read(cx).text().to_string();
+                    let p1 = this.security.pw1.read(cx).text().to_string();
+                    let p2 = this.security.pw2.read(cx).text().to_string();
+                    if p1.is_empty() || p1 != p2 {
+                        this.set_status(false, "Passwords must be non-empty and match.", cx);
+                        return;
+                    }
+                    let e1 = this.security.pw1.clone();
+                    let e2 = this.security.pw2.clone();
+                    this.run_action(
+                        "Hashing and writing persistent password (0600)...",
+                        None,
+                        true,
+                        move || update_user_password(&cfg, &u, &p1, &p2),
+                        cx,
+                    );
+                    e1.update(cx, |i, cx| i.clear(cx));
+                    e2.update(cx, |i, cx| i.clear(cx));
+                }),
+            ));
 
         let extra_body: AnyElement = if extra.is_empty() {
             empty_state(
@@ -412,8 +446,11 @@ impl StrataApp {
                     list_row(&t)
                         .child(
                             div()
+                                .flex_1()
+                                .min_w(px(180.0))
                                 .flex()
                                 .flex_row()
+                                .flex_wrap()
                                 .items_center()
                                 .gap(px(8.0))
                                 .child(code_pill(u.username, &t))

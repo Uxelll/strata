@@ -4,13 +4,12 @@
 //! `list`, `add`, `remove`, `upgrade`, `history`, `diff-closures`, `rollback`, and `wipe-history`.
 
 use super::design_system::{
-    badge, btn, callout, code_pill, empty_state, eyebrow, inset_box, kv_row, list_row,
+    badge, btn, btn_click, callout, code_pill, empty_state, eyebrow, inset_box, kv_row, list_row,
     loading_state, metric_tile, page_header, panel, panel_active, section_header, separator,
     split_two_col, BadgeTone, BtnVariant,
 };
 use super::state::{ConfirmAction, WorkerMsg};
 use super::StrataApp;
-use crate::history::load_history_for_categories;
 use crate::lifecycle::diff_system_generations;
 use crate::nix_profiles::{
     detect_profile_package_conflicts, inspect_store_dependencies, profile_add_packages,
@@ -18,7 +17,7 @@ use crate::nix_profiles::{
     HistoryChangeKind, ProfileFormat,
 };
 use crate::schema::is_valid_pkg_attr;
-use crate::state::{add_packages, list_packages, load_or_default_manifest};
+use crate::state::{add_packages, list_packages};
 use gpui::{div, prelude::*, px, AnyElement, Context, Window};
 use std::path::PathBuf;
 
@@ -123,24 +122,26 @@ impl StrataApp {
             .flex_row()
             .flex_wrap()
             .gap(px(8.0))
-            .child(
-                btn("np-refresh", "Refresh", BtnVariant::Tonal, self.nix_profiles.loading, &t)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.trigger_async_nix_profiles(
-                            Some("Refreshed Nix profile packages, history, and closure diffs."),
-                            cx,
-                        );
-                    })),
-            )
-            .child(
-                btn(
-                    "np-rb-hdr",
-                    "Rollback Previous",
-                    BtnVariant::Secondary,
-                    !has_multiple_gens,
-                    &t,
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
+            .child(btn_click(
+                "np-refresh",
+                "Refresh",
+                BtnVariant::Tonal,
+                self.nix_profiles.loading,
+                &t,
+                cx.listener(|this, _, _, cx| {
+                    this.trigger_async_nix_profiles(
+                        Some("Refreshed Nix profile packages, history, and closure diffs."),
+                        cx,
+                    );
+                }),
+            ))
+            .child(btn_click(
+                "np-rb-hdr",
+                "Rollback Previous",
+                BtnVariant::Secondary,
+                !has_multiple_gens,
+                &t,
+                cx.listener(|this, _, _, cx| {
                     let Some((name, path, _)) = this.active_managed_profile() else {
                         return;
                     };
@@ -157,17 +158,15 @@ impl StrataApp {
                         },
                         cx,
                     );
-                })),
-            )
-            .child(
-                btn(
-                    "np-upg-all",
-                    "Upgrade All",
-                    BtnVariant::Primary,
-                    !can_mutate || !has_existing_pkgs,
-                    &t,
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
+                }),
+            ))
+            .child(btn_click(
+                "np-upg-all",
+                "Upgrade All",
+                BtnVariant::Primary,
+                !can_mutate || !has_existing_pkgs,
+                &t,
+                cx.listener(|this, _, _, cx| {
                     let Some((name, path, _)) = this.active_managed_profile() else {
                         return;
                     };
@@ -186,8 +185,8 @@ impl StrataApp {
                         ConfirmAction::UpgradeAllProfilePackages { name, path },
                         cx,
                     );
-                })),
-            )
+                }),
+            ))
             .into_any_element();
 
         let Some(snap) = self.nix_profiles.snapshot.clone() else {
@@ -575,7 +574,7 @@ impl StrataApp {
                 diag_right.into_any_element(),
             ));
 
-            let recs = load_history_for_categories(&["nix_profiles"], 8);
+            let recs = self.cached_history_for_categories(&["nix_profiles"], 8);
             if !recs.is_empty() {
                 env_footer = env_footer
                     .child(separator(&t))
@@ -629,7 +628,7 @@ impl StrataApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = self.tokens;
-        let declared_pkgs = list_packages(&load_or_default_manifest(&self.cfg));
+        let declared_pkgs = list_packages(&self.cached_doc());
         let conflicts = detect_profile_package_conflicts(&snap.packages, &declared_pkgs);
         let filter_q = self.nix_profiles.pkg_filter.read(cx).text().trim().to_ascii_lowercase();
         let filtered_pkgs: Vec<_> = snap
@@ -681,12 +680,16 @@ impl StrataApp {
                     .items_center()
                     .gap(px(8.0))
                     .child(div().flex_1().min_w(px(240.0)).child(self.nix_profiles.pkg_add.clone()))
-                    .child(
-                        btn("np-pkg-add", "Add to Profile", BtnVariant::Primary, !can_mutate, &t)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.action_add_profile_package(cx);
-                            })),
-                    ),
+                    .child(btn_click(
+                        "np-pkg-add",
+                        "Add to Profile",
+                        BtnVariant::Primary,
+                        !can_mutate,
+                        &t,
+                        cx.listener(|this, _, _, cx| {
+                            this.action_add_profile_package(cx);
+                        }),
+                    )),
             )
             .child(
                 div()
@@ -754,12 +757,7 @@ impl StrataApp {
             pkgs_panel = pkgs_panel.children(filtered_pkgs.into_iter().enumerate().map(|(ix, pkg)| {
                 let first_sp = pkg.store_paths.first().cloned();
                 let el_deps = pkg.element_name.clone();
-                let promo_attr = pkg
-                    .attr_path
-                    .strip_prefix("legacyPackages.x86_64-linux.")
-                    .or_else(|| pkg.attr_path.strip_prefix("packages.x86_64-linux."))
-                    .unwrap_or(&pkg.element_name)
-                    .to_string();
+                let promo_attr = crate::nix_profiles::promote_attr_from_profile_pkg(pkg);
                 let can_promo = is_valid_pkg_attr(&promo_attr);
                 let pp_upg = prof_path.clone();
                 let el_upg = pkg.element_name.clone();
@@ -866,53 +864,61 @@ impl StrataApp {
                                 )
                             })
                             .when(pkg.upgradable, |d| {
-                                d.child(
-                                    btn(format!("np-upg-{}", ix), "Upgrade", BtnVariant::Tonal, !can_mutate, &t)
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            let cfg = this.cfg.clone();
-                                            let pp = pp_upg.clone();
-                                            let el = el_upg.clone();
-                                            this.spawn_worker(
-                                                &format!("Running `nix profile upgrade {}`...", el),
-                                                move |tx| {
-                                                    let res = profile_upgrade_packages(&cfg, &pp, Some(&el), &mut |ev| {
-                                                        let _ = tx.send(WorkerMsg::Progress(ev));
-                                                    });
-                                                    let _ = tx.send(match res {
-                                                        Ok(m) => WorkerMsg::Finished { ok: true, summary: m },
-                                                        Err(e) => WorkerMsg::Finished { ok: false, summary: e },
-                                                    });
-                                                },
-                                                cx,
-                                            );
-                                        })),
-                                )
-                            })
-                            .child(
-                                btn(format!("np-rmp-{}", ix), "Remove", BtnVariant::Danger, !can_mutate, &t)
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.open_confirm(
-                                            "Remove Profile Package",
-                                            format!(
-                                                "Run `nix profile remove {}` on profile '{}'?",
-                                                el_rm, sn_rm
-                                            ),
-                                            Some(format!(
-                                                "Command: nix profile remove --profile {} {}",
-                                                pp_rm.display(),
-                                                el_rm
-                                            )),
-                                            "Remove Package",
-                                            true,
-                                            ConfirmAction::RemoveProfilePackage {
-                                                name: sn_rm.clone(),
-                                                path: pp_rm.clone(),
-                                                element: el_rm.clone(),
+                                d.child(btn_click(
+                                    format!("np-upg-{}", ix),
+                                    "Upgrade",
+                                    BtnVariant::Tonal,
+                                    !can_mutate,
+                                    &t,
+                                    cx.listener(move |this, _, _, cx| {
+                                        let cfg = this.cfg.clone();
+                                        let pp = pp_upg.clone();
+                                        let el = el_upg.clone();
+                                        this.spawn_worker(
+                                            &format!("Running `nix profile upgrade {}`...", el),
+                                            move |tx| {
+                                                let res = profile_upgrade_packages(&cfg, &pp, Some(&el), &mut |ev| {
+                                                    let _ = tx.send(WorkerMsg::Progress(ev));
+                                                });
+                                                let _ = tx.send(match res {
+                                                    Ok(m) => WorkerMsg::Finished { ok: true, summary: m },
+                                                    Err(e) => WorkerMsg::Finished { ok: false, summary: e },
+                                                });
                                             },
                                             cx,
                                         );
-                                    })),
-                            ),
+                                    }),
+                                ))
+                            })
+                            .child(btn_click(
+                                format!("np-rmp-{}", ix),
+                                "Remove",
+                                BtnVariant::Danger,
+                                !can_mutate,
+                                &t,
+                                cx.listener(move |this, _, _, cx| {
+                                    this.open_confirm(
+                                        "Remove Profile Package",
+                                        format!(
+                                            "Run `nix profile remove {}` on profile '{}'?",
+                                            el_rm, sn_rm
+                                        ),
+                                        Some(format!(
+                                            "Command: nix profile remove --profile {} {}",
+                                            pp_rm.display(),
+                                            el_rm
+                                        )),
+                                        "Remove Package",
+                                        true,
+                                        ConfirmAction::RemoveProfilePackage {
+                                            name: sn_rm.clone(),
+                                            path: pp_rm.clone(),
+                                            element: el_rm.clone(),
+                                        },
+                                        cx,
+                                    );
+                                }),
+                            )),
                     )
             }));
         }
@@ -971,15 +977,13 @@ impl StrataApp {
                             }),
                     )
                     .child(div().w(px(200.0)).child(self.nix_profiles.wipe_older.clone()))
-                    .child(
-                        btn(
-                            "np-wipe",
-                            "Wipe History",
-                            BtnVariant::Danger,
-                            !can_mutate || old_gen_count == 0,
-                            &t,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
+                    .child(btn_click(
+                        "np-wipe",
+                        "Wipe History",
+                        BtnVariant::Danger,
+                        !can_mutate || old_gen_count == 0,
+                        &t,
+                        cx.listener(|this, _, _, cx| {
                             let Some((name, path, _)) = this.active_managed_profile() else {
                                 return;
                             };
@@ -1017,8 +1021,8 @@ impl StrataApp {
                                 },
                                 cx,
                             );
-                        })),
-                    ),
+                        }),
+                    )),
             );
 
         let timeline_body: AnyElement = if snap.history.is_empty() && snap.generations.is_empty() {
@@ -1108,31 +1112,35 @@ impl StrataApp {
                                                     })),
                                             )
                                         })
-                                        .child(
-                                            btn(format!("np-hsw-{}", g_num), format!("Switch to Gen {}", g_num), BtnVariant::Tonal, !can_mutate, &t)
-                                                .on_click(cx.listener(move |this, _, _, cx| {
-                                                    this.open_confirm(
-                                                        "Switch Profile Generation",
-                                                        format!(
-                                                            "Switch profile '{}' to Generation {}?",
-                                                            s_nm, g_num
-                                                        ),
-                                                        Some(format!(
-                                                            "Command: nix profile rollback --profile {} --to {}",
-                                                            p_sw.display(),
-                                                            g_num
-                                                        )),
-                                                        format!("Switch to Gen {}", g_num),
-                                                        false,
-                                                        ConfirmAction::RollbackNixProfile {
-                                                            name: s_nm.clone(),
-                                                            path: p_sw.clone(),
-                                                            generation: Some(g_num),
-                                                        },
-                                                        cx,
-                                                    );
-                                                })),
-                                        ),
+                                        .child(btn_click(
+                                            format!("np-hsw-{}", g_num),
+                                            format!("Switch to Gen {}", g_num),
+                                            BtnVariant::Tonal,
+                                            !can_mutate,
+                                            &t,
+                                            cx.listener(move |this, _, _, cx| {
+                                                this.open_confirm(
+                                                    "Switch Profile Generation",
+                                                    format!(
+                                                        "Switch profile '{}' to Generation {}?",
+                                                        s_nm, g_num
+                                                    ),
+                                                    Some(format!(
+                                                        "Command: nix profile rollback --profile {} --to {}",
+                                                        p_sw.display(),
+                                                        g_num
+                                                    )),
+                                                    format!("Switch to Gen {}", g_num),
+                                                    false,
+                                                    ConfirmAction::RollbackNixProfile {
+                                                        name: s_nm.clone(),
+                                                        path: p_sw.clone(),
+                                                        generation: Some(g_num),
+                                                    },
+                                                    cx,
+                                                );
+                                            }),
+                                        )),
                                 )
                             }),
                     )
@@ -1264,8 +1272,13 @@ impl StrataApp {
                         "Compare Any Two Generations",
                         Some("Pick a source and target generation to inspect full runtime dependency & disk-size differences"),
                         Some(
-                            btn("np-cmp-go", "Compare Selected", BtnVariant::Primary, !can_cmp, &t)
-                                .on_click(cx.listener(move |this, _, _, cx| {
+                            btn_click(
+                                "np-cmp-go",
+                                "Compare Selected",
+                                BtnVariant::Primary,
+                                !can_cmp,
+                                &t,
+                                cx.listener(move |this, _, _, cx| {
                                     let (Some(a), Some(b), Some(fn_), Some(tn_)) =
                                         (from_sp.clone(), to_sp.clone(), sel_from, sel_to)
                                     else {
@@ -1278,8 +1291,9 @@ impl StrataApp {
                                         move || diff_system_generations(&a, &b),
                                         cx,
                                     );
-                                }))
-                                .into_any_element(),
+                                }),
+                            )
+                            .into_any_element(),
                         ),
                         &t,
                     ))

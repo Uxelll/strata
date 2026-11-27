@@ -14,8 +14,14 @@ impl StrataApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = self.tokens;
-        let active_id = current_theme_id(&self.cfg);
+        let active_id = self.active_theme_id.clone();
         let active_meta = get_theme(&active_id);
+        let manifest_palette = self
+            .cached_shell
+            .as_ref()
+            .map(|s| s.status.palette.clone())
+            .unwrap_or_else(|| current_theme_id(&self.cfg));
+        let is_preview_only = active_id != manifest_palette;
 
         let active_panel = panel(&t)
             .child(
@@ -26,6 +32,13 @@ impl StrataApp {
                     .items_center()
                     .gap(px(8.0))
                     .child(badge("ACTIVE", BadgeTone::Ok, &t))
+                    .when(is_preview_only, |d| {
+                        d.child(badge(
+                            format!("MANIFEST: {}", manifest_palette),
+                            BadgeTone::Warn,
+                            &t,
+                        ))
+                    })
                     .child(
                         div()
                             .text_size(px(13.5))
@@ -119,6 +132,7 @@ impl StrataApp {
                             div()
                                 .flex()
                                 .flex_row()
+                                .flex_wrap()
                                 .gap(px(8.0))
                                 .child(
                                     btn(

@@ -61,12 +61,14 @@ pub fn create_snapshot(cfg: &AppConfig, label: &str) -> Result<String, String> {
     } else {
         label.trim()
     };
-    if !clean_label
-        .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    if clean_label.len() > 48
+        || clean_label.starts_with('-')
+        || !clean_label
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
     {
         return Err(
-            "snapshot label must contain only alphanumeric, '-', or '_' characters".into(),
+            "snapshot label must be 1–48 alphanumeric, '-', or '_' characters (and not start with '-')".into(),
         );
     }
     let ts = SystemTime::now()

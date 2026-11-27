@@ -137,6 +137,7 @@ pub struct ShellSnapshot {
     pub diff: Result<ManifestDiffReport, String>,
     pub doc: JsonValue,
     pub pkg_sync: PackageSyncReport,
+    pub history: Vec<crate::history::OperationRecord>,
 }
 
 #[derive(Clone, Debug)]
@@ -301,6 +302,8 @@ pub struct PackagesState {
     pub selected: HashSet<String>,
     pub verify_cache: HashMap<String, PackageVerifyInfo>,
     pub profile_pkgs_cache: Vec<(String, Vec<NixProfilePackage>)>,
+    pub profile_scan_seq: u64,
+    pub nixpkgs_pill: String,
     pub active_profile_name: String,
     pub active_profile_path: Option<PathBuf>,
     pub verify_seq: u64,
@@ -336,6 +339,8 @@ pub struct PersistenceState {
     pub path_input: Entity<TextInput>,
     pub search_input: Entity<TextInput>,
     pub show_builtins: bool,
+    pub mounted_paths: HashSet<String>,
+    pub builtin_ledger: Option<JsonValue>,
 }
 
 pub struct ProfilesState {
@@ -351,6 +356,8 @@ pub struct ProfilesState {
     pub perf_irq: bool,
     pub perf_oomd_pct: i64,
     pub show_history: bool,
+    pub has_battery: bool,
+    pub has_kvm: bool,
 }
 
 pub struct DisplayState {
@@ -497,4 +504,5 @@ pub struct InstallerState {
     pub gpus_cache: Vec<String>,
     pub prime_cache: Option<JsonValue>,
     pub preseed_imported: bool,
+    pub mounts_cache: String,
 }

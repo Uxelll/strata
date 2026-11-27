@@ -1,7 +1,7 @@
 //! Workspace 8: Display, Hardware Topology & Wayland Monitors (`display`).
 
 use super::design_system::{
-    badge, btn, code_pill, empty_state, kv_row, list_row, number_stepper,
+    badge, btn, btn_click, code_pill, empty_state, kv_row, list_row, number_stepper,
     page_header, panel, section_header, split_two_col, toggle_switch, BadgeTone, BtnVariant,
 };
 use super::state::ConfirmAction;
@@ -10,14 +10,14 @@ use crate::contract::audio_profiles;
 use crate::hardware::detect_drm_outputs;
 use crate::schema::{DESKTOP_MOTION_PROFILES, ROTATIONS, VRR_MODES};
 use crate::state::{
-    get_desktop_prefs, list_monitors, load_or_default_manifest, remove_monitor, set_monitor,
-    update_desktop_prefs, DesktopDisplayPrefs, MonitorConfig,
+    get_desktop_prefs, list_monitors, remove_monitor, set_monitor, update_desktop_prefs,
+    DesktopDisplayPrefs, MonitorConfig,
 };
 use gpui::{div, prelude::*, px, AnyElement, Context, Window};
 
 impl StrataApp {
     pub(super) fn refresh_display_state(&mut self, cx: &mut Context<Self>) {
-        let doc = load_or_default_manifest(&self.cfg);
+        let doc = self.cached_doc();
         let dp = get_desktop_prefs(&doc);
         self.display.motion_profile = dp.motion_profile;
         self.display.audio_profile = dp.audio_profile;
@@ -34,7 +34,7 @@ impl StrataApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = self.tokens;
-        let doc = load_or_default_manifest(&self.cfg);
+        let doc = self.cached_doc();
         let mons = list_monitors(&doc);
 
         let motion_sel = div()
@@ -154,7 +154,8 @@ impl StrataApp {
                 &t,
             ));
 
-        let mons_body: AnyElement = if mons.is_empty() {
+        let mons_empty = mons.is_empty();
+        let mons_body: AnyElement = if mons_empty {
             empty_state(
                 "Automatic Wayland Layout",
                 "Managed automatically by KWin Wayland with capability-checked VRR. Add an override on the right.",
@@ -173,19 +174,23 @@ impl StrataApp {
                         .child(
                             div()
                                 .flex_1()
+                                .min_w(px(180.0))
                                 .flex()
                                 .flex_col()
                                 .gap(px(3.0))
                                 .child(
                                     div()
+                                        .w_full()
+                                        .min_w_0()
                                         .flex()
                                         .flex_row()
+                                        .flex_wrap()
                                         .items_center()
                                         .gap(px(8.0))
                                         .child(code_pill(m.output.clone(), &t))
                                         .child(div().text_size(px(12.5)).text_color(t.fg).child(m.mode.clone())),
                                 )
-                                .child(div().text_size(px(11.5)).text_color(t.fg_muted).child(
+                                .child(div().w_full().min_w_0().text_size(px(11.5)).text_color(t.fg_muted).child(
                                     format!(
                                         "pos={} · scale={} · vrr={} · rot={}",
                                         m.position, m.scale, m.vrr, m.rotation
@@ -194,8 +199,10 @@ impl StrataApp {
                         )
                         .child(
                             div()
+                                .flex_shrink_0()
                                 .flex()
                                 .flex_row()
+                                .flex_wrap()
                                 .gap(px(6.0))
                                 .child(
                                     btn(format!("dsp-ed-{}", ix), "Edit", BtnVariant::Tonal, false, &t)
@@ -239,8 +246,13 @@ impl StrataApp {
                 "Declared Monitor Outputs",
                 Some("Click Edit on an output to load it into the editor"),
                 Some(
-                    btn("dsp-clr", "Clear Overrides", BtnVariant::Danger, false, &t)
-                        .on_click(cx.listener(|this, _, _, cx| {
+                    btn_click(
+                        "dsp-clr",
+                        "Clear Overrides",
+                        BtnVariant::Danger,
+                        mons_empty,
+                        &t,
+                        cx.listener(|this, _, _, cx| {
                             this.open_confirm(
                                 "Clear Monitor Overrides",
                                 "Remove all declarative monitor overrides and revert to automatic KWin Wayland layout?",
@@ -250,8 +262,9 @@ impl StrataApp {
                                 ConfirmAction::ClearMonitors,
                                 cx,
                             );
-                        }))
-                        .into_any_element(),
+                        }),
+                    )
+                    .into_any_element(),
                 ),
                 &t,
             ))
@@ -280,8 +293,11 @@ impl StrataApp {
                     list_row(&t)
                         .child(
                             div()
+                                .flex_1()
+                                .min_w(px(180.0))
                                 .flex()
                                 .flex_row()
+                                .flex_wrap()
                                 .items_center()
                                 .gap(px(8.0))
                                 .child(code_pill(d.connector.clone(), &t))

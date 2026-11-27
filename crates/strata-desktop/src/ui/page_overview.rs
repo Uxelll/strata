@@ -6,7 +6,6 @@ use super::design_system::{
 };
 use super::state::ConfirmAction;
 use super::StrataApp;
-use crate::history::load_history;
 use crate::lifecycle::{get_manifest_diff, get_system_status, PendingState};
 use crate::state::initialize_manifest_from_template;
 use crate::theme::get_theme;
@@ -29,6 +28,7 @@ impl StrataApp {
         let hdr_actions = div()
             .flex()
             .flex_row()
+            .flex_wrap()
             .gap(px(8.0))
             .child(
                 btn("ov-health", "Health Audit", BtnVariant::Tonal, false, &t).on_click(
@@ -67,12 +67,19 @@ impl StrataApp {
         )
         .when(!status.manifest_exists, |d| {
             d.child(
-                btn("ov-init-manifest", "Initialize manifest.json", BtnVariant::Primary, false, &t)
-                    .mt(px(4.0))
+                div().px(px(12.0)).pb(px(12.0)).child(
+                    btn(
+                        "ov-init-manifest",
+                        "Initialize manifest.json",
+                        BtnVariant::Primary,
+                        false,
+                        &t,
+                    )
                     .on_click(cx.listener(|this, _, _, cx| {
                         let cfg = this.cfg.clone();
                         this.run_save(None, move || initialize_manifest_from_template(&cfg), cx);
                     })),
+                ),
             )
         });
 
@@ -118,7 +125,7 @@ impl StrataApp {
 
         // Diff Left Panel
         let mut has_diff_action = false;
-        let mut diff_btns = div().flex().flex_row().gap(px(8.0));
+        let mut diff_btns = div().flex().flex_row().flex_wrap().gap(px(8.0));
         if let Ok(ref d) = diff_res {
             if d.pending_state == PendingState::RebuildNeeded {
                 has_diff_action = true;
@@ -184,7 +191,7 @@ impl StrataApp {
                                         .min_w_0()
                                         .font_family("JetBrains Mono")
                                         .text_size(px(11.5))
-                                        .text_color(t.fg_muted)
+                                        .text_color(t.err_fg)
                                         .child(format!("− {}", ch.before)),
                                 )
                                 .child(
@@ -193,7 +200,7 @@ impl StrataApp {
                                         .min_w_0()
                                         .font_family("JetBrains Mono")
                                         .text_size(px(11.5))
-                                        .text_color(t.fg)
+                                        .text_color(t.ok_fg)
                                         .child(format!("+ {}", ch.after)),
                                 ),
                         )
@@ -570,20 +577,23 @@ impl StrataApp {
             .child(svc_body);
 
         // Activity Feed
-        let records = load_history(20);
-        let filtered_records: Vec<_> = records
-            .into_iter()
+        let filtered_records: Vec<_> = self
+            .cached_history()
+            .iter()
+            .take(20)
             .filter(|r| match self.overview.activity_filter.as_str() {
                 "ok" => r.ok,
                 "err" => !r.ok,
                 _ => true,
             })
             .take(10)
+            .cloned()
             .collect();
 
         let act_controls = div()
             .flex()
             .flex_row()
+            .flex_wrap()
             .gap(px(6.0))
             .children([("all", "All"), ("ok", "OK"), ("err", "Errors")].into_iter().map(
                 |(fid, lbl)| {

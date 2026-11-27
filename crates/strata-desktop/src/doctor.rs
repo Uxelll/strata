@@ -347,22 +347,44 @@ pub fn run_diagnostics(
         .as_ref()
         .and_then(|d| d.get("username").and_then(|v| v.as_str()))
         .unwrap_or("user");
-    let passwd_path = secrets_dir.join(format!("{}.passwd", user));
-    if passwd_path.exists() {
+    let mut secret_files: Vec<std::path::PathBuf> = Vec::new();
+    if let Ok(entries) = fs::read_dir(&secrets_dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.extension().and_then(|e| e.to_str()) == Some("passwd") {
+                secret_files.push(p);
+            }
+        }
+        secret_files.sort();
+    }
+    let primary_passwd = secrets_dir.join(format!("{}.passwd", user));
+    if primary_passwd.exists() && !secret_files.contains(&primary_passwd) {
+        secret_files.push(primary_passwd);
+    }
+    for passwd_path in secret_files {
         let mode = fs::metadata(&passwd_path)
             .map(|m| m.permissions().mode() & 0o777)
             .unwrap_or(0);
+        let fname = passwd_path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("secret");
+        let check_name = if fname == format!("{}.passwd", user) {
+            "secret_passwd_mode".to_string()
+        } else {
+            format!("secret_passwd_mode:{}", fname)
+        };
         if mode == 0o600 {
             checks.push(CheckItem {
                 category: "persistence",
-                name: "secret_passwd_mode".into(),
+                name: check_name,
                 status: "ok",
                 detail: format!("{} has strict 0600 permissions", passwd_path.display()),
             });
         } else {
             checks.push(CheckItem {
                 category: "persistence",
-                name: "secret_passwd_mode".into(),
+                name: check_name,
                 status: "fail",
                 detail: format!(
                     "{} has insecure mode {:04o} (expected 0600)",
@@ -577,18 +599,8 @@ pub fn run_diagnostics(
     }
 
     // 8. User Nix Profile, Store, Broken Symlink & Systemd Health Audits
+    // (audit_nix_profiles() already emits nix_daemon_socket + per-profile checks.)
     checks.extend(crate::nix_profiles::audit_nix_profiles());
-    let daemon_sock = Path::new("/nix/var/nix/daemon-socket/socket").exists();
-    checks.push(CheckItem {
-        category: "nix_profiles",
-        name: "nix_daemon_socket".into(),
-        status: if daemon_sock { "ok" } else { "warn" },
-        detail: if daemon_sock {
-            "nix-daemon socket active at /nix/var/nix/daemon-socket/socket".into()
-        } else {
-            "nix-daemon socket not detected; multi-user Nix operations may require root or single-user mode".into()
-        },
-    });
     for (mount_path, check_name, label) in [
         (Path::new("/nix"), "nix_store_usage", "/nix store"),
         (Path::new("/"), "root_tmpfs_usage", "Ephemeral /"),
@@ -1281,6 +1293,47 @@ mod tests {
         let found_broken = scan_broken_symlinks_in(&[&sym_dir]);
         assert_eq!(found_broken.len(), 1);
         assert!(found_broken[0].ends_with("dangling"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_doctor_checks_all_secret_passwds_and_no_duplicate_daemon_socket() {
+        let dir = env::temp_dir().join(format!("strata-doctor-sec-all-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let secrets = dir.join("persist/secrets");
+        fs::create_dir_all(&secrets).unwrap();
+        fs::set_permissions(&secrets, fs::Permissions::from_mode(0o700)).unwrap();
+
+        let primary = secrets.join("user.passwd");
+        let extra = secrets.join("ops.passwd");
+        fs::write(&primary, "$y$hash\n").unwrap();
+        fs::write(&extra, "$y$hash2\n").unwrap();
+        fs::set_permissions(&primary, fs::Permissions::from_mode(0o600)).unwrap();
+        fs::set_permissions(&extra, fs::Permissions::from_mode(0o644)).unwrap();
+
+        let overrides = ConfigOverrides {
+            flake_dir: Some(dir.clone()),
+            manifest_path: Some(dir.join("manifest.json")),
+            persist_root: Some(dir.join("persist")),
+            lock_file: Some(dir.join("strata.lock")),
+            ..Default::default()
+        };
+        let cfg = AppConfig::resolve_with_env(&overrides, &BTreeMap::new()).unwrap();
+        initialize_manifest_from_template(&cfg).unwrap();
+
+        let rep = run_diagnostics(&cfg, false, false);
+        assert_eq!(
+            rep.checks.iter().filter(|c| c.name == "nix_daemon_socket").count(),
+            1,
+            "nix_daemon_socket check must not be emitted twice"
+        );
+        assert!(
+            rep.checks
+                .iter()
+                .any(|c| c.name == "secret_passwd_mode:ops.passwd" && c.status == "fail"),
+            "extra user insecure passwd file must be flagged"
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }

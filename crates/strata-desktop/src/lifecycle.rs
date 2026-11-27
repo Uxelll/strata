@@ -238,11 +238,71 @@ pub(crate) fn canonicalize_manifest_for_diff(doc: &JsonValue) -> JsonValue {
         .and_then(|v| v.as_str())
         .unwrap_or("desktop")
         .to_string();
+    let gaming_feat = normalized
+        .get_path(&["features", "gaming"])
+        .and_then(|v| v.as_bool())
+        .unwrap_or(profile == "gaming");
+    let printing_feat = normalized
+        .get_path(&["features", "printing"])
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let scanning_feat = normalized
+        .get_path(&["features", "scanning"])
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let hardening = normalized
+        .get_path(&["security", "hardening"])
+        .and_then(|v| v.as_str())
+        .unwrap_or("standard");
     let mut base = default_manifest_template();
     base.set_path(&["features", "gaming"], JsonValue::Bool(profile == "gaming"));
     base.set_path(
+        &["desktop", "audioProfile"],
+        JsonValue::String(
+            if profile == "gaming" || profile == "workstation" {
+                "low-latency"
+            } else {
+                "balanced"
+            }
+            .into(),
+        ),
+    );
+    base.set_path(
+        &["hardware", "thunderbolt"],
+        JsonValue::Bool(profile == "laptop" || profile == "workstation"),
+    );
+    base.set_path(&["hardware", "sensors"], JsonValue::Bool(profile == "laptop"));
+    base.set_path(
+        &["security", "apparmor"],
+        JsonValue::Bool(hardening == "strict"),
+    );
+    base.set_path(
+        &["network", "mdns"],
+        JsonValue::Bool(printing_feat || scanning_feat),
+    );
+    base.set_path(
+        &["network", "macRandomization"],
+        JsonValue::Bool(profile == "laptop" || profile == "powersave"),
+    );
+    base.set_path(
         &["performance", "tuning"],
         JsonValue::Bool(profile != "powersave"),
+    );
+    base.set_path(
+        &["performance", "nixDaemonIsolation"],
+        JsonValue::Bool(profile != "server"),
+    );
+    base.set_path(
+        &["performance", "gamemode"],
+        JsonValue::Bool(gaming_feat || profile == "gaming"),
+    );
+    base.set_path(
+        &["performance", "thermald"],
+        JsonValue::Bool(profile == "laptop" || profile == "powersave"),
+    );
+    base.set_path(
+        &["performance", "irqbalance"],
+        JsonValue::Bool(profile == "workstation" || profile == "server"),
     );
     deep_merge_json(&mut base, &normalized);
 
@@ -934,7 +994,13 @@ pub fn build_and_preview_closure(
 
     let mut build_cmd = Command::new("nix");
     build_cmd
-        .args(["build", &build_attr, "--out-link"])
+        .args([
+            "--extra-experimental-features",
+            "nix-command flakes",
+            "build",
+            &build_attr,
+            "--out-link",
+        ])
         .arg(&out_link);
     run_streaming_command(&mut build_cmd, "Nix Build", 15, 80, on_progress)
         .map_err(|(err, recent)| {
@@ -964,7 +1030,13 @@ pub fn build_and_preview_closure(
             log_line: Some(":: Computing nix store diff-closures".into()),
         });
         let diff_out = Command::new("nix")
-            .args(["store", "diff-closures", "/run/current-system"])
+            .args([
+                "--extra-experimental-features",
+                "nix-command flakes",
+                "store",
+                "diff-closures",
+                "/run/current-system",
+            ])
             .arg(&out_link)
             .output();
         match diff_out {
@@ -1322,8 +1394,14 @@ pub fn update_flake_lock(
         }
 
         let mut cmd = Command::new("nix");
-        cmd.args(["flake", "update", "--flake"])
-            .arg(&cfg.flake_dir.value);
+        cmd.args([
+            "--extra-experimental-features",
+            "nix-command flakes",
+            "flake",
+            "update",
+            "--flake",
+        ])
+        .arg(&cfg.flake_dir.value);
         run_streaming_command(&mut cmd, "Flake Update", 10, 75, on_progress)
             .map_err(|(err, _)| err)?;
 
@@ -1694,7 +1772,12 @@ pub fn clean_system(
 
     if optimise {
         let mut opt_cmd = Command::new("nix");
-        opt_cmd.args(["store", "optimise"]);
+        opt_cmd.args([
+            "--extra-experimental-features",
+            "nix-command flakes",
+            "store",
+            "optimise",
+        ]);
         run_streaming_command(&mut opt_cmd, "Optimise Store", 80, 100, on_progress)
             .map_err(|(err, _)| format!("nix store optimise failed: {}", err))?;
     }
@@ -1851,13 +1934,16 @@ mod tests {
         )
         .unwrap();
 
-        // Activated manifest from NixOS has all expanded defaults + gaming profile default (`features.gaming = true`) and different key order
+        // Activated manifest from NixOS has all expanded defaults + gaming profile defaults
+        // (`features.gaming = true`, `desktop.audioProfile = "low-latency"`, `performance.gamemode = true`) and different key order
         let mut act = default_manifest_template();
         act.set("profile", JsonValue::String("gaming".into()));
         act.set("username", JsonValue::String("alice".into()));
         act.set("hostname", JsonValue::String("strata-box".into()));
         act.set_path(&["storage", "disk"], JsonValue::String("/dev/nvme0n1".into()));
         act.set_path(&["features", "gaming"], JsonValue::Bool(true));
+        act.set_path(&["desktop", "audioProfile"], JsonValue::String("low-latency".into()));
+        act.set_path(&["performance", "gamemode"], JsonValue::Bool(true));
         let act_path = dir.join("activated-manifest.json");
         fs::write(&act_path, format!("{}\n", act.to_string_compact())).unwrap();
 
@@ -1967,5 +2053,38 @@ mod tests {
         assert_eq!(lbl, "26.11.20261121.2786a2a");
         assert!(diff_system_generations("/etc/passwd", "/nix/store/missing").is_err());
         assert!(diff_system_generations("/nix/store/nonexistent-a", "/nix/store/nonexistent-b").is_err());
+    }
+
+    #[test]
+    fn test_canonicalize_manifest_for_diff_matches_expanded_profile_defaults() {
+        // A sparse laptop manifest omitting profile-derived defaults must NOT show false drift
+        // against the fully-materialized activated-manifest.json produced by modules/options.nix.
+        let sparse_laptop = JsonValue::parse(
+            r#"{
+              "schemaVersion": 2,
+              "profile": "laptop",
+              "storage": { "disk": "/dev/nvme0n1" },
+              "security": { "hardening": "strict" },
+              "features": { "printing": true }
+            }"#,
+        )
+        .unwrap();
+
+        let mut activated_laptop = canonicalize_manifest_for_diff(&sparse_laptop);
+        // Simulate explicit values emitted by NixOS modules/options.nix for laptop + strict + printing
+        activated_laptop.set_path(&["hardware", "thunderbolt"], JsonValue::Bool(true));
+        activated_laptop.set_path(&["hardware", "sensors"], JsonValue::Bool(true));
+        activated_laptop.set_path(&["security", "apparmor"], JsonValue::Bool(true));
+        activated_laptop.set_path(&["network", "mdns"], JsonValue::Bool(true));
+        activated_laptop.set_path(&["network", "macRandomization"], JsonValue::Bool(true));
+        activated_laptop.set_path(&["performance", "thermald"], JsonValue::Bool(true));
+        activated_laptop.set_path(&["performance", "nixDaemonIsolation"], JsonValue::Bool(true));
+
+        let canon_sparse = canonicalize_manifest_for_diff(&sparse_laptop);
+        let canon_act = canonicalize_manifest_for_diff(&activated_laptop);
+        assert!(
+            json_semantically_eq(&canon_sparse, &canon_act),
+            "sparse laptop manifest should match materialized NixOS defaults without drift"
+        );
     }
 }

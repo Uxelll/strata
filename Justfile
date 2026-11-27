@@ -2,7 +2,7 @@
 
 default: check
 
-# Build the native GTK 4 desktop application, launchers, icons, and Polkit policy
+# Build the native GPUI 0.2.2 desktop application, launchers, icons, and Polkit policy
 build:
     nix --extra-experimental-features 'nix-command flakes' build .#strata-desktop --no-link
 

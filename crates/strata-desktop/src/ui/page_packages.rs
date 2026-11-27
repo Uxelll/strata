@@ -1,12 +1,11 @@
 //! Workspace 4: Declarative Packages (`packages`).
 
 use super::design_system::{
-    badge, btn, callout, checkbox, code_pill, empty_state, inset_box, list_row, metric_tile,
-    page_header, panel, section_header, BadgeTone, BtnVariant,
+    badge, btn, btn_click, callout, checkbox, code_pill, empty_state, inset_box, list_row,
+    metric_tile, page_header, panel, section_header, BadgeTone, BtnVariant,
 };
 use super::state::{ConfirmAction, ModalState, PathTarget, WorkerMsg};
 use super::StrataApp;
-use crate::history::load_history_for_categories;
 use crate::lifecycle::check_flake_inputs;
 use crate::nix_profiles::{
     discover_nix_profiles, list_profile_packages, profile_add_package,
@@ -18,9 +17,7 @@ use crate::packages::{
     PackageVerifyInfo, VerifyStatus,
 };
 use crate::schema::is_valid_pkg_attr;
-use crate::state::{
-    add_packages, list_packages, load_or_default_manifest, parse_package_input, remove_packages,
-};
+use crate::state::{add_packages, list_packages, parse_package_input, remove_packages};
 use gpui::{div, prelude::*, px, AnyElement, Context, Window};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -70,29 +67,53 @@ fn matches_status_filter(
 
 impl StrataApp {
     pub(super) fn refresh_packages_state(&mut self, cx: &mut Context<Self>) {
-        let doc = load_or_default_manifest(&self.cfg);
+        let doc = self.cached_doc();
         let declared_set: HashSet<String> = list_packages(&doc).into_iter().collect();
         self.packages.selected.retain(|p| declared_set.contains(p));
         self.packages.verify_cache.retain(|p, _| declared_set.contains(p));
+        self.packages.nixpkgs_pill = check_flake_inputs(&self.cfg)
+            .ok()
+            .and_then(|v| {
+                v.into_iter()
+                    .find(|i| i.name == "nixpkgs")
+                    .map(|i| format!("{}: {} ({}d ago)", i.name, i.short_rev, i.age_days))
+            })
+            .unwrap_or_else(|| "nixpkgs: locked".into());
 
-        let profiles = discover_nix_profiles();
-        let active_prof = profiles
-            .iter()
-            .find(|p| p.is_active)
-            .or_else(|| profiles.first());
-        self.packages.active_profile_name =
-            active_prof.map(|p| p.name.clone()).unwrap_or_default();
-        self.packages.active_profile_path = active_prof.map(|p| p.path.clone());
-        let mut cache = Vec::new();
-        for p in &profiles {
-            if let Ok(pkgs) = list_profile_packages(&p.path) {
-                if !pkgs.is_empty() {
-                    cache.push((p.name.clone(), pkgs));
-                }
-            }
-        }
-        self.packages.profile_pkgs_cache = cache;
+        // Scan Nix profiles and run `nix profile list --json` OFF the GPUI UI thread.
+        self.packages.profile_scan_seq = self.packages.profile_scan_seq.wrapping_add(1);
+        let seq = self.packages.profile_scan_seq;
         cx.notify();
+        self.run_bg(
+            move || {
+                let profiles = discover_nix_profiles();
+                let active_prof = profiles
+                    .iter()
+                    .find(|p| p.is_active)
+                    .or_else(|| profiles.first());
+                let active_name = active_prof.map(|p| p.name.clone()).unwrap_or_default();
+                let active_path = active_prof.map(|p| p.path.clone());
+                let mut cache = Vec::new();
+                for p in &profiles {
+                    if let Ok(pkgs) = list_profile_packages(&p.path) {
+                        if !pkgs.is_empty() {
+                            cache.push((p.name.clone(), pkgs));
+                        }
+                    }
+                }
+                (active_name, active_path, cache)
+            },
+            move |this, (active_name, active_path, cache), cx| {
+                if this.packages.profile_scan_seq != seq {
+                    return;
+                }
+                this.packages.active_profile_name = active_name;
+                this.packages.active_profile_path = active_path;
+                this.packages.profile_pkgs_cache = cache;
+                cx.notify();
+            },
+            cx,
+        );
     }
 
     pub(super) fn action_add_declared_packages(&mut self, cx: &mut Context<Self>) {
@@ -133,7 +154,9 @@ impl StrataApp {
                     let matching: Vec<String> = profile_pkgs
                         .iter()
                         .filter(|(_, pkgs)| {
-                            pkgs.iter().any(|p| p.element_name == info.attr || p.attr_path.ends_with(&info.attr))
+                            pkgs.iter().any(|p| {
+                                crate::nix_profiles::profile_pkg_matches_declared_attr(p, &info.attr)
+                            })
                         })
                         .map(|(n, _)| n.clone())
                         .collect();
@@ -172,46 +195,41 @@ impl StrataApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = self.tokens;
-        let doc = load_or_default_manifest(&self.cfg);
+        let doc = self.cached_doc();
         let all_pkgs = list_packages(&doc);
         let declared_set: HashSet<String> = all_pkgs.iter().cloned().collect();
-        let sync = compute_package_sync_for_config(&self.cfg, &doc);
+        let sync = self
+            .cached_shell
+            .as_ref()
+            .map(|s| s.pkg_sync.clone())
+            .unwrap_or_else(|| compute_package_sync_for_config(&self.cfg, &doc));
         let builtins = builtin_packages_for_manifest(&doc);
         let overlap_set: HashSet<String> =
             redundant_builtin_packages(&doc, &all_pkgs).into_iter().collect();
         let prof_overlaps =
             find_profile_package_overlaps(&all_pkgs, &self.packages.profile_pkgs_cache);
 
-        let nixpkgs_pill = check_flake_inputs(&self.cfg)
-            .ok()
-            .and_then(|v| {
-                v.into_iter()
-                    .find(|i| i.name == "nixpkgs")
-                    .map(|i| format!("{}: {} ({}d ago)", i.name, i.short_rev, i.age_days))
-            })
-            .unwrap_or_else(|| "nixpkgs: locked".into());
+        let nixpkgs_pill = self.packages.nixpkgs_pill.clone();
 
         let hdr_actions = div()
             .flex()
             .flex_row()
             .flex_wrap()
             .gap(px(8.0))
-            .child(
-                btn(
-                    "pkg-verify",
-                    if self.packages.verify_loading {
-                        "Verifying..."
-                    } else {
-                        "Verify Attributes"
-                    },
-                    BtnVariant::Tonal,
-                    self.packages.verify_loading,
-                    &t,
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
+            .child(btn_click(
+                "pkg-verify",
+                if self.packages.verify_loading {
+                    "Verifying..."
+                } else {
+                    "Verify Attributes"
+                },
+                BtnVariant::Tonal,
+                self.packages.verify_loading,
+                &t,
+                cx.listener(|this, _, _, cx| {
                     this.trigger_async_package_verify(cx);
-                })),
-            )
+                }),
+            ))
             .child(
                 btn("pkg-import", "Import...", BtnVariant::Secondary, false, &t).on_click(
                     cx.listener(|this, _, _, cx| {
@@ -316,6 +334,7 @@ impl StrataApp {
                     div()
                         .flex()
                         .flex_row()
+                        .flex_wrap()
                         .items_center()
                         .gap(px(6.0))
                         .child(code_pill(nixpkgs_pill, &t))
@@ -355,18 +374,16 @@ impl StrataApp {
                     .flex_wrap()
                     .gap(px(8.0))
                     .child(div().flex_1().min_w(px(220.0)).child(self.packages.nix_search_input.clone()))
-                    .child(
-                        btn(
-                            "pkg-nix-search",
-                            if self.packages.search_loading { "Searching..." } else { "Search Nixpkgs" },
-                            BtnVariant::Tonal,
-                            self.packages.search_loading,
-                            &t,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
+                    .child(btn_click(
+                        "pkg-nix-search",
+                        if self.packages.search_loading { "Searching..." } else { "Search Nixpkgs" },
+                        BtnVariant::Tonal,
+                        self.packages.search_loading,
+                        &t,
+                        cx.listener(|this, _, _, cx| {
                             this.trigger_async_package_search(cx);
-                        })),
-                    )
+                        }),
+                    ))
                     .child(
                         btn("pkg-nix-clr", "Clear", BtnVariant::Secondary, false, &t).on_click(
                             cx.listener(|this, _, _, cx| {
@@ -472,7 +489,11 @@ impl StrataApp {
                                                     })),
                                             )
                                             .when_some(active_prof_path.clone(), |d, pp| {
-                                                let apn = active_prof_name.clone();
+                                                let apn = if active_prof_name.is_empty() {
+                                                    "profile".to_string()
+                                                } else {
+                                                    active_prof_name.clone()
+                                                };
                                                 let ap = attr_prof.clone();
                                                 d.child(
                                                     btn(format!("pks-np-{}", ix), format!("+ {}", apn), BtnVariant::Secondary, false, &t)
@@ -538,7 +559,7 @@ impl StrataApp {
                     "Curated Package Bundles",
                     Some("Verified non-redundant packages grouped by workflow — excludes built-in base apps"),
                     Some(
-                        btn(
+                        btn_click(
                             "pkg-bnd-all",
                             if miss_n == 0 {
                                 "Bundle Complete ✓".into()
@@ -548,12 +569,12 @@ impl StrataApp {
                             BtnVariant::Tonal,
                             miss_n == 0,
                             &t,
+                            cx.listener(move |this, _, _, cx| {
+                                let cfg = this.cfg.clone();
+                                let list = missing.clone();
+                                this.run_save(None, move || add_packages(&cfg, &list), cx);
+                            }),
                         )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            let cfg = this.cfg.clone();
-                            let list = missing.clone();
-                            this.run_save(None, move || add_packages(&cfg, &list), cx);
-                        }))
                         .into_any_element(),
                     ),
                     &t,
@@ -792,6 +813,7 @@ impl StrataApp {
                     div()
                         .flex()
                         .flex_row()
+                        .flex_wrap()
                         .items_center()
                         .gap(px(8.0))
                         .child(code_pill(
@@ -874,15 +896,13 @@ impl StrataApp {
                                     cx.notify();
                                 })),
                             )
-                            .child(
-                                btn(
-                                    "pkg-sel-vis",
-                                    if all_vis_selected { "Unselect Visible" } else { "Select Visible" },
-                                    BtnVariant::Secondary,
-                                    vis_clone.is_empty(),
-                                    &t,
-                                )
-                                .on_click(cx.listener(move |this, _, _, cx| {
+                            .child(btn_click(
+                                "pkg-sel-vis",
+                                if all_vis_selected { "Unselect Visible" } else { "Select Visible" },
+                                BtnVariant::Secondary,
+                                vis_clone.is_empty(),
+                                &t,
+                                cx.listener(move |this, _, _, cx| {
                                     if all_vis_selected {
                                         for p in &vis_clone {
                                             this.packages.selected.remove(p);
@@ -893,17 +913,15 @@ impl StrataApp {
                                         }
                                     }
                                     cx.notify();
-                                })),
-                            )
-                            .child(
-                                btn(
-                                    "pkg-rm-sel",
-                                    format!("Remove Selected ({})", sel_count),
-                                    BtnVariant::Danger,
-                                    sel_count == 0,
-                                    &t,
-                                )
-                                .on_click(cx.listener(|this, _, _, cx| {
+                                }),
+                            ))
+                            .child(btn_click(
+                                "pkg-rm-sel",
+                                format!("Remove Selected ({})", sel_count),
+                                BtnVariant::Danger,
+                                sel_count == 0,
+                                &t,
+                                cx.listener(|this, _, _, cx| {
                                     let mut list: Vec<String> = this.packages.selected.iter().cloned().collect();
                                     list.sort();
                                     let detail = list.join("\n");
@@ -917,8 +935,8 @@ impl StrataApp {
                                         ConfirmAction::RemovePackages { packages: list },
                                         cx,
                                     );
-                                })),
-                            )
+                                }),
+                            ))
                             .when(!overlap_set.is_empty(), |d| {
                                 let red_list: Vec<String> = overlap_set.iter().cloned().collect();
                                 let cnt = red_list.len();
@@ -946,24 +964,28 @@ impl StrataApp {
                                     })),
                                 )
                             })
-                            .child(
-                                btn("pkg-clr-all", "Clear All", BtnVariant::Danger, all_pkgs.is_empty(), &t)
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        let doc = load_or_default_manifest(&this.cfg);
-                                        let mut dec = list_packages(&doc);
-                                        dec.sort();
-                                        let count = dec.len();
-                                        this.open_confirm(
-                                            "Clear All extraPackages",
-                                            format!("Remove all {} declared package(s) from strata.extraPackages in manifest.json?", count),
-                                            Some(dec.join("\n")),
-                                            "Clear All",
-                                            true,
-                                            ConfirmAction::ClearAllPackages,
-                                            cx,
-                                        );
-                                    })),
-                            ),
+                            .child(btn_click(
+                                "pkg-clr-all",
+                                "Clear All",
+                                BtnVariant::Danger,
+                                all_pkgs.is_empty(),
+                                &t,
+                                cx.listener(|this, _, _, cx| {
+                                    let doc = this.cached_doc();
+                                    let mut dec = list_packages(&doc);
+                                    dec.sort();
+                                    let count = dec.len();
+                                    this.open_confirm(
+                                        "Clear All extraPackages",
+                                        format!("Remove all {} declared package(s) from strata.extraPackages in manifest.json?", count),
+                                        Some(dec.join("\n")),
+                                        "Clear All",
+                                        true,
+                                        ConfirmAction::ClearAllPackages,
+                                        cx,
+                                    );
+                                }),
+                            )),
                     ),
             );
 
@@ -1063,6 +1085,7 @@ impl StrataApp {
                 div()
                     .flex()
                     .flex_row()
+                    .flex_wrap()
                     .gap(px(6.0))
                     .child(
                         btn("pkg-np-jump", "Open Nix Profiles →", BtnVariant::Tonal, false, &t)
@@ -1103,12 +1126,8 @@ impl StrataApp {
                             &t,
                         ))
                         .children(pkgs.iter().enumerate().map(|(ix, pkg)| {
-                            let promo_attr = pkg
-                                .attr_path
-                                .strip_prefix("legacyPackages.x86_64-linux.")
-                                .or_else(|| pkg.attr_path.strip_prefix("packages.x86_64-linux."))
-                                .unwrap_or(&pkg.element_name)
-                                .to_string();
+                            let promo_attr =
+                                crate::nix_profiles::promote_attr_from_profile_pkg(pkg);
                             let in_sys = declared_set.contains(&promo_attr);
                             let valid = is_valid_pkg_attr(&promo_attr);
                             let pa = promo_attr.clone();
@@ -1207,7 +1226,7 @@ impl StrataApp {
             &t,
         ));
         if self.packages.show_history {
-            let recs = load_history_for_categories(&["packages", "nix_profiles"], 12);
+            let recs = self.cached_history_for_categories(&["packages", "nix_profiles"], 12);
             if recs.is_empty() {
                 hist_panel = hist_panel.child(div().text_size(px(12.0)).text_color(t.fg_muted).child(
                     "No package or Nix profile operations recorded yet.",

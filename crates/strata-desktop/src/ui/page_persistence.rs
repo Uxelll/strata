@@ -8,27 +8,52 @@ use super::StrataApp;
 use crate::contract::persistence_presets;
 use crate::json::JsonValue;
 use crate::state::{
-    add_persist_path, get_persistence_status, load_or_default_manifest, remove_persist_path,
-    set_persistence_preset, PersistKind, PersistScope,
+    add_persist_path, get_persistence_status, remove_persist_path, set_persistence_preset,
+    PersistKind, PersistScope,
 };
 use gpui::{div, prelude::*, px, AnyElement, Context, Window};
 use std::collections::HashSet;
 use std::fs;
 use std::path::PathBuf;
 
+fn unescape_proc_mount_path(raw: &str) -> String {
+    let unescaped = raw
+        .replace("\\040", " ")
+        .replace("\\011", "\t")
+        .replace("\\012", "\n")
+        .replace("\\134", "\\");
+    if unescaped.len() > 1 {
+        unescaped.trim_end_matches('/').to_string()
+    } else {
+        unescaped
+    }
+}
+
 fn read_mounted_paths() -> HashSet<String> {
     fs::read_to_string("/proc/mounts")
         .unwrap_or_default()
         .lines()
-        .filter_map(|line| line.split_whitespace().nth(1).map(|s| s.to_string()))
+        .filter_map(|line| line.split_whitespace().nth(1).map(unescape_proc_mount_path))
         .collect()
+}
+
+fn read_builtin_ledger() -> Option<JsonValue> {
+    let ledger_path = std::env::var("STRATA_PERSISTENCE_JSON")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/etc/strata/persistence.json"));
+    let raw = fs::read_to_string(&ledger_path).ok()?;
+    JsonValue::parse(&raw).ok()
 }
 
 impl StrataApp {
     pub(super) fn refresh_persistence_state(&mut self, cx: &mut Context<Self>) {
-        let doc = load_or_default_manifest(&self.cfg);
+        let doc = self.cached_doc();
         let ps = get_persistence_status(&self.cfg, &doc);
         self.persist.preset = ps.preset;
+        self.persist.mounted_paths = read_mounted_paths();
+        self.persist.builtin_ledger = read_builtin_ledger();
         cx.notify();
     }
 
@@ -38,14 +63,14 @@ impl StrataApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = self.tokens;
-        let doc = load_or_default_manifest(&self.cfg);
+        let doc = self.cached_doc();
         let ps = get_persistence_status(&self.cfg, &doc);
         let primary_user = doc
             .get("username")
             .and_then(|v| v.as_str())
             .unwrap_or("user")
             .to_string();
-        let mounted = read_mounted_paths();
+        let mounted = &self.persist.mounted_paths;
         let q = self
             .persist
             .search_input
@@ -106,6 +131,7 @@ impl StrataApp {
         let preset_controls = div()
             .flex()
             .flex_row()
+            .flex_wrap()
             .items_center()
             .gap(px(8.0))
             .children(persistence_presets().iter().map(|&p| {
@@ -299,8 +325,11 @@ impl StrataApp {
                         list_row(&t)
                             .child(
                                 div()
+                                    .flex_1()
+                                    .min_w(px(180.0))
                                     .flex()
                                     .flex_row()
+                                    .flex_wrap()
                                     .items_center()
                                     .gap(px(8.0))
                                     .child(code_pill(format!("{}{}", prefix, item), &t))
@@ -419,40 +448,38 @@ impl StrataApp {
         ));
 
         if self.persist.show_builtins {
-            if let Ok(raw) = fs::read_to_string(&ledger_path) {
-                if let Ok(ledger) = JsonValue::parse(&raw) {
-                    for (title, key, prefix) in [
-                        ("Built-In System Directories", "systemDirectories", ""),
-                        ("Built-In System Files", "systemFiles", ""),
-                        ("Built-In User Directories", "userDirectories", "~/"),
-                        ("Built-In User Files", "userFiles", "~/"),
-                    ] {
-                        let items: Vec<String> = ledger
-                            .get_string_list(&[key])
-                            .into_iter()
-                            .filter(|it| q.is_empty() || it.to_ascii_lowercase().contains(&q))
-                            .collect();
-                        if !items.is_empty() {
-                            ledger_panel = ledger_panel.child(
-                                inset_box(&t)
-                                    .child(section_header(
-                                        title,
-                                        Some(&format!("{} path(s)", items.len())),
-                                        None,
-                                        &t,
-                                    ))
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .flex_row()
-                                            .flex_wrap()
-                                            .gap(px(6.0))
-                                            .children(items.into_iter().map(|it| {
-                                                code_pill(format!("{}{}", prefix, it), &t)
-                                            })),
-                                    ),
-                            );
-                        }
+            if let Some(ledger) = self.persist.builtin_ledger.as_ref() {
+                for (title, key, prefix) in [
+                    ("Built-In System Directories", "systemDirectories", ""),
+                    ("Built-In System Files", "systemFiles", ""),
+                    ("Built-In User Directories", "userDirectories", "~/"),
+                    ("Built-In User Files", "userFiles", "~/"),
+                ] {
+                    let items: Vec<String> = ledger
+                        .get_string_list(&[key])
+                        .into_iter()
+                        .filter(|it| q.is_empty() || it.to_ascii_lowercase().contains(&q))
+                        .collect();
+                    if !items.is_empty() {
+                        ledger_panel = ledger_panel.child(
+                            inset_box(&t)
+                                .child(section_header(
+                                    title,
+                                    Some(&format!("{} path(s)", items.len())),
+                                    None,
+                                    &t,
+                                ))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_row()
+                                        .flex_wrap()
+                                        .gap(px(6.0))
+                                        .children(items.into_iter().map(|it| {
+                                            code_pill(format!("{}{}", prefix, it), &t)
+                                        })),
+                                ),
+                        );
                     }
                 }
             } else {

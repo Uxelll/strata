@@ -1,7 +1,7 @@
 //! StrataOS Zero-GUI Core Library (`strata_core`).
 //!
-//! Shared by both `strata-priv-helper` (root Polkit helper, zero GTK linkage)
-//! and `strata-desktop` (unprivileged GTK 4 Control Center & System Installer).
+//! Shared by both `strata-priv-helper` (root Polkit helper, zero GUI linkage)
+//! and `strata-desktop` (unprivileged GPUI Control Center & System Installer).
 
 pub mod config;
 pub mod contract;

@@ -1,6 +1,6 @@
 //! `strata-priv-helper` — Standalone Zero-GUI Polkit Privileged Operations Helper.
 //!
-//! Depends ONLY on `strata-core` (zero GTK 4, zero GLib, zero UI code).
+//! Depends ONLY on `strata-core` (zero GPUI, zero GTK, zero GLib, zero UI code).
 //! Executes strictly scoped root system operations:
 //!   - `write-manifest` (flock + SHA-256 compare-and-swap + Schema v2 validation)
 //!   - `write-secret` (mode 0600, symlink-safe, valid crypt hash only)
@@ -734,7 +734,12 @@ pub fn handle_priv_op(op: &str, args: &[String]) -> Result<(), String> {
 
             if optimise {
                 let mut opt_cmd = Command::new("nix");
-                opt_cmd.args(["store", "optimise"]);
+                opt_cmd.args([
+                    "--extra-experimental-features",
+                    "nix-command flakes",
+                    "store",
+                    "optimise",
+                ]);
                 run_checked_command(&mut opt_cmd, "nix store optimise")?;
             }
             Ok(())
@@ -754,7 +759,15 @@ pub fn handle_priv_op(op: &str, args: &[String]) -> Result<(), String> {
             }
 
             let mut upd_cmd = Command::new("nix");
-            upd_cmd.args(["flake", "update", "--flake"]).arg(&flake_dir);
+            upd_cmd
+                .args([
+                    "--extra-experimental-features",
+                    "nix-command flakes",
+                    "flake",
+                    "update",
+                    "--flake",
+                ])
+                .arg(&flake_dir);
             run_checked_command(&mut upd_cmd, "nix flake update")?;
 
             if do_commit && flake_dir.join(".git").exists() {

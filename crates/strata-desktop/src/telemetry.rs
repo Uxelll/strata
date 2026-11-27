@@ -2,7 +2,7 @@
 //!
 //! Aggregates real host memory/swap, CPU load & uptime, mount capacity (`/`, `/persist`, `/nix`),
 //! systemd service health & failed unit checks, Nix profile inventory, and flake input freshness
-//! off the GTK main thread for the System Overview Dashboard.
+//! off the GPUI main thread for the System Overview Dashboard.
 
 use crate::config::AppConfig;
 use crate::contract::features;

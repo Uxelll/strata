@@ -53,7 +53,7 @@ pub fn btn(
     let (bg, fg, border, hover_bg) = match variant {
         BtnVariant::Primary => (t.primary, t.fg_on_primary, t.primary, t.primary_solid_hover),
         BtnVariant::Tonal => (t.primary_soft, t.primary, t.primary_border, t.primary_hover),
-        BtnVariant::Danger => (t.err_bg, t.err_fg, t.err_border, t.active_wash),
+        BtnVariant::Danger => (t.err_bg, t.err_fg, t.err_border, t.err_hover),
         BtnVariant::Secondary => (t.surface_alt, t.fg, t.hairline_strong, t.hover_wash),
         BtnVariant::ChipActive => (t.primary_soft, t.primary, t.primary_border, t.primary_hover),
         BtnVariant::ChipIdle => (t.inset_bg, t.fg_muted, t.hairline, t.hover_wash),
@@ -89,6 +89,27 @@ pub fn btn(
         d = d.cursor_pointer().hover(move |s| s.bg(hover_bg));
     }
     d
+}
+
+/// Interactive button that only attaches its click handler when `!disabled`,
+/// ensuring disabled buttons can never accidentally trigger actions.
+pub fn btn_click<F>(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    variant: BtnVariant,
+    disabled: bool,
+    t: &DesignTokens,
+    on_click: F,
+) -> Stateful<Div>
+where
+    F: Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+{
+    let el = btn(id, label, variant, disabled, t);
+    if disabled {
+        el
+    } else {
+        el.on_click(on_click)
+    }
 }
 
 pub fn icon_btn(
@@ -505,6 +526,11 @@ where
     F: Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
 {
     let track_bg = if checked { t.primary } else { t.surface_alt };
+    let hover_bg = if checked {
+        t.primary_solid_hover
+    } else {
+        t.hover_wash
+    };
     let border = if checked { t.primary } else { t.hairline_strong };
     let knob_bg = if checked { t.fg_on_primary } else { t.fg };
 
@@ -523,6 +549,7 @@ where
         .justify_end()
         .when(!checked, |d| d.justify_start())
         .cursor_pointer()
+        .hover(move |s| s.bg(hover_bg))
         .on_click(on_toggle)
         .child(div().size(px(16.0)).rounded(px(999.0)).bg(knob_bg))
 }
@@ -741,7 +768,7 @@ pub fn modal_shell(
     div()
         .w(px(width_px))
         .max_w_full()
-        .max_h(px(680.0))
+        .max_h(gpui::relative(0.88))
         .overflow_hidden()
         .flex()
         .flex_col()
@@ -756,6 +783,7 @@ pub fn modal_shell(
             div()
                 .w_full()
                 .min_w_0()
+                .flex_shrink_0()
                 .flex()
                 .flex_col()
                 .gap(px(3.0))
@@ -780,11 +808,20 @@ pub fn modal_shell(
                         .child(s.to_string())
                 })),
         )
-        .child(div().flex_1().min_w_0().w_full().overflow_hidden().child(body))
+        .child(
+            div()
+                .flex_1()
+                .min_h_0()
+                .min_w_0()
+                .w_full()
+                .overflow_hidden()
+                .child(body),
+        )
         .child(
             div()
                 .w_full()
                 .min_w_0()
+                .flex_shrink_0()
                 .pt(px(10.0))
                 .border_t_1()
                 .border_color(t.hairline)

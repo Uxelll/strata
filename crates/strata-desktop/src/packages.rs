@@ -890,15 +890,11 @@ pub fn find_profile_package_overlaps(
 ) -> BTreeMap<String, Vec<String>> {
     let mut overlaps: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for attr in declared {
-        let leaf = attr.rsplit('.').next().unwrap_or(attr.as_str());
         let mut matched_profiles = Vec::new();
         for (prof_name, pkgs) in profiles_pkgs {
-            let hit = pkgs.iter().any(|p| {
-                let p_leaf = p.attr_path.rsplit('.').next().unwrap_or("");
-                p.element_name == *attr
-                    || p.element_name == leaf
-                    || (!p_leaf.is_empty() && (p_leaf == leaf || p.attr_path.ends_with(attr)))
-            });
+            let hit = pkgs
+                .iter()
+                .any(|p| crate::nix_profiles::profile_pkg_matches_declared_attr(p, attr));
             if hit && !matched_profiles.contains(prof_name) {
                 matched_profiles.push(prof_name.clone());
             }

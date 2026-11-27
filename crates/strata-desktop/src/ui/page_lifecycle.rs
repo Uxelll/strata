@@ -1,8 +1,8 @@
 //! Workspace 2: System Lifecycle (`lifecycle`).
 
 use super::design_system::{
-    badge, btn, checkbox, code_pill, empty_state, list_row, number_stepper, page_header, panel,
-    section_header, split_two_col, BadgeTone, BtnVariant,
+    badge, btn, btn_click, checkbox, code_pill, empty_state, list_row, number_stepper, page_header,
+    panel, section_header, split_two_col, BadgeTone, BtnVariant,
 };
 use super::state::{ConfirmAction, WorkerMsg};
 use super::StrataApp;
@@ -32,6 +32,7 @@ impl StrataApp {
         let build_btns = div()
             .flex()
             .flex_row()
+            .flex_wrap()
             .gap(px(8.0))
             .child(
                 btn("lc-direct-rb", "Direct Rebuild", BtnVariant::Tonal, false, &t).on_click(
@@ -169,7 +170,7 @@ impl StrataApp {
                                 ),
                         )
                         .child({
-                            let mut act_row = div().flex().flex_row().gap(px(6.0));
+                            let mut act_row = div().flex().flex_row().flex_wrap().gap(px(6.0));
                             if g.current {
                                 act_row = act_row.child(badge("ACTIVE", BadgeTone::Ok, &t));
                             } else {
@@ -229,13 +230,19 @@ impl StrataApp {
                 .into_any_element()
         };
 
+        let can_rollback = self.lifecycle.generations.len() >= 2;
         let gen_panel = panel(&t)
             .child(section_header(
                 "System Generations",
                 Some("Immutable NixOS generations under /nix/var/nix/profiles"),
                 Some(
-                    btn("lc-rb-prev", "Rollback Previous", BtnVariant::Danger, false, &t)
-                        .on_click(cx.listener(|this, _, _, cx| {
+                    btn_click(
+                        "lc-rb-prev",
+                        "Rollback Previous",
+                        BtnVariant::Danger,
+                        !can_rollback,
+                        &t,
+                        cx.listener(|this, _, _, cx| {
                             this.open_confirm(
                                 "Confirm System Rollback",
                                 "Roll back to the previous NixOS system generation and switch immediately?",
@@ -245,8 +252,9 @@ impl StrataApp {
                                 ConfirmAction::RollbackSystem { generation: None },
                                 cx,
                             );
-                        }))
-                        .into_any_element(),
+                        }),
+                    )
+                    .into_any_element(),
                 ),
                 &t,
             ))
@@ -469,6 +477,14 @@ impl StrataApp {
                                 let keep = this.lifecycle.clean_keep.max(1) as usize;
                                 let since =
                                     this.lifecycle.clean_since.read(cx).text().trim().to_string();
+                                if mode == 1 && since.is_empty() {
+                                    this.set_status(
+                                        false,
+                                        "Enter a retention duration (e.g. 14d, 30d) before pruning.",
+                                        cx,
+                                    );
+                                    return;
+                                }
                                 let optimise = this.lifecycle.clean_optimise;
                                 let msg = if mode == 0 {
                                     format!(

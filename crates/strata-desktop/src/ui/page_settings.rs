@@ -1,8 +1,8 @@
 //! Workspace 12: System Configuration Studio (`settings`).
 
 use super::design_system::{
-    badge, btn, checkbox, code_pill, kv_row, list_row, number_stepper, page_header, panel,
-    section_header, toggle_switch, BadgeTone, BtnVariant,
+    badge, btn, btn_click, checkbox, code_pill, kv_row, list_row, number_stepper, page_header,
+    panel, section_header, toggle_switch, BadgeTone, BtnVariant,
 };
 use super::state::{ConfirmAction, PathTarget};
 use super::StrataApp;
@@ -97,6 +97,7 @@ impl StrataApp {
         let tab_bar = div()
             .flex()
             .flex_row()
+            .flex_wrap()
             .gap(px(8.0))
             .children(
                 [(0usize, "Guided Setup"), (1, "Raw manifest.json"), (2, "Runtime Env")]
@@ -161,20 +162,28 @@ impl StrataApp {
                                         this.run_save(None, move || save_raw_manifest_json(&cfg, &raw), cx);
                                     })),
                             )
-                            .child(
-                                btn("st-raw-bak", "Restore .bak", BtnVariant::Danger, false, &t)
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.open_confirm(
-                                            "Restore Backup Manifest",
-                                            "Overwrite manifest.json with manifest.json.bak?",
-                                            None,
-                                            "Restore .bak",
-                                            true,
-                                            ConfirmAction::RestoreManifestBackup,
-                                            cx,
-                                        );
-                                    })),
-                            )
+                            .child(btn_click(
+                                "st-raw-bak",
+                                "Restore .bak",
+                                BtnVariant::Danger,
+                                !self
+                                    .cached_shell
+                                    .as_ref()
+                                    .and_then(|s| s.diff.as_ref().ok())
+                                    .is_some_and(|d| d.has_backup),
+                                &t,
+                                cx.listener(|this, _, _, cx| {
+                                    this.open_confirm(
+                                        "Restore Backup Manifest",
+                                        "Overwrite manifest.json with manifest.json.bak?",
+                                        None,
+                                        "Restore .bak",
+                                        true,
+                                        ConfirmAction::RestoreManifestBackup,
+                                        cx,
+                                    );
+                                }),
+                            ))
                             .into_any_element(),
                     ),
                     &t,
@@ -544,6 +553,7 @@ impl StrataApp {
                                     div()
                                         .flex()
                                         .flex_row()
+                                        .flex_wrap()
                                         .gap(px(12.0))
                                         .child(checkbox("st-g-i", self.settings.gpu_intel, "intel", &t, cx.listener(|this, _, _, cx| { this.settings.gpu_intel = !this.settings.gpu_intel; cx.notify(); })))
                                         .child(checkbox("st-g-a", self.settings.gpu_amd, "amd", &t, cx.listener(|this, _, _, cx| { this.settings.gpu_amd = !this.settings.gpu_amd; cx.notify(); })))

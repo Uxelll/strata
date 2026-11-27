@@ -50,7 +50,9 @@ use crate::telemetry::collect_overview_telemetry;
 use crate::theme::{current_theme_id, get_theme, tokens_for_theme, DesignTokens};
 use crate::VERSION;
 
-use design_system::{badge, btn, modal_shell, progress_bar, toggle_switch, BadgeTone, BtnVariant};
+use design_system::{
+    badge, btn, empty_state, modal_shell, progress_bar, toggle_switch, BadgeTone, BtnVariant,
+};
 use gpui::{
     actions, div, prelude::*, px, size, AnyElement, App, Application, Bounds, Context, Entity,
     FocusHandle, Focusable, KeyBinding, MouseButton, PathPromptOptions, Window, WindowBounds,
@@ -282,6 +284,8 @@ impl StrataApp {
                 selected: HashSet::new(),
                 verify_cache: HashMap::new(),
                 profile_pkgs_cache: Vec::new(),
+                profile_scan_seq: 0,
+                nixpkgs_pill: "nixpkgs: locked".into(),
                 active_profile_name: String::new(),
                 active_profile_path: None,
                 verify_seq: 0,
@@ -341,6 +345,8 @@ impl StrataApp {
                 path_input: mk_input("e.g. Workspace or .config/app (or /srv/data)", "", cx),
                 search_input: mk_input("Filter custom & built-in rules...", "", cx),
                 show_builtins: false,
+                mounted_paths: HashSet::new(),
+                builtin_ledger: None,
             },
             profiles: ProfilesState {
                 compare_target: None,
@@ -355,6 +361,8 @@ impl StrataApp {
                 perf_irq: false,
                 perf_oomd_pct: 80,
                 show_history: false,
+                has_battery: false,
+                has_kvm: false,
             },
             display: DisplayState {
                 motion_profile: "standard".into(),
@@ -496,12 +504,13 @@ impl StrataApp {
                 gpus_cache: Vec::new(),
                 prime_cache: None,
                 preseed_imported: false,
+                mounts_cache: String::new(),
             },
         };
 
         app.mark_all_dirty();
         app.refresh_shell_snapshot(cx);
-        app.refresh_page_state(&initial_page.clone(), cx);
+        app.refresh_page_state(&initial_page.clone(), false, cx);
         app
     }
 
@@ -568,6 +577,15 @@ impl StrataApp {
         for ent in inputs {
             ent.update(cx, |inp, cx| inp.set_tokens(t, cx));
         }
+        match &self.active_modal {
+            Some(ModalState::CommandPalette { query }) => {
+                query.update(cx, |inp, cx| inp.set_tokens(t, cx));
+            }
+            Some(ModalState::PathPrompt { input, .. }) => {
+                input.update(cx, |inp, cx| inp.set_tokens(t, cx));
+            }
+            _ => {}
+        }
         cx.notify();
     }
 
@@ -582,13 +600,42 @@ impl StrataApp {
         let status = get_system_status(&self.cfg);
         let diff = get_manifest_diff(&self.cfg);
         let pkg_sync = compute_package_sync_for_config(&self.cfg, &doc);
+        let history = crate::history::load_history(120);
         self.cached_shell = Some(ShellSnapshot {
             status,
             diff,
             doc,
             pkg_sync,
+            history,
         });
         cx.notify();
+    }
+
+    pub fn cached_doc(&self) -> crate::json::JsonValue {
+        self.cached_shell
+            .as_ref()
+            .map(|s| s.doc.clone())
+            .unwrap_or_else(|| load_or_default_manifest(&self.cfg))
+    }
+
+    pub fn cached_history(&self) -> &[crate::history::OperationRecord] {
+        self.cached_shell
+            .as_ref()
+            .map(|s| s.history.as_slice())
+            .unwrap_or(&[])
+    }
+
+    pub fn cached_history_for_categories(
+        &self,
+        categories: &[&str],
+        limit: usize,
+    ) -> Vec<crate::history::OperationRecord> {
+        self.cached_history()
+            .iter()
+            .filter(|r| categories.contains(&r.category.as_str()))
+            .take(limit)
+            .cloned()
+            .collect()
     }
 
     pub fn switch_to_page(&mut self, page_id: &str, cx: &mut Context<Self>) {
@@ -607,26 +654,30 @@ impl StrataApp {
 
     pub fn refresh_page_if_dirty(&mut self, page_id: &str, cx: &mut Context<Self>) {
         if self.dirty_pages.remove(page_id) {
-            self.refresh_page_state(page_id, cx);
+            self.refresh_page_state(page_id, true, cx);
         }
     }
 
-    pub fn refresh_page_state(&mut self, page_id: &str, cx: &mut Context<Self>) {
+    pub fn refresh_page_state(&mut self, page_id: &str, force_async: bool, cx: &mut Context<Self>) {
         match page_id {
             "overview" => {
-                if self.overview.telemetry.is_none() && !self.overview.telemetry_loading {
+                if (force_async || self.overview.telemetry.is_none())
+                    && !self.overview.telemetry_loading
+                {
                     self.trigger_async_overview_telemetry(cx);
                 }
             }
             "lifecycle" => self.refresh_lifecycle_state(cx),
             "diagnostics" => {
-                if self.diag.report.is_none() && !self.diag.loading {
+                if (force_async || self.diag.report.is_none()) && !self.diag.loading {
                     self.trigger_async_diagnostics(false, false, false, None, cx);
                 }
             }
             "packages" => self.refresh_packages_state(cx),
             "nix_profiles" => {
-                if self.nix_profiles.snapshot.is_none() && !self.nix_profiles.loading {
+                if (force_async || self.nix_profiles.snapshot.is_none())
+                    && !self.nix_profiles.loading
+                {
                     self.trigger_async_nix_profiles(None, cx);
                 }
             }
@@ -637,7 +688,10 @@ impl StrataApp {
             "snapshots" => self.refresh_snapshots_state(cx),
             "settings" => self.refresh_settings_state(cx),
             "installer" => {
-                if self.installer.preflight.is_none() && !self.installer.loading {
+                if (force_async || self.installer.preflight.is_none())
+                    && !self.installer.loading
+                    && !self.installer.job_active
+                {
                     self.trigger_async_preflight(None, cx);
                 }
             }
@@ -665,25 +719,62 @@ impl StrataApp {
         }
     }
 
+    fn infer_history_category(page: &str, summary: &str) -> &'static str {
+        let lower = summary.to_ascii_lowercase();
+        if page == "profiles" && (lower.contains("feature") || lower.contains("subsystem feature")) {
+            return "features";
+        }
+        match page {
+            "overview" => "system",
+            "lifecycle" => "lifecycle",
+            "diagnostics" => "diagnostics",
+            "snapshots" => "snapshots",
+            "persistence" => "persistence",
+            "packages" => "packages",
+            "nix_profiles" => "nix_profiles",
+            "profiles" => "profiles",
+            "themes" => "themes",
+            "display" => "display",
+            "security" => "security",
+            "settings" => "settings",
+            "installer" => "installer",
+            _ => "system",
+        }
+    }
+
     pub fn run_save<F>(&mut self, clear_target: Option<Entity<TextInput>>, op: F, cx: &mut Context<Self>)
     where
         F: FnOnce() -> Result<SaveOutcome, StateError> + Send + 'static,
     {
+        let origin_page = self.active_page.clone();
+        let dry_run = self.cfg.dry_run.value;
         self.run_bg(
             op,
             move |this, res, cx| match res {
                 Ok(out) => {
+                    let cat = Self::infer_history_category(&origin_page, &out.message);
+                    crate::history::record_operation(
+                        cat,
+                        "save",
+                        &origin_page,
+                        true,
+                        out.dry_run,
+                        &out.message,
+                    );
                     if let Some(ent) = clear_target {
                         ent.update(cx, |i, cx| i.clear(cx));
                     }
                     this.mark_all_dirty();
                     this.refresh_shell_snapshot(cx);
                     let p = this.active_page.clone();
-                    this.refresh_page_state(&p, cx);
+                    this.refresh_page_state(&p, true, cx);
                     this.set_status(true, out.message, cx);
                 }
                 Err(e) => {
-                    this.set_status(false, e.to_string(), cx);
+                    let msg = e.to_string();
+                    let cat = Self::infer_history_category(&origin_page, &msg);
+                    crate::history::record_operation(cat, "save", &origin_page, false, dry_run, &msg);
+                    this.set_status(false, msg, cx);
                 }
             },
             cx,
@@ -700,11 +791,23 @@ impl StrataApp {
     ) where
         F: FnOnce() -> Result<String, String> + Send + 'static,
     {
+        let origin_page = self.active_page.clone();
+        let action_lbl = status_label.to_string();
+        let dry_run = self.cfg.dry_run.value;
         self.set_status(true, status_label, cx);
         self.run_bg(
             op,
             move |this, res, cx| match res {
                 Ok(msg) => {
+                    let cat = Self::infer_history_category(&origin_page, &msg);
+                    crate::history::record_operation(
+                        cat,
+                        &action_lbl,
+                        &origin_page,
+                        true,
+                        dry_run,
+                        &msg,
+                    );
                     if let Some(pal) = apply_palette {
                         this.update_tokens(&pal, cx);
                     }
@@ -712,11 +815,25 @@ impl StrataApp {
                         this.mark_all_dirty();
                         this.refresh_shell_snapshot(cx);
                         let p = this.active_page.clone();
-                        this.refresh_page_state(&p, cx);
+                        this.refresh_page_state(&p, true, cx);
+                    } else if let Some(ref mut sh) = this.cached_shell {
+                        sh.history = crate::history::load_history(120);
                     }
                     this.set_status(true, msg, cx);
                 }
                 Err(e) => {
+                    let cat = Self::infer_history_category(&origin_page, &e);
+                    crate::history::record_operation(
+                        cat,
+                        &action_lbl,
+                        &origin_page,
+                        false,
+                        dry_run,
+                        &e,
+                    );
+                    if let Some(ref mut sh) = this.cached_shell {
+                        sh.history = crate::history::load_history(120);
+                    }
                     this.set_status(false, e, cx);
                 }
             },
@@ -790,12 +907,32 @@ impl StrataApp {
                     this.refresh_shell_snapshot(cx);
                 }
                 if let Some(m) = done_msg {
+                    if refresh_after {
+                        crate::history::record_operation(
+                            "diagnostics",
+                            "auto-fix",
+                            "diagnostics",
+                            report.fail_count == 0,
+                            this.cfg.dry_run.value,
+                            &m,
+                        );
+                    }
                     this.set_status(true, m, cx);
                 } else {
                     let msg = format!(
                         "Diagnostics complete: {} ok · {} warn · {} fail",
                         report.ok_count, report.warn_count, report.fail_count
                     );
+                    if refresh_after {
+                        crate::history::record_operation(
+                            "diagnostics",
+                            "auto-fix",
+                            "diagnostics",
+                            report.fail_count == 0,
+                            this.cfg.dry_run.value,
+                            &msg,
+                        );
+                    }
                     this.set_status(report.fail_count == 0, msg, cx);
                 }
             },
@@ -982,6 +1119,8 @@ impl StrataApp {
         self.append_console_line(&format!("=== {} ===", title));
         cx.notify();
 
+        let origin_page = self.active_page.clone();
+        let worker_title_for_hist = title.to_string();
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || task(tx));
 
@@ -1030,6 +1169,15 @@ impl StrataApp {
                                 stop = true;
                             }
                             WorkerMsg::Finished { ok, summary } => {
+                                let cat = Self::infer_history_category(&origin_page, &summary);
+                                crate::history::record_operation(
+                                    cat,
+                                    &worker_title_for_hist,
+                                    &origin_page,
+                                    ok,
+                                    app.cfg.dry_run.value,
+                                    &summary,
+                                );
                                 app.worker_busy = false;
                                 app.worker_progress = None;
                                 app.worker_title = "Idle".into();
@@ -1039,7 +1187,7 @@ impl StrataApp {
                                 app.mark_all_dirty();
                                 app.refresh_shell_snapshot(cx);
                                 let p = app.active_page.clone();
-                                app.refresh_page_state(&p, cx);
+                                app.refresh_page_state(&p, true, cx);
                                 app.set_status(ok, summary, cx);
                                 saw_terminal = true;
                                 stop = true;
@@ -1146,6 +1294,19 @@ impl StrataApp {
         let input = cx.new(|cx| {
             TextInput::new_with_value(cx, "/path/to/file.json", initial.to_string(), t)
         });
+        cx.subscribe(&input, move |this, _, ev: &TextInputEvent, cx| match ev {
+            TextInputEvent::Changed(_) => cx.notify(),
+            TextInputEvent::Submit(raw) => {
+                let trimmed = raw.trim();
+                this.active_modal = None;
+                if !trimmed.is_empty() {
+                    this.handle_picked_path(target, PathBuf::from(trimmed), cx);
+                } else {
+                    cx.notify();
+                }
+            }
+        })
+        .detach();
         self.active_modal = Some(ModalState::PathPrompt {
             title: title.to_string(),
             subtitle: "Desktop file portal unavailable — enter file path manually:".into(),
@@ -1247,6 +1408,9 @@ impl StrataApp {
             }
             ConfirmAction::ClearHistory => {
                 let _ = clear_history();
+                if let Some(ref mut sh) = self.cached_shell {
+                    sh.history.clear();
+                }
                 self.set_status(true, "Cleared Control Center operation history.", cx);
             }
             ConfirmAction::DirectRebuild { boot_only } => {
@@ -1471,9 +1635,83 @@ impl StrataApp {
                         cx,
                     );
                 } else {
-                    let _ = std::process::Command::new("systemctl").arg("reboot").spawn();
+                    match std::process::Command::new("systemctl").arg("reboot").spawn() {
+                        Ok(_) => self.set_status(true, "Initiating system reboot...", cx),
+                        Err(e) => self.set_status(
+                            false,
+                            format!("Failed to initiate reboot via `systemctl reboot`: {}", e),
+                            cx,
+                        ),
+                    }
                 }
             }
+        }
+    }
+
+    fn command_palette_rows(query: &str) -> Vec<(String, String, String, String)> {
+        let q = query.trim().to_ascii_lowercase();
+        let mut rows: Vec<(String, String, String, String)> = Vec::new();
+        for item in NAV_ITEMS {
+            let hay = format!("{} {} {}", item.title, item.group, item.keywords)
+                .to_ascii_lowercase();
+            if q.is_empty() || hay.contains(&q) {
+                rows.push((
+                    item.title.to_string(),
+                    item.group.to_string(),
+                    format!("jump:{}", item.id),
+                    item.id.to_string(),
+                ));
+            }
+        }
+        for (title, sub, action_id) in [
+            ("Run Health Audit", "Diagnostics & Drift", "act:health"),
+            ("Build & Preview Closure", "System Lifecycle", "act:rebuild"),
+            ("Refresh Nix Profiles", "Nix Profiles", "act:nix_profiles"),
+            ("Hardware Preflight Scan", "System Installer", "act:preflight"),
+        ] {
+            if q.is_empty()
+                || title.to_ascii_lowercase().contains(&q)
+                || sub.to_ascii_lowercase().contains(&q)
+            {
+                rows.push((
+                    title.into(),
+                    sub.into(),
+                    action_id.into(),
+                    action_id.into(),
+                ));
+            }
+        }
+        rows
+    }
+
+    fn execute_palette_target(&mut self, target: &str, cx: &mut Context<Self>) {
+        self.active_modal = None;
+        match target {
+            "act:health" => {
+                self.switch_to_page("diagnostics", cx);
+                self.trigger_async_diagnostics(false, false, false, None, cx);
+            }
+            "act:rebuild" => self.switch_to_page("lifecycle", cx),
+            "act:nix_profiles" => {
+                self.switch_to_page("nix_profiles", cx);
+                self.trigger_async_nix_profiles(None, cx);
+            }
+            "act:preflight" => {
+                self.switch_to_page("installer", cx);
+                self.trigger_async_preflight(None, cx);
+            }
+            page => self.switch_to_page(page, cx),
+        }
+    }
+
+    fn close_active_modal(&mut self, cx: &mut Context<Self>) {
+        if let Some(modal) = self.active_modal.take() {
+            if let ModalState::ClosurePreview { preview, .. } = modal {
+                cancel_closure_preview(&preview);
+                self.set_status(true, "Discarded staged closure build.", cx);
+                return;
+            }
+            cx.notify();
         }
     }
 
@@ -1483,10 +1721,18 @@ impl StrataApp {
         }
         let t = self.tokens;
         let query = cx.new(|cx| {
-            TextInput::new(cx, "Type workspace name or command (e.g. profiles, theme, gc)...", t)
+            TextInput::new(cx, "Type workspace name or command (Enter to run)...", t)
         });
-        cx.subscribe(&query, |_, _, _: &TextInputEvent, cx| cx.notify())
-            .detach();
+        cx.subscribe(&query, |this, _, ev: &TextInputEvent, cx| match ev {
+            TextInputEvent::Changed(_) => cx.notify(),
+            TextInputEvent::Submit(raw) => {
+                let rows = Self::command_palette_rows(raw);
+                if let Some((_, _, _, target)) = rows.into_iter().next() {
+                    this.execute_palette_target(&target, cx);
+                }
+            }
+        })
+        .detach();
         let fh = query.read(cx).focus_handle.clone();
         self.active_modal = Some(ModalState::CommandPalette { query });
         window.focus(&fh);
@@ -1494,8 +1740,10 @@ impl StrataApp {
     }
 
     fn toggle_console(&mut self, cx: &mut Context<Self>) {
-        self.console_visible = !self.console_visible;
-        if self.console_visible {
+        if !self.console_visible {
+            self.console_visible = true;
+            self.console_expanded = true;
+        } else {
             self.console_expanded = !self.console_expanded;
         }
         cx.notify();
@@ -1586,7 +1834,7 @@ impl StrataApp {
                         .id("hdr-cmd-palette")
                         .flex_1()
                         .max_w(px(300.0))
-                        .min_w(px(140.0))
+                        .min_w(px(90.0))
                         .h(px(30.0))
                         .px(px(10.0))
                         .overflow_hidden()
@@ -1697,7 +1945,7 @@ impl StrataApp {
                                 this.mark_all_dirty();
                                 this.refresh_shell_snapshot(cx);
                                 let p = this.active_page.clone();
-                                this.refresh_page_state(&p, cx);
+                                this.refresh_page_state(&p, true, cx);
                                 this.set_status(true, "Refreshed active workspace state.", cx);
                             }),
                         ),
@@ -1843,6 +2091,9 @@ impl StrataApp {
                                     .gap(px(8.0))
                                     .child(
                                         div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .overflow_hidden()
                                             .flex()
                                             .flex_row()
                                             .items_center()
@@ -1850,6 +2101,7 @@ impl StrataApp {
                                             .child(
                                                 div()
                                                     .w(px(14.0))
+                                                    .flex_shrink_0()
                                                     .text_size(px(12.0))
                                                     .text_color(if active {
                                                         t.primary
@@ -1860,6 +2112,10 @@ impl StrataApp {
                                             )
                                             .child(
                                                 div()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .overflow_hidden()
+                                                    .whitespace_nowrap()
                                                     .text_size(px(12.5))
                                                     .font_weight(if active {
                                                         gpui::FontWeight::SEMIBOLD
@@ -2242,62 +2498,41 @@ impl StrataApp {
                 )
             }
             ModalState::CommandPalette { query } => {
-                let q = query.read(cx).text().trim().to_ascii_lowercase();
-                let mut rows: Vec<(String, String, String, String)> = Vec::new();
-                for item in NAV_ITEMS {
-                    let hay = format!("{} {} {}", item.title, item.group, item.keywords)
-                        .to_ascii_lowercase();
-                    if q.is_empty() || hay.contains(&q) {
-                        rows.push((
-                            item.title.to_string(),
-                            item.group.to_string(),
-                            format!("jump:{}", item.id),
-                            item.id.to_string(),
-                        ));
-                    }
-                }
-                for (title, sub, action_id) in [
-                    ("Run Health Audit", "Diagnostics & Drift", "act:health"),
-                    ("Build & Preview Closure", "System Lifecycle", "act:rebuild"),
-                    ("Refresh Nix Profiles", "Nix Profiles", "act:nix_profiles"),
-                    ("Hardware Preflight Scan", "System Installer", "act:preflight"),
-                ] {
-                    if q.is_empty()
-                        || title.to_ascii_lowercase().contains(&q)
-                        || sub.to_ascii_lowercase().contains(&q)
-                    {
-                        rows.push((
-                            title.into(),
-                            sub.into(),
-                            action_id.into(),
-                            action_id.into(),
-                        ));
-                    }
-                }
+                let raw_q = query.read(cx).text().to_string();
+                let rows = Self::command_palette_rows(&raw_q);
                 let q_ent = query.clone();
-                let body = div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(10.0))
-                    .child(q_ent)
-                    .child(
-                        div()
-                            .id("cmd-pal-scroll")
-                            .max_h(px(360.0))
-                            .overflow_y_scroll()
-                            .flex()
-                            .flex_col()
-                            .gap(px(4.0))
-                            .children(rows.into_iter().take(12).map(|(title, sub, act_id, target)| {
+                let list_el: AnyElement = if rows.is_empty() {
+                    empty_state(
+                        "No Matching Workspaces or Actions",
+                        "Try searching for overview, packages, profiles, themes, snapshots, or installer.",
+                        &t,
+                    )
+                    .into_any_element()
+                } else {
+                    div()
+                        .id("cmd-pal-scroll")
+                        .max_h(px(360.0))
+                        .overflow_y_scroll()
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.0))
+                        .children(rows.into_iter().take(12).enumerate().map(
+                            |(ix, (title, sub, act_id, target))| {
+                                let is_first = ix == 0;
                                 div()
                                     .id(gpui::SharedString::from(format!("pal-row-{}", act_id)))
                                     .w_full()
+                                    .min_w_0()
                                     .px(px(10.0))
                                     .py(px(8.0))
                                     .rounded(px(6.0))
                                     .border_1()
-                                    .border_color(t.hairline)
-                                    .bg(t.inset_bg)
+                                    .border_color(if is_first {
+                                        t.primary_border
+                                    } else {
+                                        t.hairline
+                                    })
+                                    .bg(if is_first { t.primary_soft } else { t.inset_bg })
                                     .cursor_pointer()
                                     .hover(move |s| {
                                         s.bg(t.primary_soft).border_color(t.primary_border)
@@ -2306,29 +2541,14 @@ impl StrataApp {
                                     .flex_row()
                                     .items_center()
                                     .justify_between()
+                                    .gap(px(8.0))
                                     .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.active_modal = None;
-                                        match target.as_str() {
-                                            "act:health" => {
-                                                this.switch_to_page("diagnostics", cx);
-                                                this.trigger_async_diagnostics(
-                                                    false, false, false, None, cx,
-                                                );
-                                            }
-                                            "act:rebuild" => this.switch_to_page("lifecycle", cx),
-                                            "act:nix_profiles" => {
-                                                this.switch_to_page("nix_profiles", cx);
-                                                this.trigger_async_nix_profiles(None, cx);
-                                            }
-                                            "act:preflight" => {
-                                                this.switch_to_page("installer", cx);
-                                                this.trigger_async_preflight(None, cx);
-                                            }
-                                            page => this.switch_to_page(page, cx),
-                                        }
+                                        this.execute_palette_target(&target, cx);
                                     }))
                                     .child(
                                         div()
+                                            .flex_1()
+                                            .min_w_0()
                                             .text_size(px(13.0))
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
                                             .text_color(t.fg)
@@ -2336,12 +2556,36 @@ impl StrataApp {
                                     )
                                     .child(
                                         div()
-                                            .text_size(px(11.5))
-                                            .text_color(t.fg_muted)
-                                            .child(sub),
+                                            .flex_shrink_0()
+                                            .flex()
+                                            .flex_row()
+                                            .items_center()
+                                            .gap(px(6.0))
+                                            .child(
+                                                div()
+                                                    .text_size(px(11.5))
+                                                    .text_color(t.fg_muted)
+                                                    .child(sub),
+                                            )
+                                            .when(is_first, |d| {
+                                                d.child(
+                                                    design_system::code_pill("Enter", &t)
+                                                        .text_size(px(10.0)),
+                                                )
+                                            }),
                                     )
-                            })),
-                    )
+                            },
+                        ))
+                        .into_any_element()
+                };
+                let body = div()
+                    .w_full()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.0))
+                    .child(q_ent)
+                    .child(list_el)
                     .into_any_element();
                 let footer = btn("pal-close", "Close (Esc)", BtnVariant::Secondary, false, &t)
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -2349,7 +2593,14 @@ impl StrataApp {
                         cx.notify();
                     }))
                     .into_any_element();
-                modal_shell("Command Palette", Some("Ctrl+K"), 560.0, &t, body, footer)
+                modal_shell(
+                    "Command Palette",
+                    Some("Ctrl+K · Press Enter to run the top match"),
+                    560.0,
+                    &t,
+                    body,
+                    footer,
+                )
             }
             ModalState::PathPrompt {
                 title,
@@ -2403,6 +2654,11 @@ impl StrataApp {
             }
         };
 
+        let dismiss_on_backdrop = matches!(
+            modal,
+            ModalState::Info { .. } | ModalState::CommandPalette { .. }
+        );
+
         Some(
             div()
                 .id("modal-backdrop")
@@ -2413,8 +2669,22 @@ impl StrataApp {
                 .items_center()
                 .justify_center()
                 .p(px(24.0))
-                .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, _| {}))
-                .child(card)
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, _, cx| {
+                        if dismiss_on_backdrop {
+                            this.close_active_modal(cx);
+                        }
+                    }),
+                )
+                .child(
+                    card.on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|_, _, _, cx| {
+                            cx.stop_propagation();
+                        }),
+                    ),
+                )
                 .into_any_element(),
         )
     }
@@ -2506,13 +2776,11 @@ impl Render for StrataApp {
                 this.mark_all_dirty();
                 this.refresh_shell_snapshot(cx);
                 let p = this.active_page.clone();
-                this.refresh_page_state(&p, cx);
+                this.refresh_page_state(&p, true, cx);
+                this.set_status(true, "Refreshed active workspace state.", cx);
             }))
             .on_action(cx.listener(|this, _: &CloseOverlay, _, cx| {
-                if this.active_modal.is_some() {
-                    this.active_modal = None;
-                    cx.notify();
-                }
+                this.close_active_modal(cx);
             }))
             .on_action(cx.listener(|_, _: &QuitApp, _, cx| {
                 cx.quit();

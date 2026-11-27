@@ -703,6 +703,13 @@ mod tests {
         std::os::unix::fs::symlink("/etc/passwd", src.join("bad_link")).unwrap();
         let dst2 = dir.join("dst_flake_bad");
         assert!(stage_clean_flake_copy(&src, &dst2, &doc).is_err());
+        let _ = fs::remove_file(src.join("bad_link"));
+
+        // Internal recursive directory symlink cycle must be rejected (DoS guard)
+        std::os::unix::fs::symlink(&src, src.join("modules/loop_to_root")).unwrap();
+        let dst3 = dir.join("dst_flake_cycle");
+        let cycle_err = stage_clean_flake_copy(&src, &dst3, &doc).unwrap_err();
+        assert!(cycle_err.contains("symlink cycle"), "got: {}", cycle_err);
 
         let timings = vec![
             StageTiming { stage: "Preflight".into(), elapsed_ms: 150 },

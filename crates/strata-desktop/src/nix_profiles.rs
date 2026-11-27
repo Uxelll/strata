@@ -1433,6 +1433,15 @@ pub fn audit_nix_profiles_in(
     profiles_dir: &Path,
     active_link: Option<&Path>,
 ) -> Vec<CheckItem> {
+    let profiles = discover_nix_profiles_in(profiles_dir, active_link);
+    audit_nix_profiles_with(profiles_dir, active_link, &profiles)
+}
+
+fn audit_nix_profiles_with(
+    profiles_dir: &Path,
+    active_link: Option<&Path>,
+    profiles: &[NixProfileSummary],
+) -> Vec<CheckItem> {
     let mut checks = Vec::new();
     let daemon_ok = Path::new("/nix/var/nix/daemon-socket/socket").exists();
     checks.push(CheckItem {
@@ -1480,7 +1489,6 @@ pub fn audit_nix_profiles_in(
         }
     }
 
-    let profiles = discover_nix_profiles_in(profiles_dir, active_link);
     let broken: Vec<String> = profiles
         .iter()
         .filter(|p| p.format == ProfileFormat::Broken)
@@ -1594,9 +1602,10 @@ pub fn collect_nix_profiles_snapshot(selected_path_hint: Option<&Path>) -> NixPr
         Err(_) => (Vec::new(), String::new()),
     };
 
-    let diagnostics = audit_nix_profiles_in(
+    let diagnostics = audit_nix_profiles_with(
         &env_info.profiles_dir,
         env_info.active_link_path.as_deref(),
+        &profiles,
     );
 
     NixProfilesSnapshot {
@@ -1623,6 +1632,37 @@ pub struct ProfileConflict {
     pub detail: String,
 }
 
+/// Extracts the canonical nixpkgs attribute name from a profile package across any system architecture,
+/// falling back to `element_name` when `attr_path` is empty or points to a generic `default` output.
+pub fn promote_attr_from_profile_pkg(pkg: &NixProfilePackage) -> String {
+    let stripped = pkg
+        .attr_path
+        .strip_prefix("legacyPackages.")
+        .or_else(|| pkg.attr_path.strip_prefix("packages."))
+        .and_then(|rest| rest.split_once('.').map(|(_, attr)| attr))
+        .filter(|a| !a.is_empty() && *a != "default");
+    stripped.unwrap_or(&pkg.element_name).to_string()
+}
+
+/// Checks whether a Nix profile element corresponds to a declared `extraPackages` attribute
+/// using dot-segment boundaries so partial suffix names (e.g. `git` vs `lazygit`) never false-match.
+pub fn profile_pkg_matches_declared_attr(pkg: &NixProfilePackage, attr: &str) -> bool {
+    let attr = attr.trim();
+    if attr.is_empty() {
+        return false;
+    }
+    let attr_leaf = attr.rsplit('.').next().unwrap_or(attr);
+    let p_leaf = pkg.attr_path.rsplit('.').next().unwrap_or("");
+    let attr_suffix = format!(".{}", attr);
+    let leaf_allowed = attr_leaf != "default" && p_leaf != "default";
+
+    pkg.element_name == attr
+        || pkg.attr_path == attr
+        || pkg.attr_path.ends_with(&attr_suffix)
+        || (leaf_allowed
+            && (pkg.element_name == attr_leaf || (!p_leaf.is_empty() && p_leaf == attr_leaf)))
+}
+
 pub fn detect_profile_package_conflicts(
     profile_pkgs: &[NixProfilePackage],
     declared_manifest_pkgs: &[String],
@@ -1643,14 +1683,10 @@ pub fn detect_profile_package_conflicts(
             .or_default()
             .push(p.element_name.clone());
 
-        if let Some(decl) = declared_manifest_pkgs.iter().find(|attr| {
-            let attr_leaf = attr.rsplit('.').next().unwrap_or(attr);
-            let p_leaf = p.attr_path.rsplit('.').next().unwrap_or("");
-            p.element_name == **attr
-                || p.element_name == attr_leaf
-                || (!p_leaf.is_empty()
-                    && (p_leaf == attr_leaf || p.attr_path.ends_with(attr.as_str())))
-        }) {
+        if let Some(decl) = declared_manifest_pkgs
+            .iter()
+            .find(|attr| profile_pkg_matches_declared_attr(p, attr))
+        {
             out.push(ProfileConflict {
                 kind: "manifest_overlap",
                 package: p.element_name.clone(),
@@ -1922,5 +1958,48 @@ Version 2 -> 3:
         assert!(gens_after_wipe[0].current);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_promote_attr_and_overlap_boundary_matching() {
+        let mk = |el: &str, attr: &str| NixProfilePackage {
+            element_name: el.into(),
+            attr_path: attr.into(),
+            original_url: "flake:nixpkgs".into(),
+            url: String::new(),
+            store_paths: Vec::new(),
+            version: String::new(),
+            priority: 5,
+            active: true,
+            upgradable: true,
+        };
+
+        // Multi-arch attribute promotion & default fallback
+        assert_eq!(
+            promote_attr_from_profile_pkg(&mk("ripgrep", "legacyPackages.x86_64-linux.ripgrep")),
+            "ripgrep"
+        );
+        assert_eq!(
+            promote_attr_from_profile_pkg(&mk("kate", "legacyPackages.aarch64-linux.kdePackages.kate")),
+            "kdePackages.kate"
+        );
+        assert_eq!(
+            promote_attr_from_profile_pkg(&mk("mytool", "packages.x86_64-linux.default")),
+            "mytool"
+        );
+
+        // Dot-segment boundary matching: `git` must NOT false-match `lazygit`
+        let lazygit = mk("lazygit", "legacyPackages.x86_64-linux.lazygit");
+        assert!(!profile_pkg_matches_declared_attr(&lazygit, "git"));
+        assert!(profile_pkg_matches_declared_attr(&lazygit, "lazygit"));
+
+        let kate = mk("kate", "legacyPackages.x86_64-linux.kdePackages.kate");
+        assert!(profile_pkg_matches_declared_attr(&kate, "kdePackages.kate"));
+        assert!(!profile_pkg_matches_declared_attr(&kate, "ate"));
+
+        // Generic `default` flake outputs must not cross-match unrelated `foo.default`
+        let default_a = mk("tool-a", "packages.x86_64-linux.default");
+        assert!(!profile_pkg_matches_declared_attr(&default_a, "tool-b.default"));
+        assert!(profile_pkg_matches_declared_attr(&default_a, "tool-a"));
     }
 }

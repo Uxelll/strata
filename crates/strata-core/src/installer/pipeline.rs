@@ -218,64 +218,121 @@ fn should_skip_flake_entry(name: &str) -> bool {
         || name.starts_with("result-")
 }
 
+const MAX_FLAKE_COPY_DEPTH: usize = 32;
+
 fn copy_flake_tree_recursive(
     src_root_canon: &Path,
     src_dir: &Path,
     dst_dir: &Path,
     running_as_root: bool,
+    depth: usize,
+    active_dirs: &mut Vec<PathBuf>,
 ) -> Result<(), String> {
-    fs::create_dir_all(dst_dir)
-        .map_err(|e| format!("failed to create {}: {}", dst_dir.display(), e))?;
-    let _ = fs::set_permissions(dst_dir, fs::Permissions::from_mode(0o755));
-    if running_as_root {
-        let _ = chown(dst_dir, Some(0), Some(0));
+    if depth > MAX_FLAKE_COPY_DEPTH {
+        return Err(format!(
+            "refusing flake directory nesting deeper than {} levels at '{}'",
+            MAX_FLAKE_COPY_DEPTH,
+            src_dir.display()
+        ));
     }
+    let dir_canon = fs::canonicalize(src_dir)
+        .map_err(|e| format!("failed to canonicalize {}: {}", src_dir.display(), e))?;
+    if active_dirs.iter().any(|d| d == &dir_canon) {
+        return Err(format!(
+            "refusing recursive directory symlink cycle at '{}'",
+            src_dir.display()
+        ));
+    }
+    active_dirs.push(dir_canon);
 
-    let entries = fs::read_dir(src_dir)
-        .map_err(|e| format!("failed to list {}: {}", src_dir.display(), e))?;
-
-    for entry in entries {
-        let entry = entry.map_err(|e| format!("directory entry error in {}: {}", src_dir.display(), e))?;
-        let fname = entry.file_name();
-        let fname_str = fname.to_string_lossy();
-        if should_skip_flake_entry(&fname_str) {
-            continue;
+    let res = (|| -> Result<(), String> {
+        fs::create_dir_all(dst_dir)
+            .map_err(|e| format!("failed to create {}: {}", dst_dir.display(), e))?;
+        let _ = fs::set_permissions(dst_dir, fs::Permissions::from_mode(0o755));
+        if running_as_root {
+            let _ = chown(dst_dir, Some(0), Some(0));
         }
-        let src_path = entry.path();
-        let dst_path = dst_dir.join(&fname);
-        let meta = fs::symlink_metadata(&src_path)
-            .map_err(|e| format!("failed to stat {}: {}", src_path.display(), e))?;
 
-        if meta.file_type().is_symlink() {
-            let resolved = fs::canonicalize(&src_path).map_err(|e| {
-                format!(
-                    "refusing broken symlink '{}' while staging flake: {}",
-                    src_path.display(),
-                    e
-                )
-            })?;
-            if !resolved.starts_with(src_root_canon) {
-                return Err(format!(
-                    "refusing symlink escape '{}' -> '{}' outside flake root",
-                    src_path.display(),
-                    resolved.display()
-                ));
+        let entries = fs::read_dir(src_dir)
+            .map_err(|e| format!("failed to list {}: {}", src_dir.display(), e))?;
+
+        for entry in entries {
+            let entry = entry.map_err(|e| format!("directory entry error in {}: {}", src_dir.display(), e))?;
+            let fname = entry.file_name();
+            let fname_str = fname.to_string_lossy();
+            if should_skip_flake_entry(&fname_str) {
+                continue;
             }
-            if resolved.is_dir() {
-                copy_flake_tree_recursive(src_root_canon, &resolved, &dst_path, running_as_root)?;
-            } else {
-                fs::copy(&resolved, &dst_path).map_err(|e| {
+            let src_path = entry.path();
+            let dst_path = dst_dir.join(&fname);
+            let meta = fs::symlink_metadata(&src_path)
+                .map_err(|e| format!("failed to stat {}: {}", src_path.display(), e))?;
+
+            if meta.file_type().is_symlink() {
+                let resolved = fs::canonicalize(&src_path).map_err(|e| {
                     format!(
-                        "failed to copy resolved file {} -> {}: {}",
-                        resolved.display(),
+                        "refusing broken symlink '{}' while staging flake: {}",
+                        src_path.display(),
+                        e
+                    )
+                })?;
+                if !resolved.starts_with(src_root_canon) {
+                    return Err(format!(
+                        "refusing symlink escape '{}' -> '{}' outside flake root",
+                        src_path.display(),
+                        resolved.display()
+                    ));
+                }
+                if resolved.is_dir() {
+                    copy_flake_tree_recursive(
+                        src_root_canon,
+                        &resolved,
+                        &dst_path,
+                        running_as_root,
+                        depth + 1,
+                        active_dirs,
+                    )?;
+                } else {
+                    fs::copy(&resolved, &dst_path).map_err(|e| {
+                        format!(
+                            "failed to copy resolved file {} -> {}: {}",
+                            resolved.display(),
+                            dst_path.display(),
+                            e
+                        )
+                    })?;
+                    let mode = if fs::metadata(&resolved)
+                        .map(|m| (m.permissions().mode() & 0o111) != 0)
+                        .unwrap_or(false)
+                    {
+                        0o755
+                    } else {
+                        0o644
+                    };
+                    let _ = fs::set_permissions(&dst_path, fs::Permissions::from_mode(mode));
+                    if running_as_root {
+                        let _ = chown(&dst_path, Some(0), Some(0));
+                    }
+                }
+            } else if meta.file_type().is_dir() {
+                copy_flake_tree_recursive(
+                    src_root_canon,
+                    &src_path,
+                    &dst_path,
+                    running_as_root,
+                    depth + 1,
+                    active_dirs,
+                )?;
+            } else if meta.file_type().is_file() {
+                fs::copy(&src_path, &dst_path).map_err(|e| {
+                    format!(
+                        "failed to copy {} -> {}: {}",
+                        src_path.display(),
                         dst_path.display(),
                         e
                     )
                 })?;
-                let mode = if fs::metadata(&resolved)
-                    .map(|m| (m.permissions().mode() & 0o111) != 0)
-                    .unwrap_or(false)
-                {
+                let mode = if (meta.permissions().mode() & 0o111) != 0 {
                     0o755
                 } else {
                     0o644
@@ -285,29 +342,12 @@ fn copy_flake_tree_recursive(
                     let _ = chown(&dst_path, Some(0), Some(0));
                 }
             }
-        } else if meta.file_type().is_dir() {
-            copy_flake_tree_recursive(src_root_canon, &src_path, &dst_path, running_as_root)?;
-        } else if meta.file_type().is_file() {
-            fs::copy(&src_path, &dst_path).map_err(|e| {
-                format!(
-                    "failed to copy {} -> {}: {}",
-                    src_path.display(),
-                    dst_path.display(),
-                    e
-                )
-            })?;
-            let mode = if (meta.permissions().mode() & 0o111) != 0 {
-                0o755
-            } else {
-                0o644
-            };
-            let _ = fs::set_permissions(&dst_path, fs::Permissions::from_mode(mode));
-            if running_as_root {
-                let _ = chown(&dst_path, Some(0), Some(0));
-            }
         }
-    }
-    Ok(())
+        Ok(())
+    })();
+
+    active_dirs.pop();
+    res
 }
 
 /// Pure-Rust single-pass flake staging: skips `.git`/`target`/build symlinks upfront, enforces
@@ -327,7 +367,15 @@ pub fn stage_clean_flake_copy(
     let src_canon = fs::canonicalize(src_flake)
         .map_err(|e| format!("failed to canonicalize {}: {}", src_flake.display(), e))?;
     let running_as_root = is_root();
-    copy_flake_tree_recursive(&src_canon, &src_canon, dst_dir, running_as_root)?;
+    let mut active_dirs = Vec::new();
+    copy_flake_tree_recursive(
+        &src_canon,
+        &src_canon,
+        dst_dir,
+        running_as_root,
+        0,
+        &mut active_dirs,
+    )?;
 
     let mf_file = dst_dir.join("manifest.json");
     fs::write(&mf_file, format!("{}\n", manifest_doc.to_string_pretty()))
@@ -772,6 +820,9 @@ fn run_capture_stdout_streaming_stderr(
                                 stdout_lines.push(line);
                             } else {
                                 logger.write_line(&line);
+                                if recent_err.len() >= 60 {
+                                    recent_err.pop_front();
+                                }
                                 recent_err.push_back(line);
                             }
                         }
@@ -1456,6 +1507,16 @@ pub fn execute_repair_pipeline(
             target_root.display()
         ));
     }
+    if !target_root.is_absolute()
+        || target_root
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err(format!(
+            "Repair target root '{}' must be a normalized absolute path without '..'.",
+            target_root.display()
+        ));
+    }
     if !is_root() {
         return Err("Repair mode requires root privileges.".into());
     }
@@ -1473,8 +1534,12 @@ pub fn execute_repair_pipeline(
     let disk_build_dir = prepare_disk_backed_build_dir(target_root);
 
     let git_dir = target_etc.join(".git");
-    if git_dir.exists() {
-        let _ = fs::remove_dir_all(&git_dir);
+    if let Ok(meta) = fs::symlink_metadata(&git_dir) {
+        if meta.file_type().is_symlink() {
+            let _ = fs::remove_file(&git_dir);
+        } else if meta.file_type().is_dir() {
+            let _ = fs::remove_dir_all(&git_dir);
+        }
     }
     let _ = Command::new("chown")
         .args(["-R", "0:0"])
@@ -1495,9 +1560,26 @@ pub fn execute_repair_pipeline(
         .arg(target_root)
         .args(["--flake", &flake_uri]);
     apply_nix_resource_args(&mut cmd, &res_profile, disk_build_dir.as_deref());
-    let res = run_logged_command_with_progress(&mut cmd, "Repair: nixos-install", 30, 100, on_progress)
-        .map(|_| format!("StrataOS repair and bootloader recovery succeeded on {}", target_root.display()))
-        .map_err(|(_, recent)| format_install_diagnosis("repair nixos-install", &recent, target_root));
+    let res = run_logged_command_with_progress(&mut cmd, "Repair: nixos-install", 30, 95, on_progress)
+        .map_err(|(_, recent)| format_install_diagnosis("repair nixos-install", &recent, target_root))
+        .and_then(|_| {
+            let verified_items = verify_installed_target(target_root)?;
+            on_progress(ProgressEvent {
+                percent: 100,
+                phase: "Repair Complete".into(),
+                detail: format!("Verified: {}", verified_items.join(", ")),
+                log_line: Some(format!(
+                    "✓ StrataOS repair verified on {} ({}).",
+                    target_root.display(),
+                    verified_items.join(", ")
+                )),
+            });
+            Ok(format!(
+                "StrataOS repair and bootloader recovery verified on {} ({}).",
+                target_root.display(),
+                verified_items.join(", ")
+            ))
+        });
     if let Some(ref bdir) = disk_build_dir {
         cleanup_disk_build_dir(bdir);
     }

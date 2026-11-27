@@ -1,9 +1,9 @@
 //! Workspace 13: Guided 6-Step Graphical System Installer (`installer`).
 
 use super::design_system::{
-    badge, btn, callout, checkbox, code_pill, empty_state, eyebrow, inset_box, kv_row, list_row,
-    loading_state, metric_tile, page_header, panel, panel_active, progress_bar, section_header,
-    separator, split_two_col, toggle_switch, BadgeTone, BtnVariant,
+    badge, btn, btn_click, callout, checkbox, code_pill, empty_state, eyebrow, inset_box, kv_row,
+    list_row, loading_state, metric_tile, page_header, panel, panel_active, progress_bar,
+    section_header, separator, split_two_col, toggle_switch, BadgeTone, BtnVariant,
 };
 use super::state::{ConfirmAction, PathTarget};
 use super::StrataApp;
@@ -38,6 +38,7 @@ impl StrataApp {
                 self.installer.profile = "laptop".into();
             }
         }
+        self.installer.mounts_cache = std::fs::read_to_string("/proc/mounts").unwrap_or_default();
         self.installer.preflight = Some(pf.clone());
         cx.notify();
     }
@@ -158,47 +159,57 @@ impl StrataApp {
             .flex_row()
             .flex_wrap()
             .gap(px(8.0))
-            .child(
-                btn("in-rescan", "Re-Scan Hardware", BtnVariant::Tonal, self.installer.loading || self.installer.job_active, &t)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.installer.preseed_imported = false;
-                        this.trigger_async_preflight(
-                            Some("Re-scanned system hardware and block devices."),
-                            cx,
-                        );
-                    })),
-            )
-            .child(
-                btn("in-imp", "Import Preseed...", BtnVariant::Secondary, self.installer.job_active, &t).on_click(
-                    cx.listener(|this, _, _, cx| {
-                        this.prompt_open_path(
-                            "Import StrataOS Preseed JSON",
-                            PathTarget::ImportPreseed,
-                            cx,
-                        );
-                    }),
-                ),
-            )
-            .child(
-                btn("in-rep", "Repair Target", BtnVariant::Secondary, self.installer.job_active, &t).on_click(
-                    cx.listener(|this, _, _, cx| {
-                        let root = PathBuf::from(this.installer.target_root.read(cx).text());
-                        let msg = format!(
-                            "Resume installation by regenerating machine-id and re-running nixos-install bootloader setup on '{}'?",
-                            root.display()
-                        );
-                        this.open_confirm(
-                            "Confirm Target Repair",
-                            msg,
-                            Some("Does not reformat disks. Only use if partitioning already succeeded.".into()),
-                            "Repair Target",
-                            false,
-                            ConfirmAction::RepairTarget { target_root: root },
-                            cx,
-                        );
-                    }),
-                ),
-            )
+            .child(btn_click(
+                "in-rescan",
+                "Re-Scan Hardware",
+                BtnVariant::Tonal,
+                self.installer.loading || self.installer.job_active,
+                &t,
+                cx.listener(|this, _, _, cx| {
+                    this.installer.preseed_imported = false;
+                    this.trigger_async_preflight(
+                        Some("Re-scanned system hardware and block devices."),
+                        cx,
+                    );
+                }),
+            ))
+            .child(btn_click(
+                "in-imp",
+                "Import Preseed...",
+                BtnVariant::Secondary,
+                self.installer.job_active,
+                &t,
+                cx.listener(|this, _, _, cx| {
+                    this.prompt_open_path(
+                        "Import StrataOS Preseed JSON",
+                        PathTarget::ImportPreseed,
+                        cx,
+                    );
+                }),
+            ))
+            .child(btn_click(
+                "in-rep",
+                "Repair Target",
+                BtnVariant::Secondary,
+                self.installer.job_active,
+                &t,
+                cx.listener(|this, _, _, cx| {
+                    let root = PathBuf::from(this.installer.target_root.read(cx).text());
+                    let msg = format!(
+                        "Resume installation by regenerating machine-id and re-running nixos-install bootloader setup on '{}'?",
+                        root.display()
+                    );
+                    this.open_confirm(
+                        "Confirm Target Repair",
+                        msg,
+                        Some("Does not reformat disks. Only use if partitioning already succeeded.".into()),
+                        "Repair Target",
+                        false,
+                        ConfirmAction::RepairTarget { target_root: root },
+                        cx,
+                    );
+                }),
+            ))
             .into_any_element();
 
         let stepper = panel(&t).p(px(10.0)).child(
@@ -225,12 +236,15 @@ impl StrataApp {
                     } else {
                         lbl.to_string()
                     };
-                    btn(format!("in-step-{}", ix), text, variant, locked, &t).on_click(
+                    btn_click(
+                        format!("in-step-{}", ix),
+                        text,
+                        variant,
+                        locked,
+                        &t,
                         cx.listener(move |this, _, _, cx| {
-                            if !(this.installer.job_active && ix != 5) {
-                                this.installer.current_step = ix;
-                                cx.notify();
-                            }
+                            this.installer.current_step = ix;
+                            cx.notify();
                         }),
                     )
                 })),
@@ -468,19 +482,17 @@ impl StrataApp {
                                 )))
                                 .child(div().w_full().min_w_0().text_size(px(11.5)).text_color(t.fg_muted).child(format!("Current partitions: {}", parts))),
                         )
-                        .child(
-                            btn(
-                                format!("in-dsel-{}", ix),
-                                if is_selected { "Selected ✓" } else { "Select Drive" },
-                                if is_selected { BtnVariant::Primary } else { BtnVariant::Tonal },
-                                !elig || is_selected,
-                                &t,
-                            )
-                            .on_click(cx.listener(move |this, _, _, cx| {
+                        .child(btn_click(
+                            format!("in-dsel-{}", ix),
+                            if is_selected { "Selected ✓" } else { "Select Drive" },
+                            if is_selected { BtnVariant::Primary } else { BtnVariant::Tonal },
+                            !elig || is_selected,
+                            &t,
+                            cx.listener(move |this, _, _, cx| {
                                 this.installer.disk.update(cx, |i, cx| i.set_text(dpath.clone(), cx));
                                 cx.notify();
-                            })),
-                        )
+                            }),
+                        ))
                 }))
                 .into_any_element(),
             Some(_) => empty_state(
@@ -618,8 +630,20 @@ impl StrataApp {
                 ))
             })
             .when(show_ded_luks, |d| {
+                let lp1 = self.installer.luks_pw1.read(cx).text();
+                let lp2 = self.installer.luks_pw2.read(cx).text();
+                let (l_txt, l_tone) = if lp1.is_empty() {
+                    ("Enter a disk encryption passphrase", BadgeTone::Warn)
+                } else if lp2.is_empty() {
+                    ("Confirm disk encryption passphrase", BadgeTone::Muted)
+                } else if lp1 == lp2 {
+                    ("Passphrases match ✓", BadgeTone::Ok)
+                } else {
+                    ("Passphrases do not match", BadgeTone::Err)
+                };
                 d.child(kv_row("Disk Unlock Passphrase", self.installer.luks_pw1.clone().into_any_element(), &t))
                     .child(kv_row("Confirm Passphrase", self.installer.luks_pw2.clone().into_any_element(), &t))
+                    .child(kv_row("Passphrase Status", badge(l_txt, l_tone, &t).into_any_element(), &t))
             })
             .when(self.installer.show_advanced_target, |d| {
                 d.child(separator(&t))
@@ -644,7 +668,9 @@ impl StrataApp {
                     .w_full()
                     .flex()
                     .flex_row()
+                    .flex_wrap()
                     .justify_between()
+                    .gap(px(8.0))
                     .child(btn("in-s2-back", "← Back", BtnVariant::Secondary, false, &t).on_click(cx.listener(|this, _, _, cx| {
                         this.installer.current_step = 0;
                         cx.notify();
@@ -735,7 +761,9 @@ impl StrataApp {
                     .w_full()
                     .flex()
                     .flex_row()
+                    .flex_wrap()
                     .justify_between()
+                    .gap(px(8.0))
                     .child(btn("in-s3-back", "← Back", BtnVariant::Secondary, false, &t).on_click(cx.listener(|this, _, _, cx| {
                         this.installer.current_step = 1;
                         cx.notify();
@@ -887,12 +915,15 @@ impl StrataApp {
                     .w_full()
                     .flex()
                     .flex_row()
+                    .flex_wrap()
                     .justify_between()
+                    .gap(px(8.0))
                     .child(btn("in-s4-back", "← Back", BtnVariant::Secondary, false, &t).on_click(cx.listener(|this, _, _, cx| {
                         this.installer.current_step = 2;
                         cx.notify();
                     })))
                     .child(btn("in-s4-next", "Continue to Review →", BtnVariant::Primary, false, &t).on_click(cx.listener(|this, _, _, cx| {
+                        this.installer.mounts_cache = std::fs::read_to_string("/proc/mounts").unwrap_or_default();
                         this.installer.current_step = 4;
                         cx.notify();
                     }))),
@@ -903,8 +934,7 @@ impl StrataApp {
     fn render_installer_step5(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let t = self.tokens;
         let wiz = self.read_installer_wizard_state(cx);
-        let mounts = std::fs::read_to_string("/proc/mounts").unwrap_or_default();
-        let val_res = wiz.validate(&mounts, !self.cfg.dry_run.value);
+        let val_res = wiz.validate(&self.installer.mounts_cache, !self.cfg.dry_run.value);
         let is_valid = val_res.is_ok();
 
         let val_block = match val_res {
@@ -1054,15 +1084,13 @@ impl StrataApp {
                                 );
                             }))),
                     )
-                    .child(
-                        btn(
-                            "in-go-install",
-                            "Erase Drive & Install StrataOS →",
-                            BtnVariant::Danger,
-                            !is_valid,
-                            &t,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
+                    .child(btn_click(
+                        "in-go-install",
+                        "Erase Drive & Install StrataOS →",
+                        BtnVariant::Danger,
+                        !is_valid,
+                        &t,
+                        cx.listener(|this, _, _, cx| {
                             let wiz = this.read_installer_wizard_state(cx);
                             let mounts = std::fs::read_to_string("/proc/mounts").unwrap_or_default();
                             if let Err(errs) = wiz.validate(&mounts, !this.cfg.dry_run.value) {
@@ -1093,8 +1121,8 @@ impl StrataApp {
                                 ConfirmAction::ExecuteInstall { wiz },
                                 cx,
                             );
-                        })),
-                    ),
+                        }),
+                    )),
             );
 
         rev_panel.into_any_element()

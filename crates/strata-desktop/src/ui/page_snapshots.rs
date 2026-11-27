@@ -1,8 +1,8 @@
 //! Workspace 11: Btrfs Snapshots & Automated Recovery Policy (`snapshots`).
 
 use super::design_system::{
-    btn, code_pill, empty_state, eyebrow, inset_box, kv_row, list_row, number_stepper, page_header,
-    panel, section_header, split_two_col, toggle_switch, BtnVariant,
+    btn, btn_click, code_pill, empty_state, eyebrow, inset_box, kv_row, list_row, number_stepper,
+    page_header, panel, section_header, split_two_col, toggle_switch, BtnVariant,
 };
 use super::state::ConfirmAction;
 use super::StrataApp;
@@ -53,6 +53,7 @@ impl StrataApp {
                     div()
                         .flex()
                         .flex_row()
+                        .flex_wrap()
                         .gap(px(6.0))
                         .child(code_pill(cap_txt, &t))
                         .child(code_pill(dir_txt.clone(), &t))
@@ -63,10 +64,12 @@ impl StrataApp {
             .child(
                 div()
                     .w_full()
+                    .min_w_0()
                     .flex()
                     .flex_row()
+                    .flex_wrap()
                     .gap(px(8.0))
-                    .child(div().flex_1().child(self.snapshots.label.clone()))
+                    .child(div().flex_1().min_w(px(200.0)).child(self.snapshots.label.clone()))
                     .child(
                         btn("sn-create", "Create Snapshot", BtnVariant::Primary, false, &t)
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -85,8 +88,10 @@ impl StrataApp {
             .child(
                 div()
                     .w_full()
+                    .min_w_0()
                     .flex()
                     .flex_row()
+                    .flex_wrap()
                     .items_center()
                     .justify_between()
                     .gap(px(8.0))
@@ -94,6 +99,7 @@ impl StrataApp {
                         div()
                             .flex()
                             .flex_row()
+                            .flex_wrap()
                             .items_center()
                             .gap(px(10.0))
                             .child(div().text_size(px(12.0)).text_color(t.fg_muted).child(
@@ -116,22 +122,25 @@ impl StrataApp {
                                 }),
                             )),
                     )
-                    .child(
-                        btn("sn-prune", "Prune Oldest", BtnVariant::Danger, false, &t).on_click(
-                            cx.listener(|this, _, _, cx| {
-                                let keep = this.snapshots.keep_count.max(0) as usize;
-                                this.open_confirm(
-                                    "Confirm Snapshot Pruning",
-                                    format!("Delete oldest Btrfs snapshots beyond the newest {}?", keep),
-                                    None,
-                                    "Prune Snapshots",
-                                    true,
-                                    ConfirmAction::PruneSnapshots { keep },
-                                    cx,
-                                );
-                            }),
-                        ),
-                    ),
+                    .child(btn_click(
+                        "sn-prune",
+                        "Prune Oldest",
+                        BtnVariant::Danger,
+                        self.snapshots.list.is_empty(),
+                        &t,
+                        cx.listener(|this, _, _, cx| {
+                            let keep = this.snapshots.keep_count.max(0) as usize;
+                            this.open_confirm(
+                                "Confirm Snapshot Pruning",
+                                format!("Delete oldest Btrfs snapshots beyond the newest {}?", keep),
+                                None,
+                                "Prune Snapshots",
+                                true,
+                                ConfirmAction::PruneSnapshots { keep },
+                                cx,
+                            );
+                        }),
+                    )),
             );
 
         let sched_sel = div()
@@ -250,6 +259,7 @@ impl StrataApp {
                     .into_any_element(),
             ));
 
+        let cur_restore_snap = self.snapshots.restore_snap.read(cx).text().trim().to_string();
         let snaps_body: AnyElement = if self.snapshots.list.is_empty() {
             empty_state(
                 "No Btrfs Snapshots Found",
@@ -264,11 +274,16 @@ impl StrataApp {
                 .gap(px(6.0))
                 .children(self.snapshots.list.iter().rev().enumerate().map(|(ix, s)| {
                     let sname = s.name.clone();
+                    let is_sel = cur_restore_snap == s.name;
                     list_row(&t)
+                        .when(is_sel, |d| d.bg(t.panel_bg).border_color(t.primary))
                         .child(
                             div()
+                                .flex_1()
+                                .min_w(px(180.0))
                                 .flex()
                                 .flex_row()
+                                .flex_wrap()
                                 .items_center()
                                 .gap(px(8.0))
                                 .child(code_pill(s.name.clone(), &t))
@@ -280,13 +295,23 @@ impl StrataApp {
                                 ),
                         )
                         .child(
-                            btn(format!("sn-sel-{}", ix), "Select", BtnVariant::Tonal, false, &t)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.snapshots.restore_snap.update(cx, |i, cx| {
-                                        i.set_text(sname.clone(), cx);
-                                    });
-                                    cx.notify();
-                                })),
+                            btn(
+                                format!("sn-sel-{}", ix),
+                                if is_sel { "Selected ✓" } else { "Select" },
+                                if is_sel {
+                                    BtnVariant::Primary
+                                } else {
+                                    BtnVariant::Tonal
+                                },
+                                false,
+                                &t,
+                            )
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.snapshots.restore_snap.update(cx, |i, cx| {
+                                    i.set_text(sname.clone(), cx);
+                                });
+                                cx.notify();
+                            })),
                         )
                 }))
                 .into_any_element()
@@ -375,7 +400,7 @@ impl StrataApp {
                             true,
                             ConfirmAction::RestoreSnapshotPath {
                                 snapshot: s_name,
-                                rel_path: rel,
+                                rel_path: clean_rel,
                             },
                             cx,
                         );

@@ -1,15 +1,14 @@
 //! Workspace 7: Profiles, Subsystem Features & Performance Engine (`profiles`).
 
 use super::design_system::{
-    badge, btn, callout, code_pill, empty_state, inset_box, kv_row, list_row, metric_tile,
-    number_stepper, page_header, panel, panel_active, section_header, split_two_col,
-    toggle_switch, BadgeTone, BtnVariant,
+    badge, btn, callout, code_pill, empty_state, kv_row, list_row, metric_tile, number_stepper,
+    page_header, panel, panel_active, section_header, split_two_col, toggle_switch, BadgeTone,
+    BtnVariant,
 };
 use super::state::{ConfirmAction, ModalState, PathTarget};
 use super::StrataApp;
 use crate::contract::schedulers;
 use crate::hardware::{detect_battery, detect_live_gpus};
-use crate::history::load_history_for_categories;
 use crate::lifecycle::{get_manifest_diff, PendingState};
 use crate::schema::validate_manifest;
 use crate::state::{
@@ -21,7 +20,7 @@ use std::path::Path;
 
 impl StrataApp {
     pub(super) fn refresh_profiles_state(&mut self, cx: &mut Context<Self>) {
-        let doc = load_or_default_manifest(&self.cfg);
+        let doc = self.cached_doc();
         let spec = extract_setup_spec(&doc);
         self.profiles.perf_tuning = spec.perf_tuning;
         self.profiles.perf_scheduler = spec.perf_scheduler;
@@ -31,6 +30,8 @@ impl StrataApp {
         self.profiles.perf_thermald = spec.thermald;
         self.profiles.perf_irq = spec.irqbalance;
         self.profiles.perf_oomd_pct = spec.oomd_memory_pressure_limit;
+        self.profiles.has_battery = detect_battery();
+        self.profiles.has_kvm = Path::new("/dev/kvm").exists();
         cx.notify();
     }
 
@@ -40,14 +41,21 @@ impl StrataApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = self.tokens;
-        let doc = load_or_default_manifest(&self.cfg);
+        let doc = self.cached_doc();
         let spec = extract_setup_spec(&doc);
         let prof_list = list_profiles(&doc);
         let feat_list = list_features(&doc);
         let active_prof = profile_detail_for(&spec.profile, &spec.profile);
-        let rebuild_needed = get_manifest_diff(&self.cfg)
+        let rebuild_needed = self
+            .cached_shell
+            .as_ref()
+            .and_then(|s| s.diff.as_ref().ok())
             .map(|d| d.pending_state == PendingState::RebuildNeeded)
-            .unwrap_or(false);
+            .unwrap_or_else(|| {
+                get_manifest_diff(&self.cfg)
+                    .map(|d| d.pending_state == PendingState::RebuildNeeded)
+                    .unwrap_or(false)
+            });
 
         let hdr_actions = div()
             .flex()
@@ -240,7 +248,7 @@ impl StrataApp {
 
         // Diagnostics Advisories
         let mut advisories: Vec<String> = Vec::new();
-        if detect_battery() && spec.profile == "desktop" {
+        if self.profiles.has_battery && spec.profile == "desktop" {
             advisories.push(
                 "Battery hardware detected while using 'desktop' profile — switch to 'laptop' for adaptive AC/battery power & scx_lavd."
                     .into(),
@@ -253,7 +261,7 @@ impl StrataApp {
             );
         }
         if feat_list.iter().any(|f| f.name == "virtualization" && f.enabled)
-            && !Path::new("/dev/kvm").exists()
+            && !self.profiles.has_kvm
         {
             advisories.push(
                 "Feature 'virtualization' is enabled, but /dev/kvm is not currently present on this host."
@@ -281,7 +289,7 @@ impl StrataApp {
                         let card = if p.active {
                             panel_active(&t)
                         } else {
-                            inset_box(&t)
+                            panel(&t).bg(t.inset_bg)
                         };
                         card.flex_1()
                             .min_w(px(290.0))
@@ -414,9 +422,21 @@ impl StrataApp {
                                         &t,
                                     )
                                     .on_click(cx.listener(move |this, _, _, cx| {
-                                        let cfg = this.cfg.clone();
-                                        let t2 = tid_apply.clone();
-                                        this.run_save(None, move || set_profile(&cfg, &t2), cx);
+                                        if tid_apply == "server" {
+                                            this.open_confirm(
+                                                "Switch to Headless Server Profile",
+                                                "Switching to 'server' disables KDE Plasma 6 desktop packages and display manager on next rebuild. Continue?",
+                                                None,
+                                                "Switch to Server",
+                                                true,
+                                                ConfirmAction::SwitchToServerProfile,
+                                                cx,
+                                            );
+                                        } else {
+                                            let cfg = this.cfg.clone();
+                                            let t2 = tid_apply.clone();
+                                            this.run_save(None, move || set_profile(&cfg, &t2), cx);
+                                        }
                                     })),
                                 )
                                 .child(
@@ -438,13 +458,16 @@ impl StrataApp {
                             .child(
                                 div()
                                     .flex_1()
+                                    .min_w_0()
                                     .flex()
                                     .flex_row()
+                                    .flex_wrap()
                                     .items_center()
                                     .gap(px(10.0))
                                     .child(
                                         div()
                                             .w(px(170.0))
+                                            .flex_shrink_0()
                                             .text_size(px(12.0))
                                             .font_weight(gpui::FontWeight::BOLD)
                                             .text_color(t.fg)
@@ -453,12 +476,13 @@ impl StrataApp {
                                     .child(
                                         div()
                                             .flex_1()
+                                            .min_w(px(100.0))
                                             .text_size(px(12.0))
                                             .text_color(t.fg_muted)
                                             .child(item.current),
                                     )
-                                    .child(div().text_size(px(12.0)).text_color(t.fg_muted).child("→"))
-                                    .child(div().flex_1().text_size(px(12.0)).text_color(t.fg).child(item.target)),
+                                    .child(div().flex_shrink_0().text_size(px(12.0)).text_color(t.fg_muted).child("→"))
+                                    .child(div().flex_1().min_w(px(100.0)).text_size(px(12.0)).text_color(t.fg).child(item.target)),
                             )
                             .when(item.changed, |d| {
                                 d.child(badge("CHANGED", BadgeTone::Warn, &t))
@@ -821,7 +845,7 @@ impl StrataApp {
             &t,
         ));
         if self.profiles.show_history {
-            let recs = load_history_for_categories(&["profiles", "features"], 10);
+            let recs = self.cached_history_for_categories(&["profiles", "features"], 10);
             if recs.is_empty() {
                 hist_panel = hist_panel.child(div().text_size(px(12.0)).text_color(t.fg_muted).child(
                     "No profile or feature changes recorded yet.",
@@ -830,8 +854,11 @@ impl StrataApp {
                 hist_panel = hist_panel.children(recs.into_iter().map(|r| {
                     list_row(&t).child(
                         div()
+                            .flex_1()
+                            .min_w_0()
                             .flex()
                             .flex_row()
+                            .flex_wrap()
                             .items_center()
                             .gap(px(8.0))
                             .child(badge(
@@ -839,8 +866,8 @@ impl StrataApp {
                                 if r.ok { BadgeTone::Ok } else { BadgeTone::Err },
                                 &t,
                             ))
-                            .child(div().text_size(px(11.0)).text_color(t.fg_muted).child(r.timestamp_utc))
-                            .child(div().text_size(px(12.0)).text_color(t.fg).child(r.summary)),
+                            .child(div().flex_shrink_0().text_size(px(11.0)).text_color(t.fg_muted).child(r.timestamp_utc))
+                            .child(div().flex_1().min_w(px(180.0)).text_size(px(12.0)).text_color(t.fg).child(r.summary)),
                     )
                 }));
             }
