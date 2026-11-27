@@ -459,6 +459,53 @@ impl StrataApp {
                     format!("{:.1} / {:.1} GiB ({}%)", m.used_gib, m.total_gib, m.used_percent),
                 ));
             }
+            if tel.psi.available {
+                let psi = tel.psi;
+                col = col.child(
+                    list_row(&t)
+                        .child(
+                            div()
+                                .text_size(px(12.0))
+                                .text_color(t.fg)
+                                .child("Kernel PSI Stall (avg10 / avg60)"),
+                        )
+                        .child(
+                            div()
+                                .font_family("JetBrains Mono")
+                                .text_size(px(11.5))
+                                .text_color(t.fg_muted)
+                                .child(format!(
+                                    "CPU {:.1}%/{:.1}% · Mem {:.1}%/{:.1}% · I/O {:.1}%/{:.1}%",
+                                    psi.cpu_some.avg10,
+                                    psi.cpu_some.avg60,
+                                    psi.memory_some.avg10,
+                                    psi.memory_some.avg60,
+                                    psi.io_some.avg10,
+                                    psi.io_some.avg60,
+                                )),
+                        ),
+                );
+            }
+            if let Some(ref bh) = tel.boot_health {
+                col = col.child(
+                    list_row(&t)
+                        .child(
+                            div()
+                                .text_size(px(12.0))
+                                .text_color(t.fg)
+                                .child("Boot Health Guard"),
+                        )
+                        .child(badge(
+                            if bh.ok {
+                                format!("Verified ({})", bh.timestamp_utc)
+                            } else {
+                                format!("Degraded ({} failed)", bh.failed_units.len())
+                            },
+                            if bh.ok { BadgeTone::Ok } else { BadgeTone::Warn },
+                            &t,
+                        )),
+                );
+            }
             col.into_any_element()
         } else {
             loading_state("Collecting live memory, load, CPU/GPU, and storage metrics...", &t)

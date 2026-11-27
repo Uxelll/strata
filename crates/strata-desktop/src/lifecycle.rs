@@ -277,6 +277,14 @@ pub(crate) fn canonicalize_manifest_for_diff(doc: &JsonValue) -> JsonValue {
         JsonValue::Bool(hardening == "strict"),
     );
     base.set_path(
+        &["security", "auditd"],
+        JsonValue::Bool(hardening == "strict"),
+    );
+    base.set_path(
+        &["network", "nts"],
+        JsonValue::Bool(hardening == "strict"),
+    );
+    base.set_path(
         &["network", "mdns"],
         JsonValue::Bool(printing_feat || scanning_feat),
     );
@@ -303,6 +311,10 @@ pub(crate) fn canonicalize_manifest_for_diff(doc: &JsonValue) -> JsonValue {
     base.set_path(
         &["performance", "irqbalance"],
         JsonValue::Bool(profile == "workstation" || profile == "server"),
+    );
+    base.set_path(
+        &["performance", "adaptive"],
+        JsonValue::Bool(profile == "laptop" || profile == "workstation"),
     );
     deep_merge_json(&mut base, &normalized);
 
@@ -1086,6 +1098,50 @@ pub fn cancel_closure_preview(preview: &ClosureBuildPreview) {
     }
 }
 
+fn maybe_create_pre_rebuild_snapshot(
+    cfg: &AppConfig,
+    on_progress: &mut dyn FnMut(ProgressEvent),
+) {
+    if cfg.dry_run.value || !cfg.persist_root.value.exists() {
+        return;
+    }
+    let enabled = load_manifest(&cfg.manifest_path.value)
+        .ok()
+        .and_then(|doc| {
+            doc.get_path(&["recovery", "preRebuildSnapshot"])
+                .and_then(|v| v.as_bool())
+        })
+        .unwrap_or(true);
+    if !enabled {
+        return;
+    }
+    on_progress(ProgressEvent {
+        percent: 15,
+        phase: "Pre-Rebuild Checkpoint".into(),
+        detail: "Creating read-only Btrfs checkpoint of /persist before activation...".into(),
+        log_line: Some(":: Creating automatic pre-rebuild Btrfs snapshot...".into()),
+    });
+    match crate::snapshot::create_snapshot(cfg, "pre-rebuild") {
+        Ok(msg) => {
+            on_progress(ProgressEvent {
+                percent: 25,
+                phase: "Pre-Rebuild Checkpoint".into(),
+                detail: msg.clone(),
+                log_line: Some(format!(":: {}", msg)),
+            });
+        }
+        Err(err) => {
+            // Non-fatal so non-Btrfs development hosts can still activate safely.
+            on_progress(ProgressEvent {
+                percent: 25,
+                phase: "Pre-Rebuild Checkpoint".into(),
+                detail: format!("Skipped pre-rebuild snapshot ({})", err),
+                log_line: Some(format!("Warning: pre-rebuild snapshot skipped: {}", err)),
+            });
+        }
+    }
+}
+
 pub fn activate_closure(
     cfg: &AppConfig,
     preview: &ClosureBuildPreview,
@@ -1113,6 +1169,8 @@ pub fn activate_closure(
             canonical_store.display()
         ));
     }
+
+    maybe_create_pre_rebuild_snapshot(cfg, on_progress);
 
     if !is_root() {
         let store_str = canonical_store.display().to_string();
@@ -1230,6 +1288,8 @@ pub fn rebuild_direct(
             action, flake_ref
         ));
     }
+
+    maybe_create_pre_rebuild_snapshot(cfg, on_progress);
 
     let mut cmd = if !is_root() && is_canonical_flake_dir(&cfg.flake_dir.value) {
         let flake_str = cfg.flake_dir.value.display().to_string();

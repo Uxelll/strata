@@ -11,6 +11,10 @@ let
   strataPrivHelperTested = strataPrivHelper.overrideAttrs (_: {
     doCheck = true;
   });
+  strataWatch = strataPkgs.strata-watch;
+  strataWatchTested = strataWatch.overrideAttrs (_: {
+    doCheck = true;
+  });
 
   manifestExample = builtins.path {
     path = ../manifest.example.json;
@@ -38,11 +42,13 @@ pkgs.runCommandLocal "check-strata-app" {
   echo ":: 1. Running ShellCheck on StrataOS shell scripts..."
   shellcheck ${installSh} ${benchSh}
 
-  echo ":: 2. Verifying Cargo unit-tested strata-core, strata-priv-helper, and strata-desktop outputs..."
+  echo ":: 2. Verifying Cargo unit-tested strata-core, strata-priv-helper, strata-watch, and strata-desktop outputs..."
   test -x "${strataPrivHelperTested}/bin/strata-priv-helper"
+  test -x "${strataWatchTested}/bin/strata-watch"
   test -x "${strataDesktopTested}/bin/strata-desktop"
   test -x "${strataDesktop}/bin/strata-desktop"
   test -x "${strataPrivHelper}/bin/strata-priv-helper"
+  test -x "${strataWatch}/bin/strata-watch"
   test ! -e "${strataDesktop}/bin/strata-priv-helper"
   test ! -e "${strataDesktop}/share/polkit-1/actions/org.strataos.desktop.policy"
 
@@ -52,6 +58,13 @@ pkgs.runCommandLocal "check-strata-app" {
     echo "FAIL: strata-priv-helper unexpectedly links GUI/display libraries!" >&2
     exit 1
   fi
+
+  WATCH_LDD="$(ldd "${strataWatch}/bin/strata-watch")"
+  if echo "$WATCH_LDD" | grep -E 'libgtk|libglib|libgio|libgobject|libwayland|libxcb|libX11|libvulkan'; then
+    echo "FAIL: strata-watch unexpectedly links GUI/display libraries!" >&2
+    exit 1
+  fi
+  "${strataWatch}/bin/strata-watch" self-test
 
   DESKTOP_BIN="${strataDesktop}/bin/.strata-desktop-wrapped"
   test -x "$DESKTOP_BIN"

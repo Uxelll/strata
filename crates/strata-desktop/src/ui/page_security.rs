@@ -55,6 +55,7 @@ impl StrataApp {
         self.security.apparmor = ss.apparmor;
         self.security.usbguard = ss.usb_guard;
         self.security.fido2 = ss.fido2;
+        self.security.auditd = ss.auditd;
         self.security.ssh_enable = ss.ssh_enable;
         self.security.ssh_port = ss.ssh_port;
         self.security.pw_auth = ss.password_authentication;
@@ -132,6 +133,7 @@ impl StrataApp {
                                 apparmor: this.security.apparmor,
                                 usb_guard: this.security.usbguard,
                                 fido2: this.security.fido2,
+                                auditd: this.security.auditd,
                                 ssh_enable: this.security.ssh_enable,
                                 ssh_port: this.security.ssh_port,
                                 password_authentication: this.security.pw_auth,
@@ -147,7 +149,7 @@ impl StrataApp {
                                 spec.allowed_udp_ports.join(", ")
                             };
                             let summary = format!(
-                                "Hardening: {}\nFirewall (nftables): {}\nAllowed TCP Ports: {}\nAllowed UDP Ports: {}\nAppArmor: {}\nUSBGuard: {}\nFIDO2 Keys: {}\nOpenSSH + Fail2ban: {} (port {})\nSSH Password Auth: {}",
+                                "Hardening: {}\nFirewall (nftables): {}\nAllowed TCP Ports: {}\nAllowed UDP Ports: {}\nAppArmor: {}\nUSBGuard: {}\nFIDO2 Keys: {}\nLinux Audit (auditd): {}\nOpenSSH + Fail2ban: {} (port {})\nSSH Password Auth: {}",
                                 spec.hardening,
                                 if spec.firewall { "Enabled" } else { "Disabled" },
                                 tcp_s,
@@ -155,6 +157,7 @@ impl StrataApp {
                                 if spec.apparmor { "Enabled" } else { "Disabled" },
                                 if spec.usb_guard { "Enabled" } else { "Disabled" },
                                 if spec.fido2 { "Enabled" } else { "Disabled" },
+                                if spec.auditd { "Enabled" } else { "Disabled" },
                                 if spec.ssh_enable { "Enabled" } else { "Disabled" },
                                 spec.ssh_port,
                                 if spec.password_authentication { "Enabled" } else { "Key-only" },
@@ -228,6 +231,20 @@ impl StrataApp {
                     &t,
                     cx.listener(|this, _, _, cx| {
                         this.security.fido2 = !this.security.fido2;
+                        cx.notify();
+                    }),
+                )
+                .into_any_element(),
+                &t,
+            ))
+            .child(kv_row(
+                "Linux Audit (auditd)",
+                toggle_switch(
+                    "sec-auditd",
+                    self.security.auditd,
+                    &t,
+                    cx.listener(|this, _, _, cx| {
+                        this.security.auditd = !this.security.auditd;
                         cx.notify();
                     }),
                 )

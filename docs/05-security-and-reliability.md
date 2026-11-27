@@ -21,8 +21,8 @@ StrataOS enforces least-privilege defaults and defense-in-depth across kernel sy
 
 ### 1.2 Hardening Controls, Secret Isolation & Immutable Users
 - **Immutable Users (`users.mutableUsers = false`)**: Local user accounts cannot drift from `manifest.json`. The `root` account password hash is locked (`"!"`), and `security.sudo.execWheelOnly = true` restricts `sudo` execution strictly to `@wheel`.
-- **MAC, Peripheral & Kernel Controls (`modules/security.nix`)**: Supports AppArmor mandatory access control (`security.apparmor`, defaulted on in `strict`), USBGuard (`security.usbGuard`), FIDO2/PC/SC hardware security keys (`security.fido2`), declarative inbound firewall TCP/UDP ports & ranges (`security.allowedTcpPorts`, `security.allowedUdpPorts`), and strict-tier kernel module blacklisting + slab/allocator hardening (`slab_nomerge`, `init_on_alloc=1`, `init_on_free=1`, `page_alloc.shuffle=1`).
-- **Encrypted DNS & Mesh Networking (`modules/network.nix`)**: Configures `systemd-resolved` DNS-over-TLS (`off`/`opportunistic`/`strict`) and DNSSEC validation, Wi-Fi MAC randomization, Avahi mDNS LAN discovery, and Tailscale VPN (`services.tailscale`).
+- **MAC, Audit, Peripheral & Kernel Controls (`modules/security.nix`)**: Supports AppArmor mandatory access control (`security.apparmor`, defaulted on in `strict`), Linux Audit Framework (`security.auditd`, defaulted on in `strict`, watching `/persist/secrets`, `/persist/etc/nixos/manifest.json`, `/run/current-system/sw/bin/strata-priv-helper`, and `/etc/{passwd,group,sudoers}`), USBGuard (`security.usbGuard`), FIDO2/PC/SC hardware security keys (`security.fido2`), declarative inbound firewall TCP/UDP ports & ranges (`security.allowedTcpPorts`, `security.allowedUdpPorts`), and strict-tier kernel module blacklisting + slab/allocator hardening (`slab_nomerge`, `init_on_alloc=1`, `init_on_free=1`, `page_alloc.shuffle=1`).
+- **Encrypted DNS, Authenticated Time (NTS) & Mesh Networking (`modules/network.nix`)**: Configures `systemd-resolved` DNS-over-TLS (`off`/`opportunistic`/`strict`) and DNSSEC validation, RFC 8915 Network Time Security (`network.nts`, defaulted on in `strict`, switching to `chrony` with Cloudflare/Netnod/PTB NTS servers and persistent `/var/lib/chrony` cookies), Wi-Fi MAC randomization, Avahi mDNS LAN discovery, and Tailscale VPN (`services.tailscale`).
 - **Zero Secrets in `manifest.json`**: User password hashes (`yescrypt`) are stored exclusively at `/persist/secrets/<user>.passwd` with mode `0600` (`root:root`), created atomically with `0600` permissions. The `strata-desktop` installer strips any transient preseed `password`/`passwordHash`/`luksPassword` keys before writing `/persist/etc/nixos/manifest.json` (`0644`), and the Diagnostics workspace audits `/persist/secrets/*.passwd` permissions on every run.
 - **Scoped PolicyKit Privilege Escalation**: `modules/security.nix` enables setuid `security.wrappers.pkexec`, and the standalone zero-GUI `strata-priv-helper` binary strictly scopes root-escalated operations (`write-manifest`, `write-secret`, `mkdir`, `chmod`, `backup-flake-lock`, `activate-closure`, `rebuild`, `rollback`, `clean-generations`, `update-flake`, `snapshot-create`, `snapshot-prune`, `snapshot-restore`, `exec-install`, `exec-repair` via stdin pipe without `/tmp` secret plan files) to canonical StrataOS paths with schema/format validation, symlink rejection (`O_NOFOLLOW`), and forbidden setuid/setgid/sticky bits.
 - **Bootloader Hardening**: `systemd-boot` is configured with `editor = false` to prevent kernel command-line tampering (`init=/bin/sh`) at the boot menu.
@@ -41,7 +41,7 @@ When `strata.security.ssh.enable = true`:
 ```mermaid
 sequenceDiagram
     participant User
-    participant Strata as strata-desktop (GTK 4 / Rust)
+    participant Strata as strata-desktop (GPUI 0.2.2 / Rust)
     participant Lock as /run/lock/strata.lock
     participant Manifest as manifest.json
     participant Nix as Nix / switch-to-configuration
@@ -50,17 +50,24 @@ sequenceDiagram
     User->>Strata: Click "Build & Preview Closure"
     Strata->>Lock: flock(LOCK_EX | LOCK_NB)
     Strata->>Manifest: Validate Schema v2 Contract
-    Strata->>Nix: nix build .#nixosConfigurations.strata... --out-link <private-runtime-link>
+    Strata->>Nix: nix build .#nixosConfigurations.strata... --log-format internal-json
     Strata->>Nix: nix store diff-closures /run/current-system <candidate>
     Strata->>User: Display scrollable closure diff confirmation modal
     User->>Strata: Click "Activate Generation"
+    Strata->>Btrfs: Automatic pre-rebuild read-only Btrfs checkpoint (when recovery.preRebuildSnapshot = true)
     Strata->>Nix: nix-env --set + switch-to-configuration switch (Single Build!)
-    Note over Btrfs: Daily strata-persist-snapshot.timer maintains 14 read-only Btrfs snapshots
+    Note over Btrfs: Daily strata-persist-snapshot.timer + weekly idle strata-btrfs-balance.timer protect /persist
 ```
 
-### 2.1 Dual-Axis Recovery Model
+### 2.1 Dual-Axis Recovery, Boot Health Guard & Btrfs Maintenance
 1. **Axis 1 — Operating System Closure Rollback**:
    - At runtime: Open **System Lifecycle** in `strata-desktop` and select **Roll Back to Previous Generation** (or choose a specific generation from the Generations list).
    - At boot time: Select any of the 10 pinned generations in the `systemd-boot` menu.
-2. **Axis 2 — Persistent Data (`/persist`) Snapshot Recovery**:
-   - Open the **Btrfs Snapshots** workspace in `strata-desktop` to create labeled read-only checkpoints (e.g. `pre-upgrade`), browse existing snapshots in `/persist/.snapshots`, prune old snapshots, or restore a relative path (e.g. `homes/alice/.config`) using copy-on-write reflinks.
+2. **Axis 2 — Persistent Data (`/persist`) Snapshot Recovery & Pre-Rebuild Checkpoints**:
+   - Open the **Btrfs Snapshots** workspace in `strata-desktop` to create labeled read-only checkpoints, browse existing snapshots in `/persist/.snapshots`, prune old snapshots, or restore a relative path using copy-on-write reflinks.
+   - **Pre-Rebuild Auto-Snapshot (`strata.recovery.preRebuildSnapshot`, default `true`)**: Automatically captures a `pre-rebuild-<ts>` read-only Btrfs checkpoint of `/persist` immediately before closure activation or `nixos-rebuild`.
+3. **Boot Health Guard (`strata.recovery.bootHealthCheck`, default `true`)**:
+   - `strata-boot-health.service` runs at boot to verify ephemeral `/` and writable `/persist` mounts plus zero failed systemd units, writing structured JSON attestation to `/run/strata/boot-health.json` (surfaced live in Overview & Diagnostics) and appending persistent history to `/var/log/strata-boot-health.jsonl`.
+4. **Idle-Priority Btrfs Chunk Balance & Kernel PSI Telemetry (`strata.storage.btrfsAutoBalance`, default `true`)**:
+   - `strata-btrfs-balance.timer` runs weekly idle-priority filtered chunk balancing (`btrfs balance start -dusage=50 -musage=30 -dlimit=4 -mlimit=2 /persist`) to prevent metadata ENOSPC on long-lived NixOS Btrfs pools.
+   - `strata-core::hardware::read_psi_telemetry()` reads `/proc/pressure/{cpu,memory,io}` with zero subprocesses and displays live stall metrics (`avg10 / avg60`) in the System Overview Dashboard.

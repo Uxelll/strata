@@ -188,6 +188,22 @@ in
       useRoutingFeatures = if cfg.profile == "server" then "both" else "client";
     };
 
+    # ── Authenticated Network Time Security (RFC 8915 Chrony NTS) ───────────
+    services.timesyncd.enable = lib.mkIf net.nts (lib.mkForce false);
+    services.chrony = lib.mkIf net.nts {
+      enable = true;
+      enableNTS = true;
+      servers = [
+        "time.cloudflare.com"
+        "nts.netnod.se"
+        "ptbtime1.ptb.de"
+      ];
+      extraConfig = ''
+        minsources 2
+        authselectmode require
+      '';
+    };
+
     # Do not block boot on DHCP/carrier link negotiation.
     systemd.services.NetworkManager-wait-online.enable = false;
 

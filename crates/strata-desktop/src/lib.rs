@@ -5,7 +5,8 @@
 //! installation, and native GPUI desktop UI.
 
 pub use strata_core::{
-    config, contract, hardware, installer, json, lock, schema, state, ProgressEvent, VERSION,
+    autonomy, config, contract, hardware, installer, intelligence, json, lock, schema, state,
+    ProgressEvent, VERSION,
 };
 
 pub mod doctor;

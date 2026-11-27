@@ -942,6 +942,190 @@ fn evaluate_expanded_subsystem_checks(
             lim,
         ));
     }
+
+    let hardening = doc
+        .get_path(&["security", "hardening"])
+        .and_then(|v| v.as_str())
+        .unwrap_or("standard");
+    let nts_enabled = doc
+        .get_path(&["network", "nts"])
+        .and_then(|v| v.as_bool())
+        .unwrap_or(hardening == "strict");
+    if nts_enabled {
+        let conf = fs::read_to_string("/etc/chrony.conf").unwrap_or_default();
+        let active = conf.contains("nts");
+        checks.push(CheckItem {
+            category: "network",
+            name: "chrony_nts".into(),
+            status: if active { "ok" } else { "warn" },
+            detail: if active {
+                "RFC 8915 Chrony NTS authenticated time synchronization configured".into()
+            } else {
+                "network.nts enabled; /etc/chrony.conf with NTS servers not active yet".into()
+            },
+        });
+    }
+
+    let auditd_enabled = doc
+        .get_path(&["security", "auditd"])
+        .and_then(|v| v.as_bool())
+        .unwrap_or(hardening == "strict");
+    if auditd_enabled {
+        let active = Path::new("/etc/audit/audit.rules").exists()
+            || Path::new("/etc/audit/auditd.conf").exists()
+            || Path::new("/run/auditd.pid").exists();
+        checks.push(CheckItem {
+            category: "security",
+            name: "auditd_framework".into(),
+            status: if active { "ok" } else { "warn" },
+            detail: if active {
+                "Linux Audit Framework (auditd) configuration active for StrataOS secrets & manifest".into()
+            } else {
+                "security.auditd enabled; auditd configuration not active yet".into()
+            },
+        });
+    }
+
+    let balance_enabled = doc
+        .get_path(&["storage", "btrfsAutoBalance"])
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+    if balance_enabled && persist_root.exists() {
+        let timer_present =
+            Path::new("/etc/systemd/system/strata-btrfs-balance.timer").exists()
+                || Path::new("/run/current-system/etc/systemd/system/strata-btrfs-balance.timer")
+                    .exists();
+        checks.push(CheckItem {
+            category: "storage",
+            name: "btrfs_auto_balance".into(),
+            status: if timer_present { "ok" } else { "warn" },
+            detail: if timer_present {
+                "Weekly idle-priority Btrfs filtered balance timer installed".into()
+            } else {
+                "storage.btrfsAutoBalance enabled; strata-btrfs-balance.timer not active yet (rebuild to apply)".into()
+            },
+        });
+    }
+
+    let boot_guard = doc
+        .get_path(&["recovery", "bootHealthCheck"])
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+    if boot_guard {
+        if let Some(bh) = crate::telemetry::read_boot_health() {
+            checks.push(CheckItem {
+                category: "services",
+                name: "boot_health_guard".into(),
+                status: if bh.ok { "ok" } else { "warn" },
+                detail: if bh.ok {
+                    format!(
+                        "Boot Health Guard OK ({}, root={}, persist={})",
+                        bh.timestamp_utc, bh.root_fs, bh.persist_fs
+                    )
+                } else {
+                    format!(
+                        "Boot Health Guard reported degraded boot ({}, persistOk={}, failed={:?})",
+                        bh.timestamp_utc, bh.persist_ok, bh.failed_units
+                    )
+                },
+            });
+        }
+    }
+
+    if let Some(snap) = crate::intelligence::read_health_snapshot() {
+        let score_ok = snap.health_score >= 80 && snap.quarantined_units.is_empty();
+        checks.push(CheckItem {
+            category: "services",
+            name: "strata_watch_health".into(),
+            status: if score_ok { "ok" } else { "warn" },
+            detail: format!(
+                "Autonomous Intelligence Score {}/100 (mode={}, workload={}, net={}, quarantined={})",
+                snap.health_score,
+                snap.self_heal_policy.mode.as_str(),
+                snap.performance.workload.as_str(),
+                snap.network.state.as_str(),
+                snap.quarantined_units.len()
+            ),
+        });
+        if snap.storage.btrfs_errors.total_errors() > 0 {
+            checks.push(CheckItem {
+                category: "storage",
+                name: "btrfs_device_errors".into(),
+                status: "fail",
+                detail: format!(
+                    "Btrfs reported {} I/O or corruption error(s) on /persist",
+                    snap.storage.btrfs_errors.total_errors()
+                ),
+            });
+        }
+        if !snap.security.integrity_findings.is_empty() {
+            checks.push(CheckItem {
+                category: "security",
+                name: "security_integrity_baseline".into(),
+                status: "fail",
+                detail: format!(
+                    "{} integrity finding(s): {}",
+                    snap.security.integrity_findings.len(),
+                    snap.security.integrity_findings[0].detail
+                ),
+            });
+        }
+    }
+
+    if let Some(audit) = crate::autonomy::read_runtime_audit() {
+        let proc_ok = audit.process_findings.is_empty();
+        checks.push(CheckItem {
+            category: "security",
+            name: "zero_trust_runtime_audit".into(),
+            status: if proc_ok && audit.security_posture_score >= 75 {
+                "ok"
+            } else {
+                "warn"
+            },
+            detail: format!(
+                "Zero-trust posture {}/100 ({} processes scanned, {} findings{})",
+                audit.security_posture_score,
+                audit.scanned_processes,
+                audit.process_findings.len(),
+                audit
+                    .dns_privacy
+                    .as_ref()
+                    .map(|d| format!(", DNS privacy {}/100", d.score))
+                    .unwrap_or_default()
+            ),
+        });
+        if audit.hardware_errors.edac_ue_count > 0 || audit.hardware_errors.edac_ce_count >= 10 {
+            checks.push(CheckItem {
+                category: "hardware",
+                name: "hardware_edac_errors".into(),
+                status: if audit.hardware_errors.edac_ue_count > 0 {
+                    "fail"
+                } else {
+                    "warn"
+                },
+                detail: format!(
+                    "EDAC reported {} uncorrected and {} corrected RAM errors across {} controller(s)",
+                    audit.hardware_errors.edac_ue_count,
+                    audit.hardware_errors.edac_ce_count,
+                    audit.hardware_errors.edac_controllers
+                ),
+            });
+        }
+    }
+
+    let queue = crate::autonomy::read_decision_queue();
+    let pending = queue.pending_count();
+    if pending > 0 {
+        checks.push(CheckItem {
+            category: "services",
+            name: "pending_autonomy_decisions".into(),
+            status: "warn",
+            detail: format!(
+                "{} autonomous decision proposal(s) awaiting operator review in Intelligence workspace",
+                pending
+            ),
+        });
+    }
 }
 
 pub fn scan_unpersisted_home(doc: Option<&JsonValue>) -> Vec<String> {

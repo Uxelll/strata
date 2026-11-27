@@ -70,6 +70,14 @@ let
     (builtins.elem "sctp" strictCfg.boot.blacklistedKernelModules)
     (builtins.elem "slab_nomerge" strictCfg.boot.kernelParams)
     (!(builtins.elem "slab_nomerge" relaxedCfg.boot.kernelParams))
+
+    # 6. Linux Audit Framework (auditd) enabled under strict hardening with StrataOS watch rules
+    (strictCfg.security.auditd.enable == true)
+    (strictCfg.security.audit.enable == true)
+    (builtins.any (r: lib.hasInfix "/persist/secrets" r) strictCfg.security.audit.rules)
+    (builtins.any (r: lib.hasInfix "/persist/etc/nixos/manifest.json" r) strictCfg.security.audit.rules)
+    (builtins.any (r: lib.hasInfix "strata-priv-helper" r) strictCfg.security.audit.rules)
+    (!(relaxedCfg.security.auditd.enable))
   ];
 in
 assert lib.all (x: x) assertions;

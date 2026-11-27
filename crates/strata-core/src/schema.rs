@@ -4,7 +4,7 @@
 use crate::contract::{
     audio_profiles, dns_modes, dns_over_tls_modes, dnssec_modes, features, gpu_vendors,
     hardening_levels, kernels, palettes, persistence_presets, preseed_allowed_keys, profiles,
-    recovery_schedules, reserved_usernames, schedulers, virt_types,
+    recovery_schedules, reserved_usernames, schedulers, self_heal_modes, virt_types,
 };
 use crate::json::JsonValue;
 use std::collections::BTreeSet;
@@ -345,6 +345,18 @@ pub fn validate_manifest(doc: &JsonValue) -> Result<(), Vec<String>> {
     }
     check_bool(doc, &["storage", "smartd"], "storage.smartd", &mut errors);
     check_bool(doc, &["storage", "tpm2Unlock"], "storage.tpm2Unlock", &mut errors);
+    check_bool(
+        doc,
+        &["storage", "btrfsAutoBalance"],
+        "storage.btrfsAutoBalance",
+        &mut errors,
+    );
+    check_bool(
+        doc,
+        &["storage", "intelligence"],
+        "storage.intelligence",
+        &mut errors,
+    );
     let enc_on = doc
         .get_path(&["storage", "encryption"])
         .and_then(|v| v.as_bool())
@@ -537,6 +549,19 @@ pub fn validate_manifest(doc: &JsonValue) -> Result<(), Vec<String>> {
     check_bool(doc, &["security", "apparmor"], "security.apparmor", &mut errors);
     check_bool(doc, &["security", "usbGuard"], "security.usbGuard", &mut errors);
     check_bool(doc, &["security", "fido2"], "security.fido2", &mut errors);
+    check_bool(doc, &["security", "auditd"], "security.auditd", &mut errors);
+    check_bool(
+        doc,
+        &["security", "integrityMonitor"],
+        "security.integrityMonitor",
+        &mut errors,
+    );
+    check_bool(
+        doc,
+        &["security", "runtimeAudit"],
+        "security.runtimeAudit",
+        &mut errors,
+    );
 
     let mut extra_user_ssh_keys = 0usize;
     if let Some(users_val) = doc.get("extraUsers") {
@@ -746,6 +771,13 @@ pub fn validate_manifest(doc: &JsonValue) -> Result<(), Vec<String>> {
         "network.tailscale",
         &mut errors,
     );
+    check_bool(doc, &["network", "nts"], "network.nts", &mut errors);
+    check_bool(
+        doc,
+        &["network", "watchdog"],
+        "network.watchdog",
+        &mut errors,
+    );
     if let Some(up) = doc.get_path(&["network", "sqm", "uploadMbit"]) {
         match up.as_i64() {
             Some(v) if v >= 1 => {}
@@ -846,6 +878,20 @@ pub fn validate_manifest(doc: &JsonValue) -> Result<(), Vec<String>> {
         "performance.oomdMemoryPressureLimit",
         &mut errors,
     );
+    check_bool(
+        doc,
+        &["performance", "adaptive"],
+        "performance.adaptive",
+        &mut errors,
+    );
+    check_int_range(
+        doc,
+        &["performance", "thermalGuardC"],
+        65,
+        100,
+        "performance.thermalGuardC",
+        &mut errors,
+    );
 
     if let Some(rec) = doc.get("recovery") {
         if rec.as_object().is_none() {
@@ -873,6 +919,116 @@ pub fn validate_manifest(doc: &JsonValue) -> Result<(), Vec<String>> {
                 5,
                 50,
                 "recovery.minFreePercent",
+                &mut errors,
+            );
+            check_bool(
+                doc,
+                &["recovery", "preRebuildSnapshot"],
+                "recovery.preRebuildSnapshot",
+                &mut errors,
+            );
+            check_bool(
+                doc,
+                &["recovery", "bootHealthCheck"],
+                "recovery.bootHealthCheck",
+                &mut errors,
+            );
+        }
+    }
+
+    if let Some(sh) = doc.get("selfHeal") {
+        if sh.as_object().is_none() {
+            errors.push("selfHeal must be an object".into());
+        } else {
+            check_bool(doc, &["selfHeal", "enable"], "selfHeal.enable", &mut errors);
+            check_enum(
+                doc,
+                &["selfHeal", "mode"],
+                self_heal_modes(),
+                "selfHeal.mode",
+                &mut errors,
+            );
+            check_int_range(
+                doc,
+                &["selfHeal", "intervalSecs"],
+                30,
+                3600,
+                "selfHeal.intervalSecs",
+                &mut errors,
+            );
+            check_int_range(
+                doc,
+                &["selfHeal", "cooldownSecs"],
+                60,
+                3600,
+                "selfHeal.cooldownSecs",
+                &mut errors,
+            );
+            check_int_range(
+                doc,
+                &["selfHeal", "maxRetriesPerHour"],
+                1,
+                10,
+                "selfHeal.maxRetriesPerHour",
+                &mut errors,
+            );
+        }
+    }
+
+    if let Some(orch) = doc.get("orchestration") {
+        if orch.as_object().is_none() {
+            errors.push("orchestration must be an object".into());
+        } else {
+            check_bool(
+                doc,
+                &["orchestration", "enable"],
+                "orchestration.enable",
+                &mut errors,
+            );
+            check_int_range(
+                doc,
+                &["orchestration", "backgroundCpuWeight"],
+                10,
+                100,
+                "orchestration.backgroundCpuWeight",
+                &mut errors,
+            );
+            check_int_range(
+                doc,
+                &["orchestration", "backgroundIoWeight"],
+                10,
+                100,
+                "orchestration.backgroundIoWeight",
+                &mut errors,
+            );
+            check_int_range(
+                doc,
+                &["orchestration", "backgroundMemoryHighPct"],
+                15,
+                80,
+                "orchestration.backgroundMemoryHighPct",
+                &mut errors,
+            );
+            check_int_range(
+                doc,
+                &["orchestration", "interactiveMemoryLowPct"],
+                5,
+                50,
+                "orchestration.interactiveMemoryLowPct",
+                &mut errors,
+            );
+            check_bool(
+                doc,
+                &["orchestration", "deferMaintenanceOnBattery"],
+                "orchestration.deferMaintenanceOnBattery",
+                &mut errors,
+            );
+            check_int_range(
+                doc,
+                &["orchestration", "deferMaintenancePsiLimit"],
+                5,
+                60,
+                "orchestration.deferMaintenancePsiLimit",
                 &mut errors,
             );
         }
@@ -1229,14 +1385,15 @@ mod tests {
               "schemaVersion": 2,
               "hostname": "strata",
               "username": "alice",
-              "storage": { "disk": "/dev/nvme0n1", "encryption": true, "smartd": true, "tpm2Unlock": true },
+              "storage": { "disk": "/dev/nvme0n1", "encryption": true, "smartd": true, "tpm2Unlock": true, "btrfsAutoBalance": true },
               "desktop": { "audioProfile": "low-latency", "kdeConnect": true, "nightLight": { "enable": true, "temperature": 3800 } },
               "hardware": { "thunderbolt": true, "sensors": true, "batteryChargeLimit": 80 },
-              "security": { "hardening": "strict", "allowedTcpPorts": ["8080", "8000-8010"], "allowedUdpPorts": ["51820"], "apparmor": true, "usbGuard": true, "fido2": true, "ssh": { "enable": true, "port": 2222, "passwordAuthentication": true } },
+              "security": { "hardening": "strict", "allowedTcpPorts": ["8080", "8000-8010"], "allowedUdpPorts": ["51820"], "apparmor": true, "usbGuard": true, "fido2": true, "auditd": true, "ssh": { "enable": true, "port": 2222, "passwordAuthentication": true } },
               "features": { "virtualization": true, "scanning": true, "nixLd": true },
-              "network": { "dns": "cloudflare", "dnsOverTls": "strict", "dnssec": "strict", "mdns": true, "macRandomization": true, "tailscale": true },
+              "network": { "dns": "cloudflare", "dnsOverTls": "strict", "dnssec": "strict", "mdns": true, "macRandomization": true, "tailscale": true, "nts": true },
               "performance": { "nixDaemonIsolation": true, "gamemode": true, "thermald": true, "irqbalance": false, "oomdMemoryPressureLimit": 75 },
-              "recovery": { "enable": true, "schedule": "hourly", "retention": 24, "minFreePercent": 15 }
+              "recovery": { "enable": true, "schedule": "hourly", "retention": 24, "minFreePercent": 15, "preRebuildSnapshot": true, "bootHealthCheck": true },
+              "selfHeal": { "enable": true, "mode": "safe", "intervalSecs": 60, "cooldownSecs": 300, "maxRetriesPerHour": 3 }
             }"#,
         )
         .unwrap();
@@ -1248,31 +1405,43 @@ mod tests {
               "schemaVersion": 2,
               "hostname": "strata",
               "username": "alice",
-              "storage": { "disk": "/dev/vda", "encryption": false, "tpm2Unlock": true },
+              "storage": { "disk": "/dev/vda", "encryption": false, "tpm2Unlock": true, "btrfsAutoBalance": "yes" },
               "desktop": { "audioProfile": "ultra", "nightLight": { "enable": true, "temperature": 1200 } },
               "hardware": { "batteryChargeLimit": 25 },
-              "security": { "allowedTcpPorts": ["080"], "allowedUdpPorts": ["500-100"], "ssh": { "port": 70000 } },
+              "security": { "allowedTcpPorts": ["080"], "allowedUdpPorts": ["500-100"], "auditd": "strict", "ssh": { "port": 70000 } },
               "features": { "virtualization": "yes" },
-              "network": { "dns": "system", "dnsOverTls": "strict", "dnssec": "bogus" },
-              "performance": { "oomdMemoryPressureLimit": 40 },
-              "recovery": { "schedule": "yearly", "retention": 120, "minFreePercent": 80 }
+              "network": { "dns": "system", "dnsOverTls": "strict", "dnssec": "bogus", "nts": 1 },
+              "performance": { "oomdMemoryPressureLimit": 40, "adaptive": "auto", "thermalGuardC": 120 },
+              "recovery": { "schedule": "yearly", "retention": 120, "minFreePercent": 80, "preRebuildSnapshot": "always", "bootHealthCheck": 0 },
+              "selfHeal": { "enable": "yes", "mode": "reckless", "intervalSecs": 5, "cooldownSecs": 10, "maxRetriesPerHour": 50 }
             }"#,
         )
         .unwrap();
         let errs = validate_manifest(&bad).unwrap_err();
         assert!(errs.iter().any(|e| e.contains("tpm2Unlock")));
+        assert!(errs.iter().any(|e| e.contains("storage.btrfsAutoBalance")));
         assert!(errs.iter().any(|e| e.contains("audioProfile")));
         assert!(errs.iter().any(|e| e.contains("nightLight.temperature")));
         assert!(errs.iter().any(|e| e.contains("batteryChargeLimit")));
         assert!(errs.iter().any(|e| e.contains("allowedTcpPorts")));
         assert!(errs.iter().any(|e| e.contains("allowedUdpPorts")));
+        assert!(errs.iter().any(|e| e.contains("security.auditd")));
         assert!(errs.iter().any(|e| e.contains("security.ssh.port")));
         assert!(errs.iter().any(|e| e.contains("features.virtualization")));
         assert!(errs.iter().any(|e| e.contains("dnsOverTls = 'strict'")));
         assert!(errs.iter().any(|e| e.contains("network.dnssec")));
+        assert!(errs.iter().any(|e| e.contains("network.nts")));
         assert!(errs.iter().any(|e| e.contains("oomdMemoryPressureLimit")));
+        assert!(errs.iter().any(|e| e.contains("performance.adaptive")));
+        assert!(errs.iter().any(|e| e.contains("performance.thermalGuardC")));
         assert!(errs.iter().any(|e| e.contains("recovery.schedule")));
         assert!(errs.iter().any(|e| e.contains("recovery.retention")));
         assert!(errs.iter().any(|e| e.contains("recovery.minFreePercent")));
+        assert!(errs.iter().any(|e| e.contains("recovery.preRebuildSnapshot")));
+        assert!(errs.iter().any(|e| e.contains("recovery.bootHealthCheck")));
+        assert!(errs.iter().any(|e| e.contains("selfHeal.mode")));
+        assert!(errs.iter().any(|e| e.contains("selfHeal.intervalSecs")));
+        assert!(errs.iter().any(|e| e.contains("selfHeal.cooldownSecs")));
+        assert!(errs.iter().any(|e| e.contains("selfHeal.maxRetriesPerHour")));
     }
 }

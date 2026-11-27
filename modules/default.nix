@@ -15,6 +15,8 @@
     ./design-system.nix
     ./desktop.nix
     ./recovery.nix
+    ./intelligence.nix
+    ./orchestration.nix
     ./app.nix
   ];
 }

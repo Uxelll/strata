@@ -11,6 +11,7 @@ mod modals;
 mod page_diagnostics;
 mod page_display;
 mod page_installer;
+mod page_intelligence;
 mod page_lifecycle;
 mod page_nix_profiles;
 mod page_overview;
@@ -77,6 +78,7 @@ pub struct StrataApp {
     pub overview: OverviewState,
     pub lifecycle: LifecycleState,
     pub diag: DiagnosticsState,
+    pub intelligence: IntelligenceState,
     pub packages: PackagesState,
     pub nix_profiles: NixProfilesState,
     pub persist: PersistenceState,
@@ -226,6 +228,7 @@ impl StrataApp {
                 generations: Vec::new(),
             },
             diag: DiagnosticsState::default(),
+            intelligence: IntelligenceState::default(),
             packages: PackagesState {
                 add_input: {
                     let ent = mk_input(
@@ -364,6 +367,7 @@ impl StrataApp {
                 apparmor: false,
                 usbguard: false,
                 fido2: false,
+                auditd: false,
                 ssh_enable: false,
                 ssh_port: 22,
                 pw_auth: true,
@@ -381,6 +385,8 @@ impl StrataApp {
                 rec_schedule: "daily".into(),
                 rec_retention: 14,
                 rec_min_free: 10,
+                rec_pre_rebuild: true,
+                rec_boot_health: true,
                 restore_snap: mk_input("Select snapshot on the left", "", cx),
                 restore_path: mk_input("Relative path (e.g. homes/user/.config)", "", cx),
                 list: Vec::new(),
@@ -408,6 +414,7 @@ impl StrataApp {
                 tmpfs_tmp: mk_input("25%", "", cx),
                 zram_pct: 100,
                 zram_max: 8,
+                btrfs_auto_balance: true,
                 kernel: "latest".into(),
                 virt: "none".into(),
                 fwupd: true,
@@ -427,6 +434,7 @@ impl StrataApp {
                 mdns: false,
                 mac_rand: false,
                 tailscale: false,
+                nts: false,
                 tcp_bbr: true,
                 mtu_probe: true,
                 sqm_en: false,
@@ -650,6 +658,7 @@ impl StrataApp {
                     self.trigger_async_diagnostics(false, false, false, None, cx);
                 }
             }
+            "intelligence" => self.refresh_intelligence_state(cx),
             "packages" => self.refresh_packages_state(cx),
             "nix_profiles" => {
                 if (force_async || self.nix_profiles.snapshot.is_none())
@@ -706,6 +715,7 @@ impl StrataApp {
             "overview" => "system",
             "lifecycle" => "lifecycle",
             "diagnostics" => "diagnostics",
+            "intelligence" => "intelligence",
             "snapshots" => "snapshots",
             "persistence" => "persistence",
             "packages" => "packages",
@@ -725,6 +735,7 @@ impl StrataApp {
             "overview" => self.render_page_overview(window, cx),
             "lifecycle" => self.render_page_lifecycle(window, cx),
             "diagnostics" => self.render_page_diagnostics(window, cx),
+            "intelligence" => self.render_page_intelligence(window, cx),
             "packages" => self.render_page_packages(window, cx),
             "nix_profiles" => self.render_page_nix_profiles(window, cx),
             "persistence" => self.render_page_persistence(window, cx),

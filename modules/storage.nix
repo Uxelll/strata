@@ -110,6 +110,35 @@ in
       fileSystems = [ "/persist" ];
     };
 
+    systemd.services.strata-btrfs-balance = lib.mkIf cfg.storage.btrfsAutoBalance {
+      description = "StrataOS Idle-Priority Filtered Btrfs Chunk Balance (/persist)";
+      unitConfig.RequiresMountsFor = "/persist";
+      serviceConfig = {
+        Type = "oneshot";
+        IOSchedulingClass = "idle";
+        CPUSchedulingPolicy = "idle";
+        Nice = 19;
+      };
+      path = [ pkgs.btrfs-progs pkgs.gnugrep pkgs.util-linux ];
+      script = ''
+        set -eu
+        if ! findmnt -n -o FSTYPE /persist 2>/dev/null | grep -q "^btrfs$"; then
+          exit 0
+        fi
+        btrfs balance start -dusage=50 -musage=30 -dlimit=4 -mlimit=2 /persist
+      '';
+    };
+
+    systemd.timers.strata-btrfs-balance = lib.mkIf cfg.storage.btrfsAutoBalance {
+      description = "Weekly Filtered Btrfs Metadata/Data Balance (/persist)";
+      wantedBy = [ "timers.target" ];
+      timerConfig = {
+        OnCalendar = "weekly";
+        Persistent = true;
+        RandomizedDelaySec = "2h";
+      };
+    };
+
     # ── Predictive S.M.A.R.T. Disk Health & TPM 2.0 Unlock ──────────────────
     services.smartd.enable = cfg.storage.smartd;
     systemd.services.smartd = lib.mkIf cfg.storage.smartd {

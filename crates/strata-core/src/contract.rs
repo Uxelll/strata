@@ -45,6 +45,8 @@ struct RawContract<'a> {
     #[serde(borrow)]
     recovery_schedules: Vec<&'a str>,
     #[serde(borrow)]
+    self_heal_modes: Vec<&'a str>,
+    #[serde(borrow)]
     audio_profiles: Vec<&'a str>,
     #[serde(borrow)]
     features: Vec<&'a str>,
@@ -67,6 +69,7 @@ pub struct Contract {
     dns_over_tls_modes: Vec<&'static str>,
     dnssec_modes: Vec<&'static str>,
     recovery_schedules: Vec<&'static str>,
+    self_heal_modes: Vec<&'static str>,
     audio_profiles: Vec<&'static str>,
     features: Vec<&'static str>,
     preseed_allowed_keys: Vec<&'static str>,
@@ -93,6 +96,7 @@ pub fn contract() -> &'static Contract {
             dns_over_tls_modes: raw.dns_over_tls_modes,
             dnssec_modes: raw.dnssec_modes,
             recovery_schedules: raw.recovery_schedules,
+            self_heal_modes: raw.self_heal_modes,
             audio_profiles: raw.audio_profiles,
             features: raw.features,
             preseed_allowed_keys: raw.preseed_allowed_keys,
@@ -138,6 +142,9 @@ pub fn dnssec_modes() -> &'static [&'static str] {
 }
 pub fn recovery_schedules() -> &'static [&'static str] {
     &contract().recovery_schedules
+}
+pub fn self_heal_modes() -> &'static [&'static str] {
+    &contract().self_heal_modes
 }
 pub fn audio_profiles() -> &'static [&'static str] {
     &contract().audio_profiles

@@ -8,13 +8,16 @@ use crate::config::AppConfig;
 use crate::contract::features;
 use crate::hardware::{
     detect_drm_outputs, detect_pci_gpu_devices, read_cpu_info, read_memory_telemetry,
-    read_mount_usage, read_network_interfaces, read_system_load_telemetry, CpuInfo, GpuDeviceInfo,
-    LiveDisplayOutput, MemoryTelemetry, MountUsage, NetworkIfaceInfo, SystemLoadTelemetry,
+    read_mount_usage, read_network_interfaces, read_psi_telemetry, read_system_load_telemetry,
+    CpuInfo, GpuDeviceInfo, LiveDisplayOutput, MemoryTelemetry, MountUsage, NetworkIfaceInfo,
+    PsiTelemetry, SystemLoadTelemetry,
 };
 use crate::lifecycle::check_flake_inputs;
 use crate::nix_profiles::{discover_nix_profiles, ProfileFormat};
 use crate::state::{list_features, list_packages, load_or_default_manifest};
+use serde::Deserialize;
 use std::collections::HashMap;
+use std::fs;
 use std::path::Path;
 use std::process::Command;
 
@@ -128,10 +131,34 @@ pub struct ServiceHealthItem {
     pub expected: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BootHealthReport {
+    pub ok: bool,
+    pub timestamp_utc: String,
+    pub kernel: String,
+    pub root_fs: String,
+    pub persist_fs: String,
+    pub persist_ok: bool,
+    #[serde(default)]
+    pub failed_units: Vec<String>,
+}
+
+pub fn parse_boot_health_json(raw: &str) -> Option<BootHealthReport> {
+    serde_json::from_str::<BootHealthReport>(raw).ok()
+}
+
+pub fn read_boot_health() -> Option<BootHealthReport> {
+    let raw = fs::read_to_string("/run/strata/boot-health.json").ok()?;
+    parse_boot_health_json(&raw)
+}
+
 #[derive(Clone, Debug)]
 pub struct OverviewTelemetry {
     pub memory: MemoryTelemetry,
     pub load: SystemLoadTelemetry,
+    pub psi: PsiTelemetry,
+    pub boot_health: Option<BootHealthReport>,
     pub cpu: CpuInfo,
     pub gpus: Vec<GpuDeviceInfo>,
     pub displays: Vec<LiveDisplayOutput>,
@@ -197,6 +224,8 @@ pub fn collect_overview_telemetry(cfg: &AppConfig) -> OverviewTelemetry {
     let doc = load_or_default_manifest(cfg);
     let memory = read_memory_telemetry();
     let load = read_system_load_telemetry();
+    let psi = read_psi_telemetry();
+    let boot_health = read_boot_health();
     let cpu = read_cpu_info();
     let gpus = detect_pci_gpu_devices();
     let displays = detect_drm_outputs();
@@ -247,6 +276,22 @@ pub fn collect_overview_telemetry(cfg: &AppConfig) -> OverviewTelemetry {
         .get_path(&["recovery", "enable"])
         .and_then(|v| v.as_bool())
         .unwrap_or(true);
+    let hardening = doc
+        .get_path(&["security", "hardening"])
+        .and_then(|v| v.as_str())
+        .unwrap_or("standard");
+    let auditd_on = doc
+        .get_path(&["security", "auditd"])
+        .and_then(|v| v.as_bool())
+        .unwrap_or(hardening == "strict");
+    let nts_on = doc
+        .get_path(&["network", "nts"])
+        .and_then(|v| v.as_bool())
+        .unwrap_or(hardening == "strict");
+    let balance_on = doc
+        .get_path(&["storage", "btrfsAutoBalance"])
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
     let dot_on = doc
         .get_path(&["network", "dnsOverTls"])
         .and_then(|v| v.as_str())
@@ -266,6 +311,8 @@ pub fn collect_overview_telemetry(cfg: &AppConfig) -> OverviewTelemetry {
         ("nix-daemon.service", "Nix Daemon", true),
         ("NetworkManager.service", "NetworkManager", true),
         ("systemd-resolved.service", "DNS Resolver", dot_on),
+        ("chronyd.service", "Chrony NTS", nts_on),
+        ("auditd.service", "Linux Auditd", auditd_on),
         ("systemd-oomd.service", "PSI OOM Guard", true),
         ("scx_loader.service", "sched_ext BPF", scx_expected),
         ("sshd.service", "OpenSSH", ssh_on),
@@ -274,6 +321,7 @@ pub fn collect_overview_telemetry(cfg: &AppConfig) -> OverviewTelemetry {
         ("bluetooth.service", "Bluetooth", bt_on),
         ("cups.service", "CUPS Printing", print_on),
         ("strata-persist-snapshot.timer", "Btrfs Snapshots", rec_on),
+        ("strata-btrfs-balance.timer", "Btrfs Balance", balance_on),
     ];
 
     let services = query_systemd_unit_states(&monitored);
@@ -318,9 +366,28 @@ pub fn collect_overview_telemetry(cfg: &AppConfig) -> OverviewTelemetry {
         }
     }
 
+    if let Some(ref bh) = boot_health {
+        if !bh.ok {
+            warnings.push(format!(
+                "Boot Health Guard flagged degraded boot ({}, persistOk={}, failed={})",
+                bh.timestamp_utc,
+                bh.persist_ok,
+                bh.failed_units.len()
+            ));
+        }
+    }
+    if psi.available && psi.memory_full.avg60 >= 10.0 {
+        warnings.push(format!(
+            "Elevated Kernel PSI memory stall (full avg60={:.1}%)",
+            psi.memory_full.avg60
+        ));
+    }
+
     OverviewTelemetry {
         memory,
         load,
+        psi,
+        boot_health,
         cpu,
         gpus,
         displays,
@@ -362,5 +429,12 @@ mod tests {
         let failed = parse_failed_units("  strata-foo.service loaded failed failed Foo\n● bar.service loaded failed failed Bar\n");
         assert_eq!(failed, vec!["strata-foo.service", "bar.service"]);
         assert!(parse_failed_units("\n  \n").is_empty());
+
+        let bh_raw = r#"{"ok":true,"timestampUtc":"2026-11-27T22:00:00Z","kernel":"7.3.1","rootFs":"tmpfs","persistFs":"btrfs","persistOk":true,"failedUnits":[]}"#;
+        let bh = parse_boot_health_json(bh_raw).expect("valid boot health json");
+        assert!(bh.ok && bh.persist_ok && bh.failed_units.is_empty());
+        assert_eq!(bh.root_fs, "tmpfs");
+        assert_eq!(bh.persist_fs, "btrfs");
+        assert!(parse_boot_health_json("not json").is_none());
     }
 }

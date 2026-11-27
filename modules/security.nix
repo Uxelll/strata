@@ -170,6 +170,20 @@ in
       pkgs.libfido2
     ];
 
+    # ── Linux Audit Framework (StrataOS Secrets, Manifest & Privilege Audit) ─
+    security.auditd.enable = cfg.security.auditd;
+    security.audit = lib.mkIf cfg.security.auditd {
+      enable = true;
+      rules = [
+        "-w ${cfg.stateless.persistRoot}/secrets -p wa -k strata_secrets"
+        "-w ${cfg.stateless.persistRoot}/etc/nixos/manifest.json -p wa -k strata_manifest"
+        "-w /run/current-system/sw/bin/strata-priv-helper -p x -k strata_priv_exec"
+        "-w /etc/passwd -p wa -k identity"
+        "-w /etc/group -p wa -k identity"
+        "-w /etc/sudoers -p wa -k priv_esc"
+      ];
+    };
+
     # ── Privilege Escalation & Transaction Lock ─────────────────────────────
     security = {
       polkit.enable = true;

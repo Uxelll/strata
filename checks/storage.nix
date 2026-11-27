@@ -29,7 +29,9 @@ let
   recOffCfg = (strataLib.mkStrataSystem {
     strata = {
       storage.disk = "/dev/vda";
+      storage.btrfsAutoBalance = false;
       recovery.enable = false;
+      recovery.bootHealthCheck = false;
     };
   }).config;
 
@@ -84,6 +86,17 @@ let
     (!(lib.hasInfix "subvolume delete \"$old_snap\" >/dev/null 2>&1 || true" luksCfg.systemd.services.strata-persist-snapshot.script))
     (!(recOffCfg.systemd.timers ? strata-persist-snapshot))
     (!(recOffCfg.systemd.services ? strata-persist-snapshot))
+
+    # 6. Idle-priority filtered Btrfs balance & Boot Health Guard
+    (luksCfg.systemd.timers.strata-btrfs-balance.timerConfig.OnCalendar == "weekly")
+    (luksCfg.systemd.services.strata-btrfs-balance.serviceConfig.IOSchedulingClass == "idle")
+    (lib.hasInfix "-dusage=50 -musage=30" luksCfg.systemd.services.strata-btrfs-balance.script)
+    (!(recOffCfg.systemd.timers ? strata-btrfs-balance))
+    (!(recOffCfg.systemd.services ? strata-btrfs-balance))
+    (luksCfg.systemd.services ? strata-boot-health)
+    (lib.hasInfix "/run/strata/boot-health.json" luksCfg.systemd.services.strata-boot-health.script)
+    (lib.hasInfix "/var/log/strata-boot-health.jsonl" luksCfg.systemd.services.strata-boot-health.script)
+    (!(recOffCfg.systemd.services ? strata-boot-health))
   ];
 in
 assert lib.all (x: x) assertions;

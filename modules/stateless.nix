@@ -91,6 +91,10 @@ let
     { directory = "/var/lib/tailscale"; mode = "0700"; }
   ];
 
+  chronyDirs = lib.optionals cfg.network.nts [
+    { directory = "/var/lib/chrony"; user = "chrony"; group = "chrony"; mode = "0750"; }
+  ];
+
   usbGuardDirs = lib.optionals cfg.security.usbGuard [
     { directory = "/var/lib/usbguard"; mode = "0700"; }
   ];
@@ -137,6 +141,7 @@ let
   ++ developerDirs
   ++ libvirtDirs
   ++ tailscaleDirs
+  ++ chronyDirs
   ++ usbGuardDirs
   ++ thunderboltDirs
   ++ colordDirs

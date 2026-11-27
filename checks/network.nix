@@ -12,6 +12,7 @@ let
         dnssec = "allow-downgrade";
         mdns = true;
         tailscale = true;
+        nts = true;
         sqm = {
           enable = true;
           uploadMbit = 85;
@@ -98,6 +99,14 @@ let
     (netCfg.networking.nftables.tables ? strata_qos)
     (netCfg.networking.nftables.tables.strata_qos.family == "inet")
     (lib.hasInfix "ip dscp set ef" netCfg.networking.nftables.tables.strata_qos.content)
+
+    # 7. RFC 8915 Chrony NTS authenticated time sync & /var/lib/chrony stateless persistence
+    (netCfg.services.chrony.enable == true)
+    (netCfg.services.chrony.enableNTS == true)
+    (netCfg.services.timesyncd.enable == false)
+    (builtins.elem "time.cloudflare.com" netCfg.services.chrony.servers)
+    (builtins.elem "/var/lib/chrony" netCfg.strata.stateless.resolvedSystemDirectories)
+    (!(plainDnsCfg.services.chrony.enable))
   ];
 in
 assert lib.all (x: x) assertions;

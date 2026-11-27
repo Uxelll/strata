@@ -6,6 +6,7 @@ use super::design_system::{
 };
 use super::state::{ConfirmAction, WorkerMsg};
 use super::StrataApp;
+use crate::autonomy::{assess_deployment_risk, RiskTier};
 use crate::hardware::read_mount_usage;
 use crate::lifecycle::{
     build_and_preview_closure, check_flake_inputs, diff_system_generations, list_generations,
@@ -523,6 +524,81 @@ impl StrataApp {
             .child(flake_panel)
             .child(gc_panel);
 
+        let diff_pairs: Vec<(String, String, String)> = self
+            .cached_shell
+            .as_ref()
+            .and_then(|s| s.diff.as_ref().ok())
+            .map(|d| {
+                d.changes
+                    .iter()
+                    .map(|c| (c.key.clone(), c.before.clone(), c.after.clone()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let risk = assess_deployment_risk(&diff_pairs);
+        let risk_tone = match risk.tier {
+            RiskTier::Low => BadgeTone::Ok,
+            RiskTier::Moderate => BadgeTone::Info,
+            RiskTier::High => BadgeTone::Warn,
+            RiskTier::Critical => BadgeTone::Err,
+        };
+        let mut risk_panel = panel(&t)
+            .child(section_header(
+                "Deployment Risk & Blast-Radius Assessment",
+                Some("Evaluates pending manifest changes to recommend live switch vs staged --boot activation."),
+                Some(
+                    badge(
+                        format!("{} ({}/100)", risk.tier.as_str().to_uppercase(), risk.score),
+                        risk_tone,
+                        &t,
+                    )
+                    .into_any_element(),
+                ),
+                &t,
+            ))
+            .child(
+                div()
+                    .text_size(px(12.0))
+                    .text_color(t.fg)
+                    .child(risk.summary.clone()),
+            );
+        if !risk.factors.is_empty() {
+            for f in risk.factors.iter().take(6) {
+                risk_panel = risk_panel.child(
+                    list_row(&t)
+                        .child(badge(format!("+{}", f.weight), risk_tone, &t))
+                        .child(
+                            div()
+                                .flex_1()
+                                .text_size(px(11.5))
+                                .text_color(t.fg_muted)
+                                .child(f.detail.clone()),
+                        ),
+                );
+            }
+            if risk.recommend_boot_only && !self.lifecycle.boot_only {
+                risk_panel = risk_panel.child(
+                    div().flex().flex_row().child(
+                        btn(
+                            "lc-apply-boot-rec",
+                            "Enable Recommended --boot Mode",
+                            BtnVariant::Tonal,
+                            false,
+                            &t,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.lifecycle.boot_only = true;
+                            this.set_status(
+                                true,
+                                "Enabled staged --boot activation per deployment risk assessment.",
+                                cx,
+                            );
+                        })),
+                    ),
+                );
+            }
+        }
+
         div()
             .w_full()
             .flex()
@@ -535,6 +611,7 @@ impl StrataApp {
                 &t,
             ))
             .child(build_panel)
+            .child(risk_panel)
             .child(split_two_col(gen_panel.into_any_element(), right_col.into_any_element()))
             .into_any_element()
     }

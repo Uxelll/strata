@@ -1495,6 +1495,7 @@ pub struct SecurityStatus {
     pub apparmor: bool,
     pub usb_guard: bool,
     pub fido2: bool,
+    pub auditd: bool,
     pub ssh_enable: bool,
     pub ssh_port: i64,
     pub password_authentication: bool,
@@ -1510,6 +1511,7 @@ pub struct SecurityPolicySpec {
     pub apparmor: bool,
     pub usb_guard: bool,
     pub fido2: bool,
+    pub auditd: bool,
     pub ssh_enable: bool,
     pub ssh_port: i64,
     pub password_authentication: bool,
@@ -1539,6 +1541,10 @@ pub fn get_security_status(doc: &JsonValue) -> SecurityStatus {
         .get_path(&["security", "fido2"])
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
+    let auditd = doc
+        .get_path(&["security", "auditd"])
+        .and_then(|v| v.as_bool())
+        .unwrap_or(hardening == "strict");
     let ssh_enable = doc
         .get_path(&["security", "ssh", "enable"])
         .and_then(|v| v.as_bool())
@@ -1560,6 +1566,7 @@ pub fn get_security_status(doc: &JsonValue) -> SecurityStatus {
         apparmor,
         usb_guard,
         fido2,
+        auditd,
         ssh_enable,
         ssh_port,
         password_authentication,
@@ -1638,8 +1645,8 @@ pub fn update_security_spec(
     mutate_manifest(
         cfg,
         &format!(
-            "Updated security policy (hardening={}, firewall={}, apparmor={}, usbGuard={}, fido2={}, ssh={}:{})",
-            spec.hardening, spec.firewall, spec.apparmor, spec.usb_guard, spec.fido2, spec.ssh_enable, spec.ssh_port
+            "Updated security policy (hardening={}, firewall={}, apparmor={}, usbGuard={}, fido2={}, auditd={}, ssh={}:{})",
+            spec.hardening, spec.firewall, spec.apparmor, spec.usb_guard, spec.fido2, spec.auditd, spec.ssh_enable, spec.ssh_port
         ),
         |doc| {
             doc.set_path(
@@ -1668,6 +1675,7 @@ pub fn update_security_spec(
             doc.set_path(&["security", "apparmor"], JsonValue::Bool(spec.apparmor));
             doc.set_path(&["security", "usbGuard"], JsonValue::Bool(spec.usb_guard));
             doc.set_path(&["security", "fido2"], JsonValue::Bool(spec.fido2));
+            doc.set_path(&["security", "auditd"], JsonValue::Bool(spec.auditd));
             doc.set_path(&["security", "ssh", "enable"], JsonValue::Bool(spec.ssh_enable));
             doc.set_path(
                 &["security", "ssh", "port"],
@@ -2002,6 +2010,8 @@ pub struct RecoveryPolicy {
     pub schedule: String,
     pub retention: i64,
     pub min_free_percent: i64,
+    pub pre_rebuild_snapshot: bool,
+    pub boot_health_check: bool,
 }
 
 pub fn get_recovery_policy(doc: &JsonValue) -> RecoveryPolicy {
@@ -2023,6 +2033,14 @@ pub fn get_recovery_policy(doc: &JsonValue) -> RecoveryPolicy {
             .get_path(&["recovery", "minFreePercent"])
             .and_then(|v| v.as_i64())
             .unwrap_or(10),
+        pre_rebuild_snapshot: doc
+            .get_path(&["recovery", "preRebuildSnapshot"])
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true),
+        boot_health_check: doc
+            .get_path(&["recovery", "bootHealthCheck"])
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true),
     }
 }
 
@@ -2051,8 +2069,13 @@ pub fn update_recovery_policy(
     mutate_manifest(
         cfg,
         &format!(
-            "Updated recovery snapshot policy (enable={}, schedule={}, retention={}, minFree={}%)",
-            policy.enable, policy.schedule, policy.retention, policy.min_free_percent
+            "Updated recovery snapshot policy (enable={}, schedule={}, retention={}, minFree={}%, preRebuild={}, bootGuard={})",
+            policy.enable,
+            policy.schedule,
+            policy.retention,
+            policy.min_free_percent,
+            policy.pre_rebuild_snapshot,
+            policy.boot_health_check
         ),
         |doc| {
             doc.set_path(&["recovery", "enable"], JsonValue::Bool(policy.enable));
@@ -2067,6 +2090,273 @@ pub fn update_recovery_policy(
             doc.set_path(
                 &["recovery", "minFreePercent"],
                 JsonValue::Number(policy.min_free_percent as f64),
+            );
+            doc.set_path(
+                &["recovery", "preRebuildSnapshot"],
+                JsonValue::Bool(policy.pre_rebuild_snapshot),
+            );
+            doc.set_path(
+                &["recovery", "bootHealthCheck"],
+                JsonValue::Bool(policy.boot_health_check),
+            );
+            Ok(())
+        },
+    )
+}
+
+// ── Autonomous Intelligence & Self-Healing Policy ───────────────────────────
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IntelligencePolicy {
+    pub self_heal_enable: bool,
+    pub self_heal_mode: String,
+    pub interval_secs: i64,
+    pub cooldown_secs: i64,
+    pub max_retries_per_hour: i64,
+    pub storage_intelligence: bool,
+    pub security_integrity_monitor: bool,
+    pub performance_adaptive: bool,
+    pub thermal_guard_c: i64,
+    pub network_watchdog: bool,
+}
+
+pub fn get_intelligence_policy(doc: &JsonValue) -> IntelligencePolicy {
+    let profile = doc
+        .get("profile")
+        .and_then(|v| v.as_str())
+        .unwrap_or("desktop");
+    IntelligencePolicy {
+        self_heal_enable: doc
+            .get_path(&["selfHeal", "enable"])
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true),
+        self_heal_mode: doc
+            .get_path(&["selfHeal", "mode"])
+            .and_then(|v| v.as_str())
+            .unwrap_or("safe")
+            .to_string(),
+        interval_secs: doc
+            .get_path(&["selfHeal", "intervalSecs"])
+            .and_then(|v| v.as_i64())
+            .unwrap_or(60),
+        cooldown_secs: doc
+            .get_path(&["selfHeal", "cooldownSecs"])
+            .and_then(|v| v.as_i64())
+            .unwrap_or(300),
+        max_retries_per_hour: doc
+            .get_path(&["selfHeal", "maxRetriesPerHour"])
+            .and_then(|v| v.as_i64())
+            .unwrap_or(3),
+        storage_intelligence: doc
+            .get_path(&["storage", "intelligence"])
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true),
+        security_integrity_monitor: doc
+            .get_path(&["security", "integrityMonitor"])
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true),
+        performance_adaptive: doc
+            .get_path(&["performance", "adaptive"])
+            .and_then(|v| v.as_bool())
+            .unwrap_or(profile == "laptop" || profile == "workstation"),
+        thermal_guard_c: doc
+            .get_path(&["performance", "thermalGuardC"])
+            .and_then(|v| v.as_i64())
+            .unwrap_or(85),
+        network_watchdog: doc
+            .get_path(&["network", "watchdog"])
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true),
+    }
+}
+
+pub fn update_intelligence_policy(
+    cfg: &AppConfig,
+    policy: &IntelligencePolicy,
+) -> Result<SaveOutcome, StateError> {
+    let modes = crate::contract::self_heal_modes();
+    if !modes.contains(&policy.self_heal_mode.as_str()) {
+        return Err(StateError::InvalidInput(format!(
+            "invalid selfHeal.mode '{}' (expected: {})",
+            policy.self_heal_mode,
+            modes.join(", ")
+        )));
+    }
+    if !(30..=3600).contains(&policy.interval_secs) {
+        return Err(StateError::InvalidInput(
+            "selfHeal.intervalSecs must be between 30 and 3600".into(),
+        ));
+    }
+    if !(60..=3600).contains(&policy.cooldown_secs) {
+        return Err(StateError::InvalidInput(
+            "selfHeal.cooldownSecs must be between 60 and 3600".into(),
+        ));
+    }
+    if !(1..=10).contains(&policy.max_retries_per_hour) {
+        return Err(StateError::InvalidInput(
+            "selfHeal.maxRetriesPerHour must be between 1 and 10".into(),
+        ));
+    }
+    if !(65..=100).contains(&policy.thermal_guard_c) {
+        return Err(StateError::InvalidInput(
+            "performance.thermalGuardC must be between 65 and 100".into(),
+        ));
+    }
+    mutate_manifest(
+        cfg,
+        &format!(
+            "Updated autonomous intelligence & self-heal policy (enable={}, mode={}, interval={}s, adaptive={}, guard={}C)",
+            policy.self_heal_enable,
+            policy.self_heal_mode,
+            policy.interval_secs,
+            policy.performance_adaptive,
+            policy.thermal_guard_c
+        ),
+        |doc| {
+            doc.set_path(&["selfHeal", "enable"], JsonValue::Bool(policy.self_heal_enable));
+            doc.set_path(
+                &["selfHeal", "mode"],
+                JsonValue::String(policy.self_heal_mode.clone()),
+            );
+            doc.set_path(
+                &["selfHeal", "intervalSecs"],
+                JsonValue::Number(policy.interval_secs as f64),
+            );
+            doc.set_path(
+                &["selfHeal", "cooldownSecs"],
+                JsonValue::Number(policy.cooldown_secs as f64),
+            );
+            doc.set_path(
+                &["selfHeal", "maxRetriesPerHour"],
+                JsonValue::Number(policy.max_retries_per_hour as f64),
+            );
+            doc.set_path(
+                &["storage", "intelligence"],
+                JsonValue::Bool(policy.storage_intelligence),
+            );
+            doc.set_path(
+                &["security", "integrityMonitor"],
+                JsonValue::Bool(policy.security_integrity_monitor),
+            );
+            doc.set_path(
+                &["performance", "adaptive"],
+                JsonValue::Bool(policy.performance_adaptive),
+            );
+            doc.set_path(
+                &["performance", "thermalGuardC"],
+                JsonValue::Number(policy.thermal_guard_c as f64),
+            );
+            doc.set_path(
+                &["network", "watchdog"],
+                JsonValue::Bool(policy.network_watchdog),
+            );
+            Ok(())
+        },
+    )
+}
+
+pub fn get_orchestration_policy(doc: &JsonValue) -> crate::autonomy::OrchestrationPolicy {
+    crate::autonomy::OrchestrationPolicy {
+        enable: doc
+            .get_path(&["orchestration", "enable"])
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true),
+        background_cpu_weight: doc
+            .get_path(&["orchestration", "backgroundCpuWeight"])
+            .and_then(|v| v.as_i64())
+            .unwrap_or(25),
+        background_io_weight: doc
+            .get_path(&["orchestration", "backgroundIoWeight"])
+            .and_then(|v| v.as_i64())
+            .unwrap_or(25),
+        background_memory_high_pct: doc
+            .get_path(&["orchestration", "backgroundMemoryHighPct"])
+            .and_then(|v| v.as_i64())
+            .unwrap_or(40),
+        interactive_memory_low_pct: doc
+            .get_path(&["orchestration", "interactiveMemoryLowPct"])
+            .and_then(|v| v.as_i64())
+            .unwrap_or(20),
+        defer_maintenance_on_battery: doc
+            .get_path(&["orchestration", "deferMaintenanceOnBattery"])
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true),
+        defer_maintenance_psi_limit: doc
+            .get_path(&["orchestration", "deferMaintenancePsiLimit"])
+            .and_then(|v| v.as_i64())
+            .unwrap_or(15),
+        runtime_process_audit: doc
+            .get_path(&["security", "runtimeAudit"])
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true),
+    }
+}
+
+pub fn update_orchestration_policy(
+    cfg: &AppConfig,
+    pol: &crate::autonomy::OrchestrationPolicy,
+) -> Result<SaveOutcome, StateError> {
+    if !(10..=100).contains(&pol.background_cpu_weight)
+        || !(10..=100).contains(&pol.background_io_weight)
+    {
+        return Err(StateError::InvalidInput(
+            "orchestration background CPU/IO weights must be between 10 and 100".into(),
+        ));
+    }
+    if !(15..=80).contains(&pol.background_memory_high_pct) {
+        return Err(StateError::InvalidInput(
+            "orchestration.backgroundMemoryHighPct must be between 15 and 80".into(),
+        ));
+    }
+    if !(5..=50).contains(&pol.interactive_memory_low_pct) {
+        return Err(StateError::InvalidInput(
+            "orchestration.interactiveMemoryLowPct must be between 5 and 50".into(),
+        ));
+    }
+    if !(5..=60).contains(&pol.defer_maintenance_psi_limit) {
+        return Err(StateError::InvalidInput(
+            "orchestration.deferMaintenancePsiLimit must be between 5 and 60".into(),
+        ));
+    }
+    mutate_manifest(
+        cfg,
+        &format!(
+            "Updated cgroup v2 orchestration & runtime audit policy (enable={}, bgCpu={}, bgMemHigh={}%, psiGate={}%, runtimeAudit={})",
+            pol.enable,
+            pol.background_cpu_weight,
+            pol.background_memory_high_pct,
+            pol.defer_maintenance_psi_limit,
+            pol.runtime_process_audit
+        ),
+        |doc| {
+            doc.set_path(&["orchestration", "enable"], JsonValue::Bool(pol.enable));
+            doc.set_path(
+                &["orchestration", "backgroundCpuWeight"],
+                JsonValue::Number(pol.background_cpu_weight as f64),
+            );
+            doc.set_path(
+                &["orchestration", "backgroundIoWeight"],
+                JsonValue::Number(pol.background_io_weight as f64),
+            );
+            doc.set_path(
+                &["orchestration", "backgroundMemoryHighPct"],
+                JsonValue::Number(pol.background_memory_high_pct as f64),
+            );
+            doc.set_path(
+                &["orchestration", "interactiveMemoryLowPct"],
+                JsonValue::Number(pol.interactive_memory_low_pct as f64),
+            );
+            doc.set_path(
+                &["orchestration", "deferMaintenanceOnBattery"],
+                JsonValue::Bool(pol.defer_maintenance_on_battery),
+            );
+            doc.set_path(
+                &["orchestration", "deferMaintenancePsiLimit"],
+                JsonValue::Number(pol.defer_maintenance_psi_limit as f64),
+            );
+            doc.set_path(
+                &["security", "runtimeAudit"],
+                JsonValue::Bool(pol.runtime_process_audit),
             );
             Ok(())
         },
@@ -2094,6 +2384,7 @@ pub struct SystemSetupSpec {
     pub tmpfs_tmp_size: String,
     pub zram_percent: i64,
     pub zram_max_gib: i64,
+    pub btrfs_auto_balance: bool,
     pub kernel: String,
     pub virtualization: String,
     pub fwupd: bool,
@@ -2111,6 +2402,7 @@ pub struct SystemSetupSpec {
     pub mdns: bool,
     pub mac_randomization: bool,
     pub tailscale: bool,
+    pub nts: bool,
     pub tcp_bbr: bool,
     pub tcp_mtu_probing: bool,
     pub sqm_enable: bool,
@@ -2155,6 +2447,10 @@ pub fn extract_setup_spec(doc: &JsonValue) -> SystemSetupSpec {
         .get_path(&["features", "scanning"])
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
+    let hardening = doc
+        .get_path(&["security", "hardening"])
+        .and_then(|v| v.as_str())
+        .unwrap_or("standard");
     SystemSetupSpec {
         hostname: doc
             .get("hostname")
@@ -2232,6 +2528,10 @@ pub fn extract_setup_spec(doc: &JsonValue) -> SystemSetupSpec {
             .get_path(&["storage", "zramMaxGiB"])
             .and_then(|v| v.as_i64())
             .unwrap_or(8),
+        btrfs_auto_balance: doc
+            .get_path(&["storage", "btrfsAutoBalance"])
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true),
         kernel: doc
             .get_path(&["hardware", "kernel"])
             .and_then(|v| v.as_str())
@@ -2292,6 +2592,10 @@ pub fn extract_setup_spec(doc: &JsonValue) -> SystemSetupSpec {
             .get_path(&["network", "tailscale"])
             .and_then(|v| v.as_bool())
             .unwrap_or(false),
+        nts: doc
+            .get_path(&["network", "nts"])
+            .and_then(|v| v.as_bool())
+            .unwrap_or(hardening == "strict"),
         tcp_bbr: doc
             .get_path(&["network", "tcpBbr"])
             .and_then(|v| v.as_bool())
@@ -2556,6 +2860,10 @@ pub fn apply_setup_spec(cfg: &AppConfig, spec: &SystemSetupSpec) -> Result<SaveO
                 &["storage", "zramMaxGiB"],
                 JsonValue::Number(spec.zram_max_gib as f64),
             );
+            doc.set_path(
+                &["storage", "btrfsAutoBalance"],
+                JsonValue::Bool(spec.btrfs_auto_balance),
+            );
 
             doc.set_path(
                 &["hardware", "gpu"],
@@ -2616,6 +2924,7 @@ pub fn apply_setup_spec(cfg: &AppConfig, spec: &SystemSetupSpec) -> Result<SaveO
                 JsonValue::Bool(spec.mac_randomization),
             );
             doc.set_path(&["network", "tailscale"], JsonValue::Bool(spec.tailscale));
+            doc.set_path(&["network", "nts"], JsonValue::Bool(spec.nts));
             doc.set_path(&["network", "tcpBbr"], JsonValue::Bool(spec.tcp_bbr));
             doc.set_path(
                 &["network", "tcpMtuProbing"],
@@ -3148,12 +3457,43 @@ mod tests {
             schedule: "hourly".into(),
             retention: 24,
             min_free_percent: 15,
+            pre_rebuild_snapshot: false,
+            boot_health_check: true,
         };
         update_recovery_policy(&cfg, &rec).unwrap();
         assert_eq!(
             get_recovery_policy(&load_manifest(&cfg.manifest_path.value).unwrap()),
             rec
         );
+
+        // Intelligence & self-heal policy round-trip + invalid bounds
+        let intel = IntelligencePolicy {
+            self_heal_enable: true,
+            self_heal_mode: "aggressive".into(),
+            interval_secs: 45,
+            cooldown_secs: 180,
+            max_retries_per_hour: 4,
+            storage_intelligence: true,
+            security_integrity_monitor: true,
+            performance_adaptive: true,
+            thermal_guard_c: 82,
+            network_watchdog: true,
+        };
+        update_intelligence_policy(&cfg, &intel).unwrap();
+        assert_eq!(
+            get_intelligence_policy(&load_manifest(&cfg.manifest_path.value).unwrap()),
+            intel
+        );
+        assert!(matches!(
+            update_intelligence_policy(
+                &cfg,
+                &IntelligencePolicy {
+                    self_heal_mode: "invalid".into(),
+                    ..intel
+                }
+            ),
+            Err(StateError::InvalidInput(_))
+        ));
         assert!(matches!(
             update_recovery_policy(
                 &cfg,
@@ -3162,6 +3502,8 @@ mod tests {
                     schedule: "monthly".into(),
                     retention: 10,
                     min_free_percent: 10,
+                    pre_rebuild_snapshot: true,
+                    boot_health_check: true,
                 }
             ),
             Err(StateError::InvalidInput(_))
@@ -3200,6 +3542,7 @@ mod tests {
             apparmor: true,
             usb_guard: true,
             fido2: true,
+            auditd: true,
             ssh_enable: true,
             ssh_port: 2222,
             password_authentication: true,
@@ -3209,7 +3552,7 @@ mod tests {
         assert_eq!(ss.allowed_tcp_ports, vec!["8080", "8000-8010"]);
         assert_eq!(ss.allowed_udp_ports, vec!["51820"]);
         assert_eq!(ss.ssh_port, 2222);
-        assert!(ss.apparmor && ss.usb_guard && ss.fido2);
+        assert!(ss.apparmor && ss.usb_guard && ss.fido2 && ss.auditd);
         assert!(matches!(
             update_security_spec(
                 &cfg,

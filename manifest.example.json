@@ -47,7 +47,9 @@
     "tmpfsRootSize": "25%",
     "tmpfsTmpSize": "25%",
     "zramPercent": 100,
-    "zramMaxGiB": 8
+    "zramMaxGiB": 8,
+    "btrfsAutoBalance": true,
+    "intelligence": true
   },
   "security": {
     "hardening": "standard",
@@ -57,6 +59,9 @@
     "apparmor": false,
     "usbGuard": false,
     "fido2": false,
+    "auditd": false,
+    "integrityMonitor": true,
+    "runtimeAudit": true,
     "ssh": {
       "enable": false,
       "port": 22,
@@ -85,6 +90,8 @@
     "mdns": false,
     "macRandomization": false,
     "tailscale": false,
+    "nts": false,
+    "watchdog": true,
     "sqm": {
       "enable": false,
       "uploadMbit": 50,
@@ -112,7 +119,9 @@
     "gamemode": false,
     "thermald": false,
     "irqbalance": false,
-    "oomdMemoryPressureLimit": 80
+    "oomdMemoryPressureLimit": 80,
+    "adaptive": false,
+    "thermalGuardC": 85
   },
   "persistence": {
     "preset": "workstation",
@@ -127,7 +136,25 @@
     "enable": true,
     "schedule": "daily",
     "retention": 14,
-    "minFreePercent": 10
+    "minFreePercent": 10,
+    "preRebuildSnapshot": true,
+    "bootHealthCheck": true
+  },
+  "selfHeal": {
+    "enable": true,
+    "mode": "safe",
+    "intervalSecs": 60,
+    "cooldownSecs": 300,
+    "maxRetriesPerHour": 3
+  },
+  "orchestration": {
+    "enable": true,
+    "backgroundCpuWeight": 25,
+    "backgroundIoWeight": 25,
+    "backgroundMemoryHighPct": 40,
+    "interactiveMemoryLowPct": 20,
+    "deferMaintenanceOnBattery": true,
+    "deferMaintenancePsiLimit": 15
   },
   "extraUsers": [],
   "extraPackages": []

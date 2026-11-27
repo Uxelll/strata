@@ -120,6 +120,36 @@ POLICY
     };
   };
 
+  # Standalone Zero-GUI Autonomous Intelligence, Self-Healing & Telemetry Engine (`strata-watch`).
+  # Built without any GUI/Wayland/Vulkan dependencies so servers and desktops share one tiny binary.
+  strata-watch = pkgs.rustPlatform.buildRustPackage {
+    pname = "strata-watch";
+    version = "2.0.0";
+    src = workspaceSrc;
+
+    cargoLock = {
+      lockFile = ../Cargo.lock;
+    };
+
+    cargoBuildFlags = [ "-p" "strata-watch" ];
+    cargoTestFlags = [ "-p" "strata-watch" ];
+    doCheck = false;
+
+    nativeBuildInputs = [
+      pkgs.coreutils
+    ];
+
+    STRATA_CONTRACT_JSON = "${contractJson}";
+    STRATA_MANIFEST_EXAMPLE_JSON = "${manifestExample}";
+
+    meta = {
+      description = "StrataOS Zero-GUI Autonomous System Intelligence & Self-Healing Engine";
+      mainProgram = "strata-watch";
+      license = lib.licenses.mit;
+      platforms = lib.platforms.linux;
+    };
+  };
+
   # Unprivileged Native GPUI Desktop Control Center & Graphical Installer (`strata-desktop`).
   # Compiled hermetically via `buildRustPackage` with zero GTK/GLib dependencies.
   strata-desktop = pkgs.rustPlatform.buildRustPackage {
@@ -154,6 +184,7 @@ POLICY
     STRATA_MKPASSWD_BIN = "${pkgs.mkpasswd}/bin/mkpasswd";
     STRATA_RUNTIME_PATH = lib.makeBinPath installerRuntimeDeps;
     STRATA_PRIV_HELPER_BIN = "${strata-priv-helper}/bin/strata-priv-helper";
+    STRATA_WATCH_BIN = "${strata-watch}/bin/strata-watch";
     STRATA_CONTRACT_JSON = "${contractJson}";
     STRATA_THEMES_JSON = "${themesJson}";
     STRATA_MANIFEST_EXAMPLE_JSON = "${manifestExample}";
@@ -210,11 +241,12 @@ SVG
       wrapProgram "$out/bin/strata-desktop" \
         --prefix LD_LIBRARY_PATH : "${lib.makeLibraryPath gpuiRuntimeLibs}" \
         --prefix XDG_DATA_DIRS : "$out/share" \
-        --prefix PATH : "${strata-priv-helper}/bin"
+        --prefix PATH : "${strata-priv-helper}/bin:${strata-watch}/bin"
     '';
 
     passthru = {
       privHelper = strata-priv-helper;
+      watchEngine = strata-watch;
     };
 
     meta = {
@@ -236,6 +268,6 @@ SVG
   );
 in
 {
-  inherit strata-desktop strata-priv-helper strata-themes-pack strata-wallpapers;
+  inherit strata-desktop strata-priv-helper strata-watch strata-themes-pack strata-wallpapers;
   default = strata-desktop;
 }

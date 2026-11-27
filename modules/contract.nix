@@ -70,6 +70,7 @@
       "pcscd"
       "rpc"
       "saned"
+      "chrony"
     ];
   };
 
@@ -159,6 +160,12 @@
     "weekly"
   ];
 
+  selfHealModes = [
+    "observe"
+    "safe"
+    "aggressive"
+  ];
+
   audioProfiles = [
     "balanced"
     "low-latency"
@@ -232,6 +239,8 @@
     "performance"
     "persistence"
     "recovery"
+    "selfHeal"
+    "orchestration"
     "extraUsers"
     "extraPackages"
     "confirmDisk"

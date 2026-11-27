@@ -284,6 +284,16 @@ in
         default = 8;
         description = "Hard cap on Zram compressed swap in GiB.";
       };
+      btrfsAutoBalance = mkOption {
+        type = types.bool;
+        default = true;
+        description = "Enable weekly idle-priority filtered Btrfs data/metadata chunk balancing on /persist to prevent ENOSPC.";
+      };
+      intelligence = mkOption {
+        type = types.bool;
+        default = true;
+        description = "Enable proactive NVMe/SMART/Btrfs error monitoring and capacity exhaustion forecasting in strata-watch.";
+      };
     };
 
     security = {
@@ -322,6 +332,22 @@ in
         type = types.bool;
         default = false;
         description = "Enable PC/SC smartcard daemon and FIDO2/YubiKey hardware security key udev rules.";
+      };
+      auditd = mkOption {
+        type = types.bool;
+        default = cfg.security.hardening == "strict";
+        defaultText = lib.literalExpression ''config.strata.security.hardening == "strict"'';
+        description = "Enable Linux Audit Framework (auditd) with StrataOS watch rules on /persist/secrets, manifest.json, and strata-priv-helper.";
+      };
+      integrityMonitor = mkOption {
+        type = types.bool;
+        default = true;
+        description = "Enable SHA-256 baseline integrity verification and audit/SSH burst threat correlation in strata-watch.";
+      };
+      runtimeAudit = mkOption {
+        type = types.bool;
+        default = true;
+        description = "Enable zero-trust /proc runtime process, capability, EDAC hardware error, and DNS-privacy posture auditing in strata-watch.";
       };
       ssh = mkOption {
         type = sshSubmodule;
@@ -427,6 +453,17 @@ in
         default = false;
         description = "Enable Tailscale mesh VPN daemon with persistent node state and firewall trust.";
       };
+      nts = mkOption {
+        type = types.bool;
+        default = cfg.security.hardening == "strict";
+        defaultText = lib.literalExpression ''config.strata.security.hardening == "strict"'';
+        description = "Enable RFC 8915 Network Time Security (NTS) authenticated time synchronization via Chrony (replaces unauthenticated timesyncd).";
+      };
+      watchdog = mkOption {
+        type = types.bool;
+        default = true;
+        description = "Enable non-blocking gateway/DNS connectivity watchdog and safe resolver cache recovery in strata-watch.";
+      };
       sqm = {
         enable = mkOption {
           type = types.bool;
@@ -529,6 +566,17 @@ in
         default = 80;
         description = "PSI memory pressure percentage threshold (50-95) for systemd-oomd.";
       };
+      adaptive = mkOption {
+        type = types.bool;
+        default = cfg.profile == "laptop" || cfg.profile == "workstation";
+        defaultText = lib.literalExpression ''config.strata.profile == "laptop" || config.strata.profile == "workstation"'';
+        description = "Enable PSI and thermal-guarded adaptive workload power profile management in strata-watch.";
+      };
+      thermalGuardC = mkOption {
+        type = types.ints.between 65 100;
+        default = 85;
+        description = "Peak thermal sensor threshold in degrees Celsius (65-100) triggering thermal-guard power throttling.";
+      };
     };
 
     recovery = {
@@ -551,6 +599,82 @@ in
         type = types.ints.between 5 50;
         default = 10;
         description = "Skip automated snapshots if /persist free space drops below this percentage.";
+      };
+      preRebuildSnapshot = mkOption {
+        type = types.bool;
+        default = true;
+        description = "Automatically create a labeled read-only Btrfs checkpoint of /persist before system activation/rebuilds.";
+      };
+      bootHealthCheck = mkOption {
+        type = types.bool;
+        default = true;
+        description = "Run boot-time health attestation verifying /persist mount integrity and failed systemd units, logging to /run/strata/boot-health.json.";
+      };
+    };
+
+    selfHeal = {
+      enable = mkOption {
+        type = types.bool;
+        default = true;
+        description = "Enable autonomous strata-watch intelligence sampling, anomaly detection, and circuit-breaker self-healing.";
+      };
+      mode = mkOption {
+        type = types.enum contract.selfHealModes;
+        default = "safe";
+        description = "Autonomous recovery aggressiveness (observe, safe, or aggressive).";
+      };
+      intervalSecs = mkOption {
+        type = types.ints.between 30 3600;
+        default = 60;
+        description = "Periodic strata-watch telemetry & health evaluation cadence in seconds (30-3600).";
+      };
+      cooldownSecs = mkOption {
+        type = types.ints.between 60 3600;
+        default = 300;
+        description = "Minimum cooldown seconds between automated restarts of the same allowlisted unit.";
+      };
+      maxRetriesPerHour = mkOption {
+        type = types.ints.between 1 10;
+        default = 3;
+        description = "Maximum automated restart attempts per allowlisted unit within a rolling 1-hour window before quarantine.";
+      };
+    };
+
+    orchestration = {
+      enable = mkOption {
+        type = types.bool;
+        default = true;
+        description = "Enable cgroup v2 autonomous resource orchestration (strata-background.slice, interactive user.slice memory protection, and predictive maintenance gating).";
+      };
+      backgroundCpuWeight = mkOption {
+        type = types.ints.between 10 100;
+        default = 25;
+        description = "Cgroup v2 CPUWeight for background maintenance tasks in strata-background.slice (10-100).";
+      };
+      backgroundIoWeight = mkOption {
+        type = types.ints.between 10 100;
+        default = 25;
+        description = "Cgroup v2 IOWeight for background maintenance tasks in strata-background.slice (10-100).";
+      };
+      backgroundMemoryHighPct = mkOption {
+        type = types.ints.between 15 80;
+        default = 40;
+        description = "Cgroup v2 MemoryHigh percentage throttle cap for strata-background.slice (15-80).";
+      };
+      interactiveMemoryLowPct = mkOption {
+        type = types.ints.between 5 50;
+        default = 20;
+        description = "Cgroup v2 MemoryLow best-effort protection percentage for interactive user.slice workloads (5-50).";
+      };
+      deferMaintenanceOnBattery = mkOption {
+        type = types.bool;
+        default = true;
+        description = "Defer heavy background maintenance (Btrfs balance, fstrim) automatically when AC power is offline.";
+      };
+      deferMaintenancePsiLimit = mkOption {
+        type = types.ints.between 5 60;
+        default = 15;
+        description = "PSI 10s stall percentage threshold above which background maintenance defers cleanly (5-60).";
       };
     };
 

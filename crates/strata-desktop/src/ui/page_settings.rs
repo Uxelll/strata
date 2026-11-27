@@ -41,6 +41,7 @@ impl StrataApp {
         self.settings.tmpfs_tmp.update(cx, |i, cx| i.set_text(spec.tmpfs_tmp_size, cx));
         self.settings.zram_pct = spec.zram_percent;
         self.settings.zram_max = spec.zram_max_gib;
+        self.settings.btrfs_auto_balance = spec.btrfs_auto_balance;
         self.settings.kernel = spec.kernel;
         self.settings.virt = spec.virtualization;
         self.settings.fwupd = spec.fwupd;
@@ -60,6 +61,7 @@ impl StrataApp {
         self.settings.mdns = spec.mdns;
         self.settings.mac_rand = spec.mac_randomization;
         self.settings.tailscale = spec.tailscale;
+        self.settings.nts = spec.nts;
         self.settings.tcp_bbr = spec.tcp_bbr;
         self.settings.mtu_probe = spec.tcp_mtu_probing;
         self.settings.sqm_en = spec.sqm_enable;
@@ -412,6 +414,7 @@ impl StrataApp {
                                             tmpfs_tmp_size: this.settings.tmpfs_tmp.read(cx).text().to_string(),
                                             zram_percent: this.settings.zram_pct,
                                             zram_max_gib: this.settings.zram_max,
+                                            btrfs_auto_balance: this.settings.btrfs_auto_balance,
                                             kernel: this.settings.kernel.clone(),
                                             virtualization: this.settings.virt.clone(),
                                             fwupd: this.settings.fwupd,
@@ -429,6 +432,7 @@ impl StrataApp {
                                             mdns: this.settings.mdns,
                                             mac_randomization: this.settings.mac_rand,
                                             tailscale: this.settings.tailscale,
+                                            nts: this.settings.nts,
                                             tcp_bbr: this.settings.tcp_bbr,
                                             tcp_mtu_probing: this.settings.mtu_probe,
                                             sqm_enable: this.settings.sqm_en,
@@ -524,6 +528,7 @@ impl StrataApp {
                                     .child(kv_row("tmpfs /tmp Size", self.settings.tmpfs_tmp.clone().into_any_element(), &t))
                                     .child(kv_row("Zram % of RAM", number_stepper("st-zp", self.settings.zram_pct, "%", &t, cx.listener(|this, _, _, cx| { this.settings.zram_pct = (this.settings.zram_pct - 5).max(10); cx.notify(); }), cx.listener(|this, _, _, cx| { this.settings.zram_pct = (this.settings.zram_pct + 5).min(200); cx.notify(); })).into_any_element(), &t))
                                     .child(kv_row("Zram Max (GiB)", number_stepper("st-zm", self.settings.zram_max, "GiB", &t, cx.listener(|this, _, _, cx| { this.settings.zram_max = (this.settings.zram_max - 1).max(1); cx.notify(); }), cx.listener(|this, _, _, cx| { this.settings.zram_max = (this.settings.zram_max + 1).min(128); cx.notify(); })).into_any_element(), &t))
+                                    .child(kv_row("Btrfs Weekly Balance", toggle_switch("st-bal", self.settings.btrfs_auto_balance, &t, cx.listener(|this, _, _, cx| { this.settings.btrfs_auto_balance = !this.settings.btrfs_auto_balance; cx.notify(); })).into_any_element(), &t))
                                     .child(kv_row("Kernel Track", kern_sel, &t))
                                     .child(kv_row("Virtualization Guest", virt_sel, &t))
                                     .child(kv_row("fwupd Firmware Updates", toggle_switch("st-fwu", self.settings.fwupd, &t, cx.listener(|this, _, _, cx| { this.settings.fwupd = !this.settings.fwupd; cx.notify(); })).into_any_element(), &t))
@@ -589,6 +594,7 @@ impl StrataApp {
                                     .child(kv_row("mDNS Discovery", toggle_switch("st-mdns", self.settings.mdns, &t, cx.listener(|this, _, _, cx| { this.settings.mdns = !this.settings.mdns; cx.notify(); })).into_any_element(), &t))
                                     .child(kv_row("Wi-Fi MAC Randomization", toggle_switch("st-mac", self.settings.mac_rand, &t, cx.listener(|this, _, _, cx| { this.settings.mac_rand = !this.settings.mac_rand; cx.notify(); })).into_any_element(), &t))
                                     .child(kv_row("Tailscale Mesh VPN", toggle_switch("st-ts", self.settings.tailscale, &t, cx.listener(|this, _, _, cx| { this.settings.tailscale = !this.settings.tailscale; cx.notify(); })).into_any_element(), &t))
+                                    .child(kv_row("Chrony NTS Time Sync", toggle_switch("st-nts", self.settings.nts, &t, cx.listener(|this, _, _, cx| { this.settings.nts = !this.settings.nts; cx.notify(); })).into_any_element(), &t))
                                     .child(kv_row("TCP BBR Control", toggle_switch("st-bbr", self.settings.tcp_bbr, &t, cx.listener(|this, _, _, cx| { this.settings.tcp_bbr = !this.settings.tcp_bbr; cx.notify(); })).into_any_element(), &t))
                                     .child(kv_row("TCP MTU Probing", toggle_switch("st-mtu", self.settings.mtu_probe, &t, cx.listener(|this, _, _, cx| { this.settings.mtu_probe = !this.settings.mtu_probe; cx.notify(); })).into_any_element(), &t))
                                     .child(kv_row("CAKE SQM Enable", toggle_switch("st-sqm", self.settings.sqm_en, &t, cx.listener(|this, _, _, cx| { this.settings.sqm_en = !this.settings.sqm_en; cx.notify(); })).into_any_element(), &t))

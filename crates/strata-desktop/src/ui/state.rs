@@ -47,6 +47,13 @@ pub const NAV_ITEMS: &[NavItem] = &[
         keywords: "doctor health audit drift fix home nix profiles storage",
     },
     NavItem {
+        id: "intelligence",
+        title: "Intelligence",
+        group: "SYSTEM",
+        icon_glyph: "✦",
+        keywords: "self-heal watch anomaly forecast smart thermal psi watchdog security audit",
+    },
+    NavItem {
         id: "packages",
         title: "Packages",
         group: "DECLARATIVE STATE",
@@ -292,6 +299,64 @@ impl Default for DiagnosticsState {
     }
 }
 
+pub struct IntelligenceState {
+    pub snapshot: Option<crate::intelligence::HealthSnapshot>,
+    pub history: Vec<crate::intelligence::TelemetrySample>,
+    pub events: Vec<crate::intelligence::HealthEvent>,
+    pub decision_queue: crate::autonomy::DecisionQueue,
+    pub runtime_audit: Option<crate::autonomy::RuntimeSecurityAudit>,
+    pub event_filter: String,
+    pub self_heal_enable: bool,
+    pub self_heal_mode: String,
+    pub interval_secs: i64,
+    pub cooldown_secs: i64,
+    pub max_retries_per_hour: i64,
+    pub storage_intelligence: bool,
+    pub security_integrity: bool,
+    pub perf_adaptive: bool,
+    pub thermal_guard_c: i64,
+    pub network_watchdog: bool,
+    pub orch_enable: bool,
+    pub orch_bg_cpu: i64,
+    pub orch_bg_io: i64,
+    pub orch_bg_mem_high: i64,
+    pub orch_int_mem_low: i64,
+    pub orch_defer_bat: bool,
+    pub orch_defer_psi: i64,
+    pub sec_runtime_audit: bool,
+}
+
+impl Default for IntelligenceState {
+    fn default() -> Self {
+        Self {
+            snapshot: None,
+            history: Vec::new(),
+            events: Vec::new(),
+            decision_queue: crate::autonomy::DecisionQueue::default(),
+            runtime_audit: None,
+            event_filter: "all".into(),
+            self_heal_enable: true,
+            self_heal_mode: "safe".into(),
+            interval_secs: 60,
+            cooldown_secs: 300,
+            max_retries_per_hour: 3,
+            storage_intelligence: true,
+            security_integrity: true,
+            perf_adaptive: false,
+            thermal_guard_c: 85,
+            network_watchdog: true,
+            orch_enable: true,
+            orch_bg_cpu: 25,
+            orch_bg_io: 25,
+            orch_bg_mem_high: 40,
+            orch_int_mem_low: 20,
+            orch_defer_bat: true,
+            orch_defer_psi: 15,
+            sec_runtime_audit: true,
+        }
+    }
+}
+
 pub struct PackagesState {
     pub add_input: Entity<TextInput>,
     pub nix_search_input: Entity<TextInput>,
@@ -383,6 +448,7 @@ pub struct SecurityState {
     pub apparmor: bool,
     pub usbguard: bool,
     pub fido2: bool,
+    pub auditd: bool,
     pub ssh_enable: bool,
     pub ssh_port: i64,
     pub pw_auth: bool,
@@ -401,6 +467,8 @@ pub struct SnapshotsState {
     pub rec_schedule: String,
     pub rec_retention: i64,
     pub rec_min_free: i64,
+    pub rec_pre_rebuild: bool,
+    pub rec_boot_health: bool,
     pub restore_snap: Entity<TextInput>,
     pub restore_path: Entity<TextInput>,
     pub list: Vec<crate::snapshot::SnapshotItem>,
@@ -429,6 +497,7 @@ pub struct SettingsState {
     pub tmpfs_tmp: Entity<TextInput>,
     pub zram_pct: i64,
     pub zram_max: i64,
+    pub btrfs_auto_balance: bool,
     pub kernel: String,
     pub virt: String,
     pub fwupd: bool,
@@ -448,6 +517,7 @@ pub struct SettingsState {
     pub mdns: bool,
     pub mac_rand: bool,
     pub tailscale: bool,
+    pub nts: bool,
     pub tcp_bbr: bool,
     pub mtu_probe: bool,
     pub sqm_en: bool,

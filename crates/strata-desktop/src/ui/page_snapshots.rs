@@ -23,6 +23,8 @@ impl StrataApp {
         self.snapshots.rec_schedule = rec.schedule;
         self.snapshots.rec_retention = rec.retention;
         self.snapshots.rec_min_free = rec.min_free_percent;
+        self.snapshots.rec_pre_rebuild = rec.pre_rebuild_snapshot;
+        self.snapshots.rec_boot_health = rec.boot_health_check;
         self.snapshots.persist_mount = read_mount_usage(Path::new("/persist"));
         self.snapshots.list = list_snapshots(&self.cfg);
         cx.notify();
@@ -178,6 +180,8 @@ impl StrataApp {
                                 schedule: this.snapshots.rec_schedule.clone(),
                                 retention: this.snapshots.rec_retention,
                                 min_free_percent: this.snapshots.rec_min_free,
+                                pre_rebuild_snapshot: this.snapshots.rec_pre_rebuild,
+                                boot_health_check: this.snapshots.rec_boot_health,
                             };
                             this.run_save(
                                 None,
@@ -209,6 +213,34 @@ impl StrataApp {
                         &t,
                     ))
                     .child(kv_row("Snapshot Schedule", sched_sel, &t))
+                    .child(kv_row(
+                        "Pre-Rebuild Checkpoint",
+                        toggle_switch(
+                            "sn-rec-pre",
+                            self.snapshots.rec_pre_rebuild,
+                            &t,
+                            cx.listener(|this, _, _, cx| {
+                                this.snapshots.rec_pre_rebuild = !this.snapshots.rec_pre_rebuild;
+                                cx.notify();
+                            }),
+                        )
+                        .into_any_element(),
+                        &t,
+                    ))
+                    .child(kv_row(
+                        "Boot Health Guard",
+                        toggle_switch(
+                            "sn-rec-boot",
+                            self.snapshots.rec_boot_health,
+                            &t,
+                            cx.listener(|this, _, _, cx| {
+                                this.snapshots.rec_boot_health = !this.snapshots.rec_boot_health;
+                                cx.notify();
+                            }),
+                        )
+                        .into_any_element(),
+                        &t,
+                    ))
                     .into_any_element(),
                 div()
                     .flex()

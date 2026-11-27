@@ -563,6 +563,97 @@ pub fn read_system_load_telemetry() -> SystemLoadTelemetry {
     }
 }
 
+/// Parsed Linux Kernel Pressure Stall Information (PSI) line metrics (`avg10`, `avg60`, `avg300`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PsiMetric {
+    pub avg10: f32,
+    pub avg60: f32,
+    pub avg300: f32,
+    pub total_us: u64,
+}
+
+/// Live Linux Kernel PSI pressure snapshot from `/proc/pressure/{cpu,memory,io}`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PsiTelemetry {
+    pub available: bool,
+    pub cpu_some: PsiMetric,
+    pub memory_some: PsiMetric,
+    pub memory_full: PsiMetric,
+    pub io_some: PsiMetric,
+    pub io_full: PsiMetric,
+}
+
+pub fn parse_psi_line(line: &str) -> Option<PsiMetric> {
+    let mut avg10 = None;
+    let mut avg60 = None;
+    let mut avg300 = None;
+    let mut total_us = 0u64;
+    for tok in line.split_whitespace().skip(1) {
+        if let Some((k, v)) = tok.split_once('=') {
+            match k {
+                "avg10" => avg10 = v.parse::<f32>().ok(),
+                "avg60" => avg60 = v.parse::<f32>().ok(),
+                "avg300" => avg300 = v.parse::<f32>().ok(),
+                "total" => total_us = v.parse::<u64>().unwrap_or(0),
+                _ => {}
+            }
+        }
+    }
+    Some(PsiMetric {
+        avg10: avg10?,
+        avg60: avg60?,
+        avg300: avg300?,
+        total_us,
+    })
+}
+
+pub fn parse_psi_file(raw: &str) -> (Option<PsiMetric>, Option<PsiMetric>) {
+    let mut some = None;
+    let mut full = None;
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("some ") {
+            some = parse_psi_line(trimmed);
+        } else if trimmed.starts_with("full ") {
+            full = parse_psi_line(trimmed);
+        }
+    }
+    (some, full)
+}
+
+/// Reads Linux Kernel PSI stall metrics from `/proc/pressure/{cpu,memory,io}` with zero subprocesses.
+pub fn read_psi_telemetry() -> PsiTelemetry {
+    let mut out = PsiTelemetry::default();
+    if let Ok(raw) = fs::read_to_string("/proc/pressure/cpu") {
+        let (some, _) = parse_psi_file(&raw);
+        if let Some(m) = some {
+            out.cpu_some = m;
+            out.available = true;
+        }
+    }
+    if let Ok(raw) = fs::read_to_string("/proc/pressure/memory") {
+        let (some, full) = parse_psi_file(&raw);
+        if let Some(m) = some {
+            out.memory_some = m;
+            out.available = true;
+        }
+        if let Some(m) = full {
+            out.memory_full = m;
+        }
+    }
+    if let Ok(raw) = fs::read_to_string("/proc/pressure/io") {
+        let (some, full) = parse_psi_file(&raw);
+        if let Some(m) = some {
+            out.io_some = m;
+            out.available = true;
+        }
+        if let Some(m) = full {
+            out.io_full = m;
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -607,5 +698,20 @@ mod tests {
         );
 
         let _ = read_network_interfaces();
+    }
+
+    #[test]
+    fn test_psi_telemetry_parser() {
+        let mem_raw = "some avg10=1.25 avg60=0.50 avg300=0.10 total=42000\nfull avg10=0.40 avg60=0.15 avg300=0.05 total=9500\n";
+        let (some, full) = parse_psi_file(mem_raw);
+        let s = some.expect("some line parsed");
+        let f = full.expect("full line parsed");
+        assert!((s.avg10 - 1.25).abs() < 1e-4);
+        assert!((s.avg60 - 0.50).abs() < 1e-4);
+        assert_eq!(s.total_us, 42_000);
+        assert!((f.avg10 - 0.40).abs() < 1e-4);
+        assert_eq!(f.total_us, 9_500);
+        assert_eq!(parse_psi_file("malformed\n"), (None, None));
+        let _ = read_psi_telemetry();
     }
 }
