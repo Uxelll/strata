@@ -2,7 +2,7 @@
 //! Driven directly by `crate::contract` (generated from `modules/contract.nix`).
 
 use crate::contract::{
-    audio_profiles, dns_modes, dns_over_tls_modes, dnssec_modes, features, gpu_vendors,
+    audio_profiles, dns_modes, dns_over_tls_modes, dnssec_modes, editions, features, gpu_vendors,
     hardening_levels, kernels, palettes, persistence_presets, preseed_allowed_keys, profiles,
     recovery_schedules, reserved_usernames, schedulers, self_heal_modes, virt_types,
 };
@@ -276,6 +276,13 @@ pub fn validate_manifest(doc: &JsonValue) -> Result<(), Vec<String>> {
     if let Some(sv) = doc.get("schemaVersion") {
         if sv.as_i64() != Some(2) {
             errors.push("schemaVersion must be integer 2".into());
+        }
+    }
+
+    if let Some(ed) = doc.get("edition") {
+        match ed.as_str() {
+            Some(s) if editions().contains(&s) => {}
+            _ => errors.push(format!("edition must be one of: {}", editions().join(", "))),
         }
     }
 
@@ -1280,9 +1287,14 @@ pub fn normalize_to_v2(doc: &JsonValue) -> JsonValue {
     }
 
     if out.get_path(&["theme", "palette"]).is_none() {
+        let default_palette = if out.get("edition").and_then(|v| v.as_str()) == Some("origin") {
+            "origin-stone"
+        } else {
+            "obsidian-cyan"
+        };
         out.set_path(
             &["theme", "palette"],
-            JsonValue::String("obsidian-cyan".into()),
+            JsonValue::String(default_palette.into()),
         );
     }
 
@@ -1298,6 +1310,19 @@ mod tests {
         let raw = include_str!(env!("STRATA_MANIFEST_EXAMPLE_JSON"));
         let val = JsonValue::parse(raw).expect("example manifest parses");
         assert_eq!(validate_manifest(&val), Ok(()));
+    }
+
+    #[test]
+    fn test_valid_origin_manifest_and_edition_guard() {
+        let raw = include_str!(env!("STRATA_MANIFEST_ORIGIN_JSON"));
+        let val = JsonValue::parse(raw).expect("origin manifest parses");
+        assert_eq!(validate_manifest(&val), Ok(()));
+        assert_eq!(val.get("edition").and_then(|v| v.as_str()), Some("origin"));
+
+        let mut bad = val.clone();
+        bad.set("edition", JsonValue::String("enterprise-bloat".into()));
+        let errs = validate_manifest(&bad).unwrap_err();
+        assert!(errs.iter().any(|e| e.contains("edition")));
     }
 
     #[test]

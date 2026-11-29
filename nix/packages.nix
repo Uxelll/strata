@@ -13,6 +13,10 @@ let
     path = ../manifest.example.json;
     name = "manifest.example.json";
   };
+  manifestOrigin = builtins.path {
+    path = ../manifest.origin.json;
+    name = "manifest.origin.json";
+  };
 
   installerRuntimeDeps =
     lib.optional (diskoPkg != null) diskoPkg
@@ -38,6 +42,7 @@ let
       rel == "Cargo.toml"
       || rel == "Cargo.lock"
       || rel == "manifest.example.json"
+      || rel == "manifest.origin.json"
       || rel == "crates"
       || lib.hasPrefix "crates/" rel;
   };
@@ -85,6 +90,7 @@ let
     STRATA_RUNTIME_PATH = lib.makeBinPath installerRuntimeDeps;
     STRATA_CONTRACT_JSON = "${contractJson}";
     STRATA_MANIFEST_EXAMPLE_JSON = "${manifestExample}";
+    STRATA_MANIFEST_ORIGIN_JSON = "${manifestOrigin}";
 
     postInstall = ''
       mkdir -p "$out/share/polkit-1/actions"
@@ -141,6 +147,7 @@ POLICY
 
     STRATA_CONTRACT_JSON = "${contractJson}";
     STRATA_MANIFEST_EXAMPLE_JSON = "${manifestExample}";
+    STRATA_MANIFEST_ORIGIN_JSON = "${manifestOrigin}";
 
     meta = {
       description = "StrataOS Zero-GUI Autonomous System Intelligence & Self-Healing Engine";
@@ -188,6 +195,7 @@ POLICY
     STRATA_CONTRACT_JSON = "${contractJson}";
     STRATA_THEMES_JSON = "${themesJson}";
     STRATA_MANIFEST_EXAMPLE_JSON = "${manifestExample}";
+    STRATA_MANIFEST_ORIGIN_JSON = "${manifestOrigin}";
 
     postInstall = ''
       mkdir -p "$out/share/applications" "$out/share/icons/hicolor/scalable/apps"
@@ -195,44 +203,47 @@ POLICY
       cat > "$out/share/applications/strata-desktop.desktop" <<'DESKTOP'
 [Desktop Entry]
 Type=Application
-Name=StrataOS Control Center
+Name=StrataOS Origin
 GenericName=System Control Center
-Comment=Manage StrataOS declarative state, themes, snapshots, diagnostics, and system generations
+Comment=Manage StrataOS Origin declarative state, privacy, themes, snapshots, and system generations
 Exec=strata-desktop
 Icon=strata-desktop
 Terminal=false
 Categories=System;Settings;
-Keywords=strata;nixos;system;settings;themes;snapshots;
+Keywords=strata;origin;nixos;system;settings;privacy;themes;snapshots;
 DESKTOP
 
       cat > "$out/share/applications/strata-installer.desktop" <<'DESKTOP'
 [Desktop Entry]
 Type=Application
-Name=Install StrataOS
+Name=Install StrataOS Origin
 GenericName=System Installer
-Comment=Native GPUI Guided & Preseed Installer for StrataOS 2.0
-Exec=env STRATA_INSTALLER_MODE=1 strata-desktop
+Comment=Native GPUI Guided & Preseed Installer for StrataOS Origin
+Exec=env STRATA_INSTALLER_MODE=1 STRATA_EDITION=origin strata-desktop
 Icon=strata-installer
 Terminal=false
 Categories=System;Settings;
-Keywords=linux;installer;strata;nixos;
+Keywords=linux;installer;strata;origin;nixos;
 DESKTOP
 
       cat > "$out/share/icons/hicolor/scalable/apps/strata-desktop.svg" <<'SVG'
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
-  <rect width="128" height="128" rx="24" fill="#0b0f17"/>
-  <rect x="16" y="24" width="96" height="20" rx="6" fill="#3b82f6"/>
-  <rect x="16" y="54" width="96" height="20" rx="6" fill="#0ea5e9" fill-opacity="0.85"/>
-  <rect x="16" y="84" width="96" height="20" rx="6" fill="#e2e8f0" fill-opacity="0.9"/>
+  <rect width="128" height="128" rx="26" fill="#0c0e11"/>
+  <rect x="2" y="2" width="124" height="124" rx="24" fill="none" stroke="#2a313c" stroke-width="2"/>
+  <rect x="22" y="30" width="84" height="14" rx="4" fill="#67b7d1"/>
+  <rect x="22" y="57" width="84" height="14" rx="4" fill="#9ca5b3" fill-opacity="0.88"/>
+  <rect x="22" y="84" width="54" height="14" rx="4" fill="#e6e9ee" fill-opacity="0.95"/>
+  <circle cx="96" cy="91" r="7" fill="#67b7d1"/>
 </svg>
 SVG
 
       cat > "$out/share/icons/hicolor/scalable/apps/strata-installer.svg" <<'SVG'
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
-  <rect width="128" height="128" rx="24" fill="#0f172a"/>
-  <rect x="20" y="24" width="88" height="16" rx="5" fill="#38bdf8"/>
-  <rect x="20" y="48" width="88" height="16" rx="5" fill="#3b82f6"/>
-  <path d="M64 70v32m0 0l-14-14m14 14l14-14" stroke="#f1f5f9" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  <rect width="128" height="128" rx="26" fill="#0c0e11"/>
+  <rect x="2" y="2" width="124" height="124" rx="24" fill="none" stroke="#2a313c" stroke-width="2"/>
+  <rect x="24" y="26" width="80" height="12" rx="4" fill="#67b7d1"/>
+  <rect x="24" y="46" width="80" height="12" rx="4" fill="#9ca5b3" fill-opacity="0.85"/>
+  <path d="M64 68v32m0 0l-14-14m14 14l14-14" stroke="#e6e9ee" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
 </svg>
 SVG
     '';

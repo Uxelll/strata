@@ -231,7 +231,40 @@ impl StrataApp {
                 .child(section_header(
                     "Effective Runtime Paths & Environment",
                     Some("Precedence: Session Override > STRATA_* Environment > Auto-Discovered Default"),
-                    None,
+                    Some(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .text_size(px(11.5))
+                                    .text_color(t.fg_muted)
+                                    .child("Simulation (Dry-Run)"),
+                            )
+                            .child(toggle_switch(
+                                "st-dry-run-sw",
+                                self.cfg.dry_run.value,
+                                &t,
+                                cx.listener(|this, _, _, cx| {
+                                    let next = !this.cfg.dry_run.value;
+                                    this.cfg
+                                        .dry_run
+                                        .set(next, strata_core::config::Origin::Override);
+                                    this.set_status(
+                                        true,
+                                        if next {
+                                            "Simulation (Dry-Run) enabled — no files or system state will be modified."
+                                        } else {
+                                            "Simulation (Dry-Run) disabled."
+                                        },
+                                        cx,
+                                    );
+                                }),
+                            ))
+                            .into_any_element(),
+                    ),
                     &t,
                 ))
                 .children(self.cfg.entries().into_iter().map(|e| {

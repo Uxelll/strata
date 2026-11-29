@@ -1,0 +1,173 @@
+{
+  "schemaVersion": 2,
+  "edition": "origin",
+  "hostname": "strata-origin",
+  "username": "user",
+  "timezone": "UTC",
+  "locale": "en_US.UTF-8",
+  "formatsLocale": null,
+  "profile": "desktop",
+  "keyboard": {
+    "layout": "us",
+    "variant": "",
+    "options": ""
+  },
+  "desktop": {
+    "profile": "standard",
+    "audioProfile": "balanced",
+    "kdeConnect": false,
+    "nightLight": {
+      "enable": false,
+      "temperature": 3500
+    },
+    "monitors": []
+  },
+  "theme": {
+    "palette": "origin-stone"
+  },
+  "hardware": {
+    "gpu": [],
+    "nvidiaOpen": true,
+    "prime": {
+      "intelBusId": null,
+      "amdgpuBusId": null,
+      "nvidiaBusId": null
+    },
+    "virtualization": "none",
+    "kernel": "latest",
+    "fwupd": true,
+    "thunderbolt": false,
+    "sensors": false,
+    "batteryChargeLimit": null
+  },
+  "storage": {
+    "disk": "/dev/vda",
+    "encryption": true,
+    "smartd": false,
+    "tpm2Unlock": false,
+    "tmpfsRootSize": "25%",
+    "tmpfsTmpSize": "25%",
+    "zramPercent": 100,
+    "zramMaxGiB": 8,
+    "btrfsAutoBalance": true,
+    "intelligence": false
+  },
+  "security": {
+    "hardening": "standard",
+    "firewall": true,
+    "allowedTcpPorts": [],
+    "allowedUdpPorts": [],
+    "apparmor": true,
+    "usbGuard": false,
+    "fido2": false,
+    "auditd": false,
+    "integrityMonitor": false,
+    "runtimeAudit": false,
+    "ssh": {
+      "enable": false,
+      "port": 22,
+      "authorizedKeys": [],
+      "passwordAuthentication": true
+    }
+  },
+  "features": {
+    "gaming": false,
+    "containers": false,
+    "virtualization": false,
+    "flatpak": false,
+    "printing": false,
+    "scanning": false,
+    "bluetooth": true,
+    "shell": true,
+    "nixLd": false
+  },
+  "network": {
+    "wifiPowerSave": null,
+    "tcpBbr": true,
+    "tcpMtuProbing": true,
+    "dns": "quad9",
+    "dnsOverTls": "strict",
+    "dnssec": "strict",
+    "mdns": false,
+    "macRandomization": true,
+    "tailscale": false,
+    "nts": true,
+    "watchdog": false,
+    "sqm": {
+      "enable": false,
+      "uploadMbit": 50,
+      "downloadMbit": 0,
+      "rtt": "50ms",
+      "connection": null,
+      "interface": null
+    },
+    "qos": {
+      "enable": true,
+      "udpPorts": [
+        "27015-27050",
+        "3478",
+        "4379-4380"
+      ],
+      "dscp": "ef",
+      "priority": 6
+    }
+  },
+  "performance": {
+    "tuning": true,
+    "scheduler": "auto",
+    "shaderCacheMaxGiB": 4,
+    "nixDaemonIsolation": true,
+    "gamemode": false,
+    "thermald": false,
+    "irqbalance": false,
+    "oomdMemoryPressureLimit": 80,
+    "adaptive": false,
+    "thermalGuardC": 85
+  },
+  "persistence": {
+    "preset": "minimal",
+    "directories": [],
+    "files": [],
+    "user": {
+      "directories": [],
+      "files": []
+    }
+  },
+  "recovery": {
+    "enable": true,
+    "schedule": "daily",
+    "retention": 14,
+    "minFreePercent": 10,
+    "preRebuildSnapshot": true,
+    "bootHealthCheck": true
+  },
+  "selfHeal": {
+    "enable": false,
+    "mode": "observe",
+    "intervalSecs": 60,
+    "cooldownSecs": 300,
+    "maxRetriesPerHour": 3
+  },
+  "orchestration": {
+    "enable": true,
+    "backgroundCpuWeight": 25,
+    "backgroundIoWeight": 25,
+    "backgroundMemoryHighPct": 40,
+    "interactiveMemoryLowPct": 20,
+    "deferMaintenanceOnBattery": true,
+    "deferMaintenancePsiLimit": 15
+  },
+  "resilience": {
+    "enable": false,
+    "configDriftCheck": true,
+    "incidentCorrelation": true,
+    "hardwareTrends": true,
+    "postActivationVerify": true,
+    "maxRpoHours": 36,
+    "minVerifiedSnapshots": 1,
+    "networkFlapThreshold": 3,
+    "offHostTarget": null
+  },
+  "extraUsers": [],
+  "extraPackages": []
+}

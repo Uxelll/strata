@@ -88,6 +88,12 @@ in
       description = "Manifest schema version (Schema v2).";
     };
 
+    edition = mkOption {
+      type = types.enum contract.editions;
+      default = "standard";
+      description = "StrataOS product edition (`origin` for the focused, privacy-first, quiet experience; `standard` for the full autonomous workstation suite).";
+    };
+
     hostname = mkOption {
       type = types.strMatching contract.hostname.regex;
       default = contract.hostname.default;

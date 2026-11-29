@@ -7,7 +7,8 @@ use crate::json::JsonValue;
 use crate::lock::{ensure_dir_exists, ensure_permissions};
 use crate::schema::{is_valid_user_persist_path, validate_manifest};
 use crate::state::{
-    check_builtin_ledger_conflict, load_manifest, mutate_manifest, PersistKind, PersistScope,
+    check_builtin_ledger_conflict, evaluate_origin_posture, load_manifest, mutate_manifest,
+    PersistKind, PersistScope,
 };
 use std::env;
 use std::fs;
@@ -227,15 +228,33 @@ pub fn run_diagnostics(cfg: &AppConfig, strict: bool, do_fix: bool) -> Diagnosti
     let doc_opt = match load_manifest(&cfg.manifest_path.value) {
         Ok(doc) => {
             match validate_manifest(&doc) {
-                Ok(()) => checks.push(CheckItem {
-                    category: "manifest",
-                    name: "manifest_schema".into(),
-                    status: "ok",
-                    detail: format!(
-                        "{} passes Schema v2 validation",
-                        cfg.manifest_path.value.display()
-                    ),
-                }),
+                Ok(()) => {
+                    checks.push(CheckItem {
+                        category: "manifest",
+                        name: "manifest_schema".into(),
+                        status: "ok",
+                        detail: format!(
+                            "{} passes Schema v2 validation",
+                            cfg.manifest_path.value.display()
+                        ),
+                    });
+                    let posture = evaluate_origin_posture(&doc);
+                    checks.push(CheckItem {
+                        category: "manifest",
+                        name: "origin_posture".into(),
+                        status: if posture.edition == "origin"
+                            && posture.active_count < posture.total_count
+                        {
+                            "warn"
+                        } else {
+                            "ok"
+                        },
+                        detail: format!(
+                            "Edition '{}' · {}/{} Origin privacy & focus safeguards active",
+                            posture.edition, posture.active_count, posture.total_count
+                        ),
+                    });
+                }
                 Err(errs) => {
                     checks.push(CheckItem {
                         category: "manifest",

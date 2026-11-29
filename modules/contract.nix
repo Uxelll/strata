@@ -6,6 +6,11 @@
   schemaVersion = 2;
   supportedSchemaVersions = [ 2 ];
 
+  editions = [
+    "origin"
+    "standard"
+  ];
+
   hostname = {
     regex = "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$";
     default = "strata";
@@ -84,6 +89,8 @@
   ];
 
   palettes = [
+    "origin-stone"
+    "origin-linen"
     "obsidian-cyan"
     "nordic-aurora"
     "carbon-violet"
@@ -219,6 +226,7 @@
 
   preseedAllowedKeys = [
     "schemaVersion"
+    "edition"
     "hostname"
     "username"
     "password"

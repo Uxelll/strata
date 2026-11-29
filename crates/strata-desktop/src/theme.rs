@@ -226,8 +226,18 @@ pub fn current_theme_id(cfg: &AppConfig) -> String {
                 return s.to_string();
             }
         }
+        if doc.get("edition").and_then(|v| v.as_str()) == Some("origin") {
+            return "origin-stone".to_string();
+        }
     }
-    "obsidian-cyan".to_string()
+    if fs::read_to_string("/etc/strata/edition")
+        .map(|s| s.trim() == "origin")
+        .unwrap_or(false)
+        || env::var("STRATA_EDITION").as_deref() == Ok("origin")
+    {
+        return "origin-stone".to_string();
+    }
+    "origin-stone".to_string()
 }
 
 pub fn apply_theme(
@@ -569,7 +579,7 @@ mod tests {
 
     #[test]
     fn test_theme_catalogue_and_tokens() {
-        assert_eq!(theme_catalogue().len(), 7);
+        assert_eq!(theme_catalogue().len(), 9);
         for t in theme_catalogue() {
             let tok = tokens_for_theme(t);
             assert_eq!(tok.is_light, t.mode == "light");
@@ -582,6 +592,10 @@ mod tests {
             assert!(tok.err_fg.a > 0.99);
             assert_ne!(tok.bg, tok.fg);
         }
+        assert_eq!(get_theme("origin-stone").primary, "#67b7d1");
+        assert_eq!(get_theme("origin-stone").mode, "dark");
+        assert_eq!(get_theme("origin-linen").primary, "#27537a");
+        assert_eq!(get_theme("origin-linen").mode, "light");
         assert_eq!(get_theme("obsidian-cyan").primary, "#22d3ee");
         assert_eq!(get_theme("nordic-aurora").primary, "#2dd4bf");
         assert_eq!(get_theme("carbon-violet").primary, "#c084fc");

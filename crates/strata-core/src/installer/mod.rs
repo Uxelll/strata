@@ -8,7 +8,7 @@ pub mod ipc;
 pub mod pipeline;
 
 use crate::config::AppConfig;
-use crate::contract::{dns_modes, palettes, profiles, reserved_usernames};
+use crate::contract::{dns_modes, editions, palettes, profiles, reserved_usernames};
 pub use crate::hardware::{
     compute_nix_resource_profile, detect_battery, detect_cpu_count, detect_live_gpus,
     detect_pci_gpu_devices, detect_x86_64_uarch, is_live_cd_environment, is_live_cd_mounts,
@@ -58,6 +58,7 @@ pub struct PreflightReport {
 
 #[derive(Clone, Debug)]
 pub struct InstallerWizardState {
+    pub edition: String,
     pub disk: String,
     pub hostname: String,
     pub username: String,
@@ -91,15 +92,27 @@ impl InstallerWizardState {
             .map(|d| d.path.clone())
             .unwrap_or_else(|| "/dev/vda".to_string());
 
+        let edition = match env::var("STRATA_EDITION").ok().as_deref() {
+            Some("standard") => "standard".to_string(),
+            _ => "origin".to_string(),
+        };
+        let is_origin = edition == "origin";
+
         Self {
+            edition,
             disk: default_disk,
-            hostname: "strata".into(),
+            hostname: if is_origin { "strata-origin" } else { "strata" }.into(),
             username: "user".into(),
             password: String::new(),
             password_confirm: String::new(),
             password_hash: String::new(),
             profile: if has_battery { "laptop" } else { "desktop" }.into(),
-            palette: "obsidian-cyan".into(),
+            palette: if is_origin {
+                "origin-stone"
+            } else {
+                "obsidian-cyan"
+            }
+            .into(),
             encryption: true,
             use_login_pw_for_luks: true,
             luks_password: String::new(),
@@ -107,7 +120,7 @@ impl InstallerWizardState {
             locale: detect_default_locale(),
             keyboard_layout: "us".into(),
             timezone: detect_default_timezone(),
-            dns_mode: "system".into(),
+            dns_mode: if is_origin { "quad9" } else { "system" }.into(),
             gpus,
             prime,
             target_root: PathBuf::from("/mnt"),
@@ -171,6 +184,9 @@ impl InstallerWizardState {
             }
         }
 
+        if !editions().contains(&self.edition.as_str()) {
+            errs.push(format!("Invalid edition '{}'.", self.edition));
+        }
         if !profiles().contains(&self.profile.as_str()) {
             errs.push(format!("Invalid profile '{}'.", self.profile));
         }
@@ -222,8 +238,15 @@ impl InstallerWizardState {
             hw_obj.push(("prime".into(), pr.clone()));
         }
 
+        let mut net_obj = vec![("dns".into(), JsonValue::String(self.dns_mode.clone()))];
+        if self.edition == "origin" && self.dns_mode != "system" {
+            net_obj.push(("dnsOverTls".into(), JsonValue::String("strict".into())));
+            net_obj.push(("dnssec".into(), JsonValue::String("strict".into())));
+        }
+
         let mut doc = JsonValue::Object(vec![
             ("schemaVersion".into(), JsonValue::Number(2.0)),
+            ("edition".into(), JsonValue::String(self.edition.clone())),
             (
                 "hostname".into(),
                 JsonValue::String(self.hostname.trim().to_string()),
@@ -266,13 +289,7 @@ impl InstallerWizardState {
                     ("encryption".into(), JsonValue::Bool(self.encryption)),
                 ]),
             ),
-            (
-                "network".into(),
-                JsonValue::Object(vec![(
-                    "dns".into(),
-                    JsonValue::String(self.dns_mode.clone()),
-                )]),
-            ),
+            ("network".into(), JsonValue::Object(net_obj)),
             ("hardware".into(), JsonValue::Object(hw_obj)),
         ]);
 
@@ -345,7 +362,24 @@ impl InstallerWizardState {
         } else {
             luks_password.is_empty() || luks_password == password
         };
+        let edition = norm
+            .get("edition")
+            .and_then(|v| v.as_str())
+            .filter(|s| editions().contains(s))
+            .unwrap_or("standard")
+            .to_string();
+        let default_pal = if edition == "origin" {
+            "origin-stone"
+        } else {
+            "obsidian-cyan"
+        };
+        let default_dns = if edition == "origin" {
+            "quad9"
+        } else {
+            "system"
+        };
         let st = Self {
+            edition,
             disk: norm
                 .get_path(&["storage", "disk"])
                 .and_then(|v| v.as_str())
@@ -373,7 +407,7 @@ impl InstallerWizardState {
             palette: norm
                 .get_path(&["theme", "palette"])
                 .and_then(|v| v.as_str())
-                .unwrap_or("obsidian-cyan")
+                .unwrap_or(default_pal)
                 .to_string(),
             encryption: norm
                 .get_path(&["storage", "encryption"])
@@ -399,7 +433,7 @@ impl InstallerWizardState {
             dns_mode: norm
                 .get_path(&["network", "dns"])
                 .and_then(|v| v.as_str())
-                .unwrap_or("system")
+                .unwrap_or(default_dns)
                 .to_string(),
             gpus,
             prime,

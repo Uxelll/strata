@@ -3,8 +3,9 @@
 
 use crate::config::AppConfig;
 use crate::contract::{
-    audio_profiles, dns_modes, dns_over_tls_modes, dnssec_modes, features, hardening_levels,
-    kernels, palettes, persistence_presets, profiles, recovery_schedules, schedulers, virt_types,
+    audio_profiles, dns_modes, dns_over_tls_modes, dnssec_modes, editions, features,
+    hardening_levels, kernels, palettes, persistence_presets, profiles, recovery_schedules,
+    schedulers, virt_types,
 };
 use crate::json::JsonValue;
 use crate::lock::{
@@ -70,8 +71,19 @@ pub fn default_manifest_template() -> JsonValue {
     JsonValue::parse(example).unwrap_or_else(|_| JsonValue::Object(Vec::new()))
 }
 
+pub fn origin_manifest_template() -> JsonValue {
+    let origin = include_str!(env!("STRATA_MANIFEST_ORIGIN_JSON"));
+    JsonValue::parse(origin).unwrap_or_else(|_| default_manifest_template())
+}
+
 pub fn load_or_default_manifest(cfg: &AppConfig) -> JsonValue {
-    load_manifest(&cfg.manifest_path.value).unwrap_or_else(|_| default_manifest_template())
+    load_manifest(&cfg.manifest_path.value).unwrap_or_else(|_| {
+        if std::env::var("STRATA_EDITION").as_deref() == Ok("standard") {
+            default_manifest_template()
+        } else {
+            origin_manifest_template()
+        }
+    })
 }
 
 fn manifest_disk_hash(path: &Path) -> Result<String, StateError> {
@@ -342,6 +354,243 @@ pub fn initialize_manifest_from_template(cfg: &AppConfig) -> Result<SaveOutcome,
             cfg.manifest_path.value.display()
         ),
     )
+}
+
+pub fn initialize_origin_manifest(cfg: &AppConfig) -> Result<SaveOutcome, StateError> {
+    let doc = origin_manifest_template();
+    save_manifest_atomic(
+        cfg,
+        &doc,
+        &format!(
+            "Initialized StrataOS Origin manifest at {}",
+            cfg.manifest_path.value.display()
+        ),
+    )
+}
+
+// ── StrataOS Origin Edition & Privacy Posture ────────────────────────────────
+
+pub fn get_edition(doc: &JsonValue) -> String {
+    if let Some(ed) = doc.get("edition").and_then(|v| v.as_str()) {
+        if editions().contains(&ed) {
+            return ed.to_string();
+        }
+    }
+    if let Ok(raw) = fs::read_to_string("/etc/strata/edition") {
+        let trimmed = raw.trim();
+        if editions().contains(&trimmed) {
+            return trimmed.to_string();
+        }
+    }
+    if let Ok(env_ed) = std::env::var("STRATA_EDITION") {
+        let trimmed = env_ed.trim();
+        if editions().contains(&trimmed) {
+            return trimmed.to_string();
+        }
+    }
+    "standard".to_string()
+}
+
+pub fn set_edition(
+    cfg: &AppConfig,
+    edition: &str,
+    apply_recommended_defaults: bool,
+) -> Result<SaveOutcome, StateError> {
+    let ed = edition.trim();
+    if !editions().contains(&ed) {
+        return Err(StateError::InvalidInput(format!(
+            "Invalid edition '{}'. Expected one of: {}",
+            ed,
+            editions().join(", ")
+        )));
+    }
+    let msg = if apply_recommended_defaults {
+        format!(
+            "Switched system edition to '{}' with recommended {} posture (rebuild to activate).",
+            ed,
+            if ed == "origin" {
+                "Origin privacy & focus"
+            } else {
+                "Standard workstation"
+            }
+        )
+    } else {
+        format!("Set strata.edition = '{}' (rebuild to activate).", ed)
+    };
+    mutate_manifest_or_default(cfg, &msg, |doc| {
+        doc.set("edition", JsonValue::String(ed.to_string()));
+        if apply_recommended_defaults {
+            if ed == "origin" {
+                let cur_pal = doc
+                    .get_path(&["theme", "palette"])
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("obsidian-cyan");
+                if cur_pal == "obsidian-cyan" {
+                    doc.set_path(
+                        &["theme", "palette"],
+                        JsonValue::String("origin-stone".into()),
+                    );
+                }
+                doc.set_path(
+                    &["persistence", "preset"],
+                    JsonValue::String("minimal".into()),
+                );
+                doc.set_path(&["network", "dns"], JsonValue::String("quad9".into()));
+                doc.set_path(
+                    &["network", "dnsOverTls"],
+                    JsonValue::String("strict".into()),
+                );
+                doc.set_path(&["network", "dnssec"], JsonValue::String("strict".into()));
+                doc.set_path(&["network", "macRandomization"], JsonValue::Bool(true));
+                doc.set_path(&["network", "nts"], JsonValue::Bool(true));
+                doc.set_path(&["network", "mdns"], JsonValue::Bool(false));
+                doc.set_path(&["network", "watchdog"], JsonValue::Bool(false));
+                doc.set_path(&["security", "firewall"], JsonValue::Bool(true));
+                doc.set_path(&["security", "apparmor"], JsonValue::Bool(true));
+                doc.set_path(&["security", "integrityMonitor"], JsonValue::Bool(false));
+                doc.set_path(&["security", "runtimeAudit"], JsonValue::Bool(false));
+                doc.set_path(&["selfHeal", "enable"], JsonValue::Bool(false));
+                doc.set_path(&["resilience", "enable"], JsonValue::Bool(false));
+                doc.set_path(&["orchestration", "enable"], JsonValue::Bool(true));
+                doc.set_path(&["recovery", "enable"], JsonValue::Bool(true));
+                doc.set_path(&["recovery", "preRebuildSnapshot"], JsonValue::Bool(true));
+                doc.set_path(&["features", "flatpak"], JsonValue::Bool(false));
+                doc.set_path(&["desktop", "kdeConnect"], JsonValue::Bool(false));
+            } else {
+                doc.set_path(
+                    &["persistence", "preset"],
+                    JsonValue::String("workstation".into()),
+                );
+                doc.set_path(&["selfHeal", "enable"], JsonValue::Bool(true));
+                doc.set_path(&["resilience", "enable"], JsonValue::Bool(true));
+                doc.set_path(&["features", "flatpak"], JsonValue::Bool(true));
+            }
+        }
+        Ok(())
+    })
+}
+
+#[derive(Clone, Debug)]
+pub struct OriginPosturePillar {
+    pub label: &'static str,
+    pub active: bool,
+    pub detail: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct OriginPostureSummary {
+    pub edition: String,
+    pub pillars: Vec<OriginPosturePillar>,
+    pub active_count: usize,
+    pub total_count: usize,
+}
+
+pub fn evaluate_origin_posture(doc: &JsonValue) -> OriginPostureSummary {
+    let edition = get_edition(doc);
+    let is_origin = edition == "origin";
+
+    let dns = doc
+        .get_path(&["network", "dns"])
+        .and_then(|v| v.as_str())
+        .unwrap_or(if is_origin { "quad9" } else { "system" });
+    let dot = doc
+        .get_path(&["network", "dnsOverTls"])
+        .and_then(|v| v.as_str())
+        .unwrap_or(if is_origin { "strict" } else { "opportunistic" });
+    let dnssec = doc
+        .get_path(&["network", "dnssec"])
+        .and_then(|v| v.as_str())
+        .unwrap_or(if is_origin { "strict" } else { "allow-downgrade" });
+    let firewall = doc
+        .get_path(&["security", "firewall"])
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+    let apparmor = doc
+        .get_path(&["security", "apparmor"])
+        .and_then(|v| v.as_bool())
+        .unwrap_or(is_origin);
+    let mac_rand = doc
+        .get_path(&["network", "macRandomization"])
+        .and_then(|v| v.as_bool())
+        .unwrap_or(is_origin);
+    let nts = doc
+        .get_path(&["network", "nts"])
+        .and_then(|v| v.as_bool())
+        .unwrap_or(is_origin);
+    let quiet_bg = !doc
+        .get_path(&["selfHeal", "enable"])
+        .and_then(|v| v.as_bool())
+        .unwrap_or(!is_origin);
+    let persist_preset = doc
+        .get_path(&["persistence", "preset"])
+        .and_then(|v| v.as_str())
+        .unwrap_or(if is_origin { "minimal" } else { "workstation" });
+    let recovery = doc
+        .get_path(&["recovery", "enable"])
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+    let encryption = doc
+        .get_path(&["storage", "encryption"])
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+
+    let encrypted_dns = dot != "off" && dns != "system";
+    let pillars = vec![
+        OriginPosturePillar {
+            label: "Ephemeral Root",
+            active: true,
+            detail: format!("tmpfs / · {} /persist preset", persist_preset),
+        },
+        OriginPosturePillar {
+            label: "Encrypted DNS",
+            active: encrypted_dns,
+            detail: format!("{} · DoT {} · DNSSEC {}", dns, dot, dnssec),
+        },
+        OriginPosturePillar {
+            label: "Host Isolation",
+            active: firewall && apparmor,
+            detail: format!(
+                "Firewall {} · AppArmor {}",
+                if firewall { "on" } else { "off" },
+                if apparmor { "on" } else { "off" }
+            ),
+        },
+        OriginPosturePillar {
+            label: "Network Privacy",
+            active: mac_rand && nts,
+            detail: format!(
+                "MAC rand {} · NTS clock {}",
+                if mac_rand { "on" } else { "off" },
+                if nts { "on" } else { "off" }
+            ),
+        },
+        OriginPosturePillar {
+            label: "Quiet Runtime",
+            active: quiet_bg,
+            detail: if quiet_bg {
+                "Zero periodic polling timers".into()
+            } else {
+                "Autonomous strata-watch active".into()
+            },
+        },
+        OriginPosturePillar {
+            label: "Reversible Storage",
+            active: recovery,
+            detail: format!(
+                "Btrfs snapshots {} · LUKS2 {}",
+                if recovery { "on" } else { "off" },
+                if encryption { "on" } else { "off" }
+            ),
+        },
+    ];
+    let active_count = pillars.iter().filter(|p| p.active).count();
+    let total_count = pillars.len();
+    OriginPostureSummary {
+        edition,
+        pillars,
+        active_count,
+        total_count,
+    }
 }
 
 // ── Packages ────────────────────────────────────────────────────────────────
@@ -4041,6 +4290,51 @@ mod tests {
         let sim_exp = dir.join("manifest-sim.json");
         export_manifest_to_file(&cfg, &sim_exp).unwrap();
         assert!(!sim_exp.exists());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_origin_edition_posture_and_switch() {
+        let (dir, cfg) = test_cfg("origin-state");
+
+        initialize_origin_manifest(&cfg).unwrap();
+        let origin_doc = load_manifest(&cfg.manifest_path.value).unwrap();
+        assert_eq!(get_edition(&origin_doc), "origin");
+        let posture = evaluate_origin_posture(&origin_doc);
+        assert_eq!(posture.edition, "origin");
+        assert_eq!(posture.active_count, posture.total_count);
+        assert_eq!(posture.total_count, 6);
+
+        // Switch to standard with recommended defaults
+        set_edition(&cfg, "standard", true).unwrap();
+        let std_doc = load_manifest(&cfg.manifest_path.value).unwrap();
+        assert_eq!(get_edition(&std_doc), "standard");
+        assert_eq!(
+            std_doc
+                .get_path(&["selfHeal", "enable"])
+                .and_then(|v| v.as_bool()),
+            Some(true)
+        );
+
+        // Switch back to origin and verify all 6 safeguards restore
+        set_edition(&cfg, "origin", true).unwrap();
+        let restored = load_manifest(&cfg.manifest_path.value).unwrap();
+        assert_eq!(get_edition(&restored), "origin");
+        let restored_posture = evaluate_origin_posture(&restored);
+        assert_eq!(restored_posture.active_count, restored_posture.total_count);
+        assert_eq!(
+            restored
+                .get_path(&["network", "dns"])
+                .and_then(|v| v.as_str()),
+            Some("quad9")
+        );
+
+        // Invalid edition rejected cleanly
+        assert!(matches!(
+            set_edition(&cfg, "invalid-edition", false),
+            Err(StateError::InvalidInput(_))
+        ));
 
         let _ = fs::remove_dir_all(&dir);
     }

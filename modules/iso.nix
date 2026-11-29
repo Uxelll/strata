@@ -1,13 +1,15 @@
-# StrataOS Bootable Live Installer ISO Configuration (`nixosConfigurations.strata-iso`).
+# StrataOS & StrataOS Origin Bootable Live Installer ISO Configuration.
 # Preinstalls `strata-desktop`, `disko`, `mkpasswd`, and partitioning tools,
 # enables Nix flakes out of the box, bundles the StrataOS flake at `/etc/strata/flake`,
-# and provides the "Install StrataOS" graphical launcher.
-{ nixpkgs, disko, self }:
+# and provides the graphical installer launcher.
+{ nixpkgs, disko, self, edition ? "standard" }:
 { pkgs, lib, ... }:
 
 let
   diskoPkg = disko.packages.${pkgs.stdenv.hostPlatform.system}.disko;
   strataPkgs = import ../nix/packages.nix { inherit pkgs diskoPkg; };
+  isOrigin = edition == "origin";
+  editionName = if isOrigin then "StrataOS Origin" else "StrataOS 2.0";
 in
 {
   imports = [
@@ -24,7 +26,7 @@ in
   };
   security.polkit.enable = true;
 
-  networking.hostName = "strata-live";
+  networking.hostName = if isOrigin then "strata-origin-live" else "strata-live";
   networking.networkmanager.enable = lib.mkDefault true;
 
   nix.settings.experimental-features = [
@@ -33,6 +35,7 @@ in
   ];
 
   environment.etc."strata/flake".source = self;
+  environment.etc."strata/edition".text = "${edition}\n";
 
   environment.pathsToLink = [
     "/share/applications"
@@ -42,6 +45,7 @@ in
 
   environment.variables = {
     STRATA_FLAKE_DIR = "/etc/strata/flake";
+    STRATA_EDITION = edition;
   };
 
   environment.systemPackages = with pkgs; [
@@ -68,9 +72,9 @@ in
   services.getty.helpLine = ''
 
     ========================================================================
-      Welcome to the StrataOS 2.0 Live Installer Environment!
+      Welcome to the ${editionName} Live Installer Environment!
       Launch `STRATA_INSTALLER_MODE=1 strata-desktop` in your graphical
-      session (or select "Install StrataOS" from the application menu).
+      session (or select "Install StrataOS Origin" from the application menu).
     ========================================================================
   '';
 }

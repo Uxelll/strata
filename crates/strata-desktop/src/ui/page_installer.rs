@@ -49,6 +49,7 @@ impl StrataApp {
                 self.installer.pw_hash_cache = loaded.password_hash.clone();
                 self.installer.gpus_cache = loaded.gpus.clone();
                 self.installer.prime_cache = loaded.prime.clone();
+                self.installer.edition = loaded.edition.clone();
                 self.installer.preseed_imported = true;
                 self.installer.profile = loaded.profile.clone();
                 self.installer.palette = loaded.palette.clone();
@@ -105,6 +106,7 @@ impl StrataApp {
 
     pub(super) fn read_installer_wizard_state(&self, cx: &App) -> InstallerWizardState {
         InstallerWizardState {
+            edition: self.installer.edition.clone(),
             disk: self.installer.disk.read(cx).text().to_string(),
             hostname: self.installer.hostname.read(cx).text().to_string(),
             username: self.installer.username.read(cx).text().to_string(),
@@ -290,7 +292,7 @@ impl StrataApp {
             .flex_col()
             .gap(px(16.0))
             .child(page_header(
-                "StrataOS 2.0 System Installer",
+                "StrataOS Origin System Installer",
                 "Guided installation with automatic hardware detection, live-media protection, optional full-disk encryption, and verified UEFI boot setup.",
                 Some(hdr_btns),
                 &t,
@@ -303,7 +305,7 @@ impl StrataApp {
     fn render_installer_step1(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let t = self.tokens;
         let welcome_hero = inset_box(&t)
-            .child(eyebrow("WELCOME TO STRATAOS 2.0", &t))
+            .child(eyebrow("WELCOME TO STRATAOS ORIGIN", &t))
             .child(
                 div()
                     .w_full()
@@ -311,7 +313,7 @@ impl StrataApp {
                     .text_size(px(15.0))
                     .font_weight(gpui::FontWeight::BOLD)
                     .text_color(t.fg)
-                    .child("Clean, Reproducible Linux with Built-In Rollbacks"),
+                    .child("Focused, Ephemeral, Privacy-First Linux with Built-In Rollbacks"),
             )
             .child(
                 div()
@@ -931,12 +933,84 @@ impl StrataApp {
         };
         let th = get_theme(&self.installer.palette);
 
+        let is_origin = self.installer.edition == "origin";
+        let edition_row = div()
+            .w_full()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .child(eyebrow("0 · CHOOSE STRATAOS EDITION", &t))
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .gap(px(8.0))
+                    .child(
+                        btn(
+                            "in-ed-origin",
+                            "StrataOS Origin (Recommended)",
+                            if is_origin {
+                                BtnVariant::ChipActive
+                            } else {
+                                BtnVariant::ChipIdle
+                            },
+                            false,
+                            &t,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.installer.edition = "origin".into();
+                            if this.installer.palette == "obsidian-cyan" {
+                                this.installer.palette = "origin-stone".into();
+                                this.update_tokens("origin-stone", cx);
+                            }
+                            if this.installer.dns == "system" {
+                                this.installer.dns = "quad9".into();
+                            }
+                            cx.notify();
+                        })),
+                    )
+                    .child(
+                        btn(
+                            "in-ed-standard",
+                            "StrataOS Standard (Full Autonomous Suite)",
+                            if !is_origin {
+                                BtnVariant::ChipActive
+                            } else {
+                                BtnVariant::ChipIdle
+                            },
+                            false,
+                            &t,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.installer.edition = "standard".into();
+                            cx.notify();
+                        })),
+                    ),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .text_size(px(11.5))
+                    .text_color(t.fg_muted)
+                    .child(if is_origin {
+                        "Focused & privacy-first: strict Quad9 DNS-over-TLS + DNSSEC, AppArmor, MAC randomization, authenticated NTS time, minimal /persist, zero telemetry, and zero periodic polling timers."
+                    } else {
+                        "Full autonomous workstation suite: enables periodic strata-watch self-healing, resilience telemetry, workstation persistence, and Flatpak out of the box."
+                    }),
+            );
+
         let prof_col = div()
             .w_full()
             .min_w_0()
             .flex()
             .flex_col()
             .gap(px(10.0))
+            .child(edition_row)
             .child(eyebrow("1 · CHOOSE SYSTEM ROLE", &t))
             .child(
                 div()
@@ -1157,6 +1231,15 @@ impl StrataApp {
         };
 
         let summary_rows = [
+            (
+                "Edition",
+                if wiz.edition == "origin" {
+                    "StrataOS Origin (Focused & Privacy-First)".into()
+                } else {
+                    "StrataOS Standard (Full Autonomous Suite)".into()
+                },
+                3usize,
+            ),
             ("Target Drive", wiz.disk.clone(), 1usize),
             (
                 "Disk Encryption",

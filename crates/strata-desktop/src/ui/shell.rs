@@ -1,22 +1,43 @@
-//! Application Chrome Rendering: Header Bar, Navigation Sidebar, and Live Console Drawer.
+//! Application Chrome Rendering: StrataOS Origin Header Bar, Focused & Advanced
+//! Navigation Sidebar, Contextual Pillar Sub-Navigation, and On-Demand Console Drawer.
 
 use crate::hardware::read_memory_telemetry;
 use crate::state::list_packages;
 use crate::VERSION;
 use gpui::{div, prelude::*, px, AnyElement, Context};
 
-use super::design_system::{self, badge, btn, progress_bar, toggle_switch, BadgeTone, BtnVariant};
-use super::state::{NavItem, NAV_GROUPS, NAV_ITEMS};
+use super::design_system::{self, badge, btn, progress_bar, BadgeTone, BtnVariant};
+use super::state::{
+    origin_pillar_for_page, NavItem, NAV_GROUPS, NAV_ITEMS, ORIGIN_PILLARS,
+};
 use super::StrataApp;
 
 impl StrataApp {
     pub(super) fn render_header(&self, cx: &mut Context<Self>) -> AnyElement {
         let t = self.tokens;
-        let page_title = NAV_ITEMS
-            .iter()
-            .find(|n| n.id == self.active_page)
-            .map(|n| n.title)
-            .unwrap_or("Overview");
+        let is_origin = self
+            .cached_shell
+            .as_ref()
+            .map(|s| s.status.edition == "origin")
+            .unwrap_or(true);
+
+        let page_title = if self.focused_mode && !self.installer_mode {
+            origin_pillar_for_page(&self.active_page)
+                .map(|p| p.title)
+                .or_else(|| {
+                    NAV_ITEMS
+                        .iter()
+                        .find(|n| n.id == self.active_page)
+                        .map(|n| n.title)
+                })
+                .unwrap_or("Home")
+        } else {
+            NAV_ITEMS
+                .iter()
+                .find(|n| n.id == self.active_page)
+                .map(|n| n.title)
+                .unwrap_or("Overview")
+        };
 
         let (sync_label, sync_tone) = match &self.cached_shell {
             Some(s) => match &s.diff {
@@ -44,7 +65,7 @@ impl StrataApp {
             .flex_shrink_0()
             .overflow_hidden()
             .h(px(46.0))
-            .px(px(12.0))
+            .px(px(14.0))
             .bg(t.header_bg)
             .border_b_1()
             .border_color(t.hairline)
@@ -75,14 +96,21 @@ impl StrataApp {
                             .flex()
                             .flex_row()
                             .items_center()
-                            .gap(px(6.0))
+                            .gap(px(7.0))
                             .child(
                                 div()
                                     .text_size(px(12.5))
                                     .font_weight(gpui::FontWeight::BOLD)
                                     .text_color(t.fg)
-                                    .child("StrataOS"),
+                                    .child(if is_origin {
+                                        "StrataOS Origin"
+                                    } else {
+                                        "StrataOS"
+                                    }),
                             )
+                            .when(!is_origin, |d| {
+                                d.child(badge("STANDARD", BadgeTone::Muted, &t))
+                            })
                             .child(div().text_size(px(12.0)).text_color(t.fg_muted).child("/"))
                             .child(
                                 div()
@@ -125,7 +153,7 @@ impl StrataApp {
                                 .whitespace_nowrap()
                                 .text_size(px(12.0))
                                 .text_color(t.fg_muted)
-                                .child("Jump to workspace or action..."),
+                                .child("Search workspaces or actions..."),
                         )
                         .child(design_system::code_pill("Ctrl+K", &t).text_size(px(10.0))),
                 )
@@ -141,6 +169,20 @@ impl StrataApp {
                         let mem = read_memory_telemetry().format_compact();
                         d.child(design_system::code_pill(mem, &t))
                     })
+                    .when(self.cfg.dry_run.value, |d| {
+                        d.child(
+                            div()
+                                .id("hdr-dry-run-active")
+                                .cursor_pointer()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.cfg
+                                        .dry_run
+                                        .set(false, strata_core::config::Origin::Override);
+                                    this.set_status(true, "Simulation (Dry-Run) disabled.", cx);
+                                }))
+                                .child(badge("SIMULATION · EXIT", BadgeTone::Warn, &t)),
+                        )
+                    })
                     .when(!self.installer_mode, |d| {
                         d.child(
                             div()
@@ -152,57 +194,6 @@ impl StrataApp {
                                 .child(badge(sync_label, sync_tone, &t)),
                         )
                     })
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(6.0))
-                            .px(px(8.0))
-                            .py(px(3.0))
-                            .rounded(px(999.0))
-                            .bg(if self.cfg.dry_run.value {
-                                t.warn_bg
-                            } else {
-                                t.inset_bg
-                            })
-                            .border_1()
-                            .border_color(if self.cfg.dry_run.value {
-                                t.warn_border
-                            } else {
-                                t.hairline
-                            })
-                            .child(
-                                div()
-                                    .text_size(px(11.0))
-                                    .text_color(if self.cfg.dry_run.value {
-                                        t.warn_fg
-                                    } else {
-                                        t.fg_muted
-                                    })
-                                    .child("Simulation"),
-                            )
-                            .child(toggle_switch(
-                                "hdr-dry-run-sw",
-                                self.cfg.dry_run.value,
-                                &t,
-                                cx.listener(|this, _, _, cx| {
-                                    let next = !this.cfg.dry_run.value;
-                                    this.cfg
-                                        .dry_run
-                                        .set(next, strata_core::config::Origin::Override);
-                                    this.set_status(
-                                        true,
-                                        if next {
-                                            "Simulation (Dry-Run) enabled — no files or system state will be modified."
-                                        } else {
-                                            "Simulation (Dry-Run) disabled."
-                                        },
-                                        cx,
-                                    );
-                                }),
-                            )),
-                    )
                     .child(
                         design_system::icon_btn("hdr-console-toggle", ">_", &t).on_click(
                             cx.listener(|this, _, _, cx| {
@@ -225,12 +216,77 @@ impl StrataApp {
             .into_any_element()
     }
 
+    pub(super) fn render_origin_subnav(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.focused_mode || self.installer_mode {
+            return None;
+        }
+        let pillar = origin_pillar_for_page(&self.active_page)?;
+        if pillar.tabs.len() <= 1 {
+            return None;
+        }
+        let t = self.tokens;
+
+        Some(
+            div()
+                .w_full()
+                .min_w_0()
+                .flex_shrink_0()
+                .pb(px(10.0))
+                .border_b_1()
+                .border_color(t.hairline)
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .justify_between()
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(6.0))
+                        .children(pillar.tabs.iter().map(|tab| {
+                            let active = self.active_page == tab.page_id;
+                            let pid = tab.page_id;
+                            btn(
+                                format!("subnav-{}", tab.page_id),
+                                tab.label,
+                                if active {
+                                    BtnVariant::ChipActive
+                                } else {
+                                    BtnVariant::ChipIdle
+                                },
+                                false,
+                                &t,
+                            )
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.switch_to_page(pid, cx);
+                            }))
+                        })),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.0))
+                        .text_color(t.fg_muted)
+                        .child(pillar.subtitle),
+                )
+                .into_any_element(),
+        )
+    }
+
     pub(super) fn render_sidebar(&self, cx: &mut Context<Self>) -> AnyElement {
         let t = self.tokens;
+        let is_origin = self
+            .cached_shell
+            .as_ref()
+            .map(|s| s.status.edition == "origin")
+            .unwrap_or(true);
         let meta_txt = match &self.cached_shell {
             Some(s) => format!(
                 "{} · {} · gen {}",
-                s.status.profile, s.status.palette, s.status.current_generation
+                s.status.hostname, s.status.profile, s.status.current_generation
             ),
             None => "Loading...".into(),
         };
@@ -269,6 +325,269 @@ impl StrataApp {
             )
         });
 
+        let nav_content: AnyElement = if self.focused_mode {
+            let active_pillar_id = origin_pillar_for_page(&self.active_page).map(|p| p.id);
+            let installer_active = self.active_page == "installer";
+            div()
+                .id("sidebar-scroll")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .p(px(10.0))
+                .flex()
+                .flex_col()
+                .gap(px(4.0))
+                .children(ORIGIN_PILLARS.iter().map(|pillar| {
+                    let active = active_pillar_id == Some(pillar.id);
+                    let target_page = pillar.default_page;
+                    let pillar_badge = match pillar.id {
+                        "system" => pending_badge.clone().or_else(|| diag_badge.clone()),
+                        "software" => pkg_count_badge.clone(),
+                        _ => None,
+                    };
+                    div()
+                        .id(gpui::SharedString::from(format!("pillar-{}", pillar.id)))
+                        .w_full()
+                        .px(px(10.0))
+                        .py(px(8.0))
+                        .rounded(px(7.0))
+                        .cursor_pointer()
+                        .bg(if active { t.primary_soft } else { t.sidebar_bg })
+                        .border_1()
+                        .border_color(if active {
+                            t.primary_border
+                        } else {
+                            t.sidebar_bg
+                        })
+                        .hover({
+                            let hw = t.hover_wash;
+                            move |s| if active { s } else { s.bg(hw) }
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.switch_to_page(target_page, cx);
+                        }))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(8.0))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(9.0))
+                                .child(
+                                    div()
+                                        .w(px(15.0))
+                                        .flex_shrink_0()
+                                        .text_size(px(13.0))
+                                        .text_color(if active { t.primary } else { t.fg_muted })
+                                        .child(pillar.icon_glyph),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .overflow_hidden()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(1.0))
+                                        .child(
+                                            div()
+                                                .w_full()
+                                                .min_w_0()
+                                                .overflow_hidden()
+                                                .whitespace_nowrap()
+                                                .text_size(px(12.5))
+                                                .font_weight(if active {
+                                                    gpui::FontWeight::SEMIBOLD
+                                                } else {
+                                                    gpui::FontWeight::MEDIUM
+                                                })
+                                                .text_color(if active { t.primary } else { t.fg })
+                                                .child(pillar.title),
+                                        )
+                                        .child(
+                                            div()
+                                                .w_full()
+                                                .min_w_0()
+                                                .overflow_hidden()
+                                                .whitespace_nowrap()
+                                                .text_size(px(10.5))
+                                                .text_color(t.fg_muted)
+                                                .child(pillar.subtitle),
+                                        ),
+                                ),
+                        )
+                        .children(pillar_badge.map(|(txt, tone)| badge(txt, tone, &t)))
+                }))
+                .child(div().w_full().h(px(1.0)).my(px(6.0)).bg(t.hairline))
+                .child(
+                    div()
+                        .id("pillar-installer")
+                        .w_full()
+                        .px(px(10.0))
+                        .py(px(6.5))
+                        .rounded(px(6.0))
+                        .cursor_pointer()
+                        .bg(if installer_active {
+                            t.primary_soft
+                        } else {
+                            t.sidebar_bg
+                        })
+                        .border_1()
+                        .border_color(if installer_active {
+                            t.primary_border
+                        } else {
+                            t.sidebar_bg
+                        })
+                        .hover({
+                            let hw = t.hover_wash;
+                            move |s| if installer_active { s } else { s.bg(hw) }
+                        })
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.switch_to_page("installer", cx);
+                        }))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(9.0))
+                        .child(
+                            div()
+                                .w(px(15.0))
+                                .flex_shrink_0()
+                                .text_size(px(12.0))
+                                .text_color(if installer_active {
+                                    t.primary
+                                } else {
+                                    t.fg_muted
+                                })
+                                .child("⬇"),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(12.0))
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(if installer_active {
+                                    t.primary
+                                } else {
+                                    t.fg_muted
+                                })
+                                .child("System Installer"),
+                        ),
+                )
+                .into_any_element()
+        } else {
+            div()
+                .id("sidebar-scroll")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .p(px(10.0))
+                .flex()
+                .flex_col()
+                .gap(px(2.0))
+                .children(NAV_GROUPS.iter().map(|&group| {
+                    let items: Vec<&NavItem> =
+                        NAV_ITEMS.iter().filter(|i| i.group == group).collect();
+                    div()
+                        .flex_shrink_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.0))
+                        .child(
+                            div()
+                                .px(px(8.0))
+                                .pt(px(10.0))
+                                .pb(px(4.0))
+                                .text_size(px(10.0))
+                                .font_weight(gpui::FontWeight::BOLD)
+                                .text_color(t.fg_muted)
+                                .child(group),
+                        )
+                        .children(items.into_iter().map(|item| {
+                            let active = self.active_page == item.id;
+                            let pid = item.id;
+                            let item_badge = match item.id {
+                                "lifecycle" => pending_badge.clone(),
+                                "packages" => pkg_count_badge.clone(),
+                                "diagnostics" => diag_badge.clone(),
+                                "nix_profiles" => nix_badge.clone(),
+                                _ => None,
+                            };
+                            div()
+                                .id(gpui::SharedString::from(format!("nav-{}", item.id)))
+                                .w_full()
+                                .px(px(9.0))
+                                .py(px(6.0))
+                                .rounded(px(6.0))
+                                .cursor_pointer()
+                                .bg(if active { t.primary_soft } else { t.sidebar_bg })
+                                .border_1()
+                                .border_color(if active {
+                                    t.primary_border
+                                } else {
+                                    t.sidebar_bg
+                                })
+                                .hover({
+                                    let hw = t.hover_wash;
+                                    move |s| if active { s } else { s.bg(hw) }
+                                })
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.switch_to_page(pid, cx);
+                                }))
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(8.0))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .overflow_hidden()
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap(px(8.0))
+                                        .child(
+                                            div()
+                                                .w(px(14.0))
+                                                .flex_shrink_0()
+                                                .text_size(px(12.0))
+                                                .text_color(if active {
+                                                    t.primary
+                                                } else {
+                                                    t.fg_muted
+                                                })
+                                                .child(item.icon_glyph),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .overflow_hidden()
+                                                .whitespace_nowrap()
+                                                .text_size(px(12.5))
+                                                .font_weight(if active {
+                                                    gpui::FontWeight::SEMIBOLD
+                                                } else {
+                                                    gpui::FontWeight::MEDIUM
+                                                })
+                                                .text_color(if active { t.primary } else { t.fg })
+                                                .child(item.title),
+                                        ),
+                                )
+                                .children(item_badge.map(|(txt, tone)| badge(txt, tone, &t)))
+                        }))
+                }))
+                .into_any_element()
+        };
+
         div()
             .w(px(236.0))
             .flex_shrink_0()
@@ -287,134 +606,61 @@ impl StrataApp {
                     .border_color(t.hairline)
                     .flex()
                     .flex_col()
-                    .gap(px(2.0))
+                    .gap(px(3.0))
                     .child(
                         div()
-                            .text_size(px(13.0))
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .text_color(t.fg)
-                            .child(format!("StrataOS {}", VERSION)),
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(6.0))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(7.0))
+                                    .child(
+                                        div()
+                                            .size(px(8.0))
+                                            .rounded(px(999.0))
+                                            .bg(t.primary),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(13.0))
+                                            .font_weight(gpui::FontWeight::BOLD)
+                                            .text_color(t.fg)
+                                            .child(if is_origin {
+                                                "StrataOS Origin"
+                                            } else {
+                                                "StrataOS"
+                                            }),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(10.0))
+                                    .text_color(t.fg_muted)
+                                    .child(VERSION),
+                            ),
                     )
                     .child(
                         div()
+                            .w_full()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
                             .text_size(px(11.0))
                             .text_color(t.fg_muted)
                             .child(meta_txt),
                     ),
             )
-            .child(
-                div()
-                    .id("sidebar-scroll")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .p(px(10.0))
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.0))
-                    .children(NAV_GROUPS.iter().map(|&group| {
-                        let items: Vec<&NavItem> =
-                            NAV_ITEMS.iter().filter(|i| i.group == group).collect();
-                        div()
-                            .flex_shrink_0()
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.0))
-                            .child(
-                                div()
-                                    .px(px(8.0))
-                                    .pt(px(10.0))
-                                    .pb(px(4.0))
-                                    .text_size(px(10.0))
-                                    .font_weight(gpui::FontWeight::BOLD)
-                                    .text_color(t.fg_muted)
-                                    .child(group),
-                            )
-                            .children(items.into_iter().map(|item| {
-                                let active = self.active_page == item.id;
-                                let pid = item.id;
-                                let item_badge = match item.id {
-                                    "lifecycle" => pending_badge.clone(),
-                                    "packages" => pkg_count_badge.clone(),
-                                    "diagnostics" => diag_badge.clone(),
-                                    "nix_profiles" => nix_badge.clone(),
-                                    _ => None,
-                                };
-                                div()
-                                    .id(gpui::SharedString::from(format!("nav-{}", item.id)))
-                                    .w_full()
-                                    .px(px(9.0))
-                                    .py(px(6.0))
-                                    .rounded(px(6.0))
-                                    .cursor_pointer()
-                                    .bg(if active { t.primary_soft } else { t.sidebar_bg })
-                                    .border_1()
-                                    .border_color(if active {
-                                        t.primary_border
-                                    } else {
-                                        t.sidebar_bg
-                                    })
-                                    .hover({
-                                        let hw = t.hover_wash;
-                                        move |s| if active { s } else { s.bg(hw) }
-                                    })
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.switch_to_page(pid, cx);
-                                    }))
-                                    .flex()
-                                    .flex_row()
-                                    .items_center()
-                                    .justify_between()
-                                    .gap(px(8.0))
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .overflow_hidden()
-                                            .flex()
-                                            .flex_row()
-                                            .items_center()
-                                            .gap(px(8.0))
-                                            .child(
-                                                div()
-                                                    .w(px(14.0))
-                                                    .flex_shrink_0()
-                                                    .text_size(px(12.0))
-                                                    .text_color(if active {
-                                                        t.primary
-                                                    } else {
-                                                        t.fg_muted
-                                                    })
-                                                    .child(item.icon_glyph),
-                                            )
-                                            .child(
-                                                div()
-                                                    .flex_1()
-                                                    .min_w_0()
-                                                    .overflow_hidden()
-                                                    .whitespace_nowrap()
-                                                    .text_size(px(12.5))
-                                                    .font_weight(if active {
-                                                        gpui::FontWeight::SEMIBOLD
-                                                    } else {
-                                                        gpui::FontWeight::MEDIUM
-                                                    })
-                                                    .text_color(if active {
-                                                        t.primary
-                                                    } else {
-                                                        t.fg
-                                                    })
-                                                    .child(item.title),
-                                            ),
-                                    )
-                                    .children(item_badge.map(|(txt, tone)| badge(txt, tone, &t)))
-                            }))
-                    })),
-            )
+            .child(nav_content)
             .child(
                 div()
                     .flex_shrink_0()
-                    .px(px(12.0))
+                    .px(px(10.0))
                     .py(px(8.0))
                     .border_t_1()
                     .border_color(t.hairline)
@@ -422,20 +668,23 @@ impl StrataApp {
                     .flex_row()
                     .items_center()
                     .justify_between()
-                    .gap(px(8.0))
+                    .gap(px(6.0))
                     .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_size(px(11.0))
-                            .text_color(t.fg_muted)
-                            .child(if self.worker_busy {
-                                format!("Worker: {}", self.worker_title)
+                        btn(
+                            "sb-mode-toggle",
+                            if self.focused_mode {
+                                "All Workspaces"
                             } else {
-                                "Console: Idle".into()
-                            }),
+                                "Origin Focused"
+                            },
+                            BtnVariant::ChipIdle,
+                            false,
+                            &t,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.focused_mode = !this.focused_mode;
+                            cx.notify();
+                        })),
                     )
                     .child(
                         design_system::icon_btn("sb-console-btn", ">_", &t).on_click(cx.listener(

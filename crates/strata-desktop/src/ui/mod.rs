@@ -61,6 +61,7 @@ pub struct StrataApp {
     pub active_theme_id: String,
     pub active_page: String,
     pub installer_mode: bool,
+    pub focused_mode: bool,
     pub sidebar_visible: bool,
     pub console_visible: bool,
     pub console_expanded: bool,
@@ -120,9 +121,9 @@ pub fn run_app(
         .detach();
 
         let title = if installer_mode {
-            format!("StrataOS {} — System Installer", VERSION)
+            "StrataOS Origin — System Installer".to_string()
         } else {
-            format!("StrataOS {} — Control Center", VERSION)
+            format!("StrataOS Origin ({})", VERSION)
         };
         let bounds = Bounds::centered(None, size(px(1280.0), px(820.0)), cx);
 
@@ -194,14 +195,21 @@ impl StrataApp {
             ent
         };
 
+        let default_edition = match std::env::var("STRATA_EDITION").ok().as_deref() {
+            Some("standard") => "standard".to_string(),
+            _ => "origin".to_string(),
+        };
+        let is_origin_installer = default_edition == "origin";
+
         let mut app = Self {
             cfg,
             tokens,
             active_theme_id,
             active_page: initial_page.clone(),
             installer_mode,
+            focused_mode: true,
             sidebar_visible: !installer_mode,
-            console_visible: true,
+            console_visible: false,
             console_expanded: false,
             console_lines: VecDeque::new(),
             worker_busy: false,
@@ -455,6 +463,7 @@ impl StrataApp {
                 raw_manifest: mk_multi("{}\n", 360.0, cx),
             },
             installer: InstallerState {
+                edition: default_edition,
                 current_step: 0,
                 loading: false,
                 preflight: None,
@@ -464,7 +473,7 @@ impl StrataApp {
                 job_ok: None,
                 job_percent: 0,
                 job_phase: "Ready to install".into(),
-                job_detail: "Complete steps 1–5 to install StrataOS 2.0.".into(),
+                job_detail: "Complete steps 1–5 to install StrataOS Origin.".into(),
                 job_summary: String::new(),
                 job_log_lines: Vec::new(),
                 show_tech_log: false,
@@ -475,7 +484,15 @@ impl StrataApp {
                 use_login_pw_luks: true,
                 luks_pw1: mk_pw("Dedicated LUKS passphrase", cx),
                 luks_pw2: mk_pw("Confirm LUKS passphrase", cx),
-                hostname: mk_input("strata", "strata", cx),
+                hostname: mk_input(
+                    "strata-origin",
+                    if is_origin_installer {
+                        "strata-origin"
+                    } else {
+                        "strata"
+                    },
+                    cx,
+                ),
                 username: mk_input("user", "user", cx),
                 pw1: mk_pw("Login password", cx),
                 pw2: mk_pw("Confirm login password", cx),
@@ -483,9 +500,19 @@ impl StrataApp {
                 locale: mk_input("en_US.UTF-8", "en_US.UTF-8", cx),
                 keyboard: mk_input("us", "us", cx),
                 timezone: mk_input("UTC or Europe/Berlin", "UTC", cx),
-                dns: "system".into(),
+                dns: if is_origin_installer {
+                    "quad9"
+                } else {
+                    "system"
+                }
+                .into(),
                 profile: "desktop".into(),
-                palette: "obsidian-cyan".into(),
+                palette: if is_origin_installer {
+                    "origin-stone"
+                } else {
+                    "obsidian-cyan"
+                }
+                .into(),
                 gpus_cache: Vec::new(),
                 prime_cache: None,
                 preseed_imported: false,
@@ -799,6 +826,7 @@ impl Render for StrataApp {
                     ))
             });
 
+        let sub_nav = self.render_origin_subnav(cx);
         let page_body = self.render_active_page(window, cx);
         let modal = self.render_modal_overlay(cx);
 
@@ -874,6 +902,8 @@ impl Render for StrataApp {
                                             .flex_shrink_0()
                                             .flex()
                                             .flex_col()
+                                            .gap(px(14.0))
+                                            .children(sub_nav)
                                             .child(page_body),
                                     ),
                             )

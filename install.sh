@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# StrataOS 2.0 One-Command Graphical Installer Launcher (`./install.sh`).
+# StrataOS Origin One-Command Graphical Installer Launcher (`./install.sh`).
 # - Auto-enables Nix flakes on stock NixOS LiveCDs
+# - Launches the StrataOS Origin Installer by default (`STRATA_EDITION=origin`;
+#   override with `STRATA_EDITION=standard` for the full autonomous workstation suite)
 # - Builds or reuses `strata-desktop` (Native GPUI 0.2.2 Control Center & Installer
 #   bundling `disko`, `mkpasswd`, and `strata-priv-helper` with identical store hash
 #   to `nixosConfigurations.strata` so `nixos-install` never recompiles it)
@@ -13,7 +15,7 @@ set -euo pipefail
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 if ! command -v nix >/dev/null 2>&1; then
-  echo "error: 'nix' is required to build or launch the StrataOS 2.0 installer." >&2
+  echo "error: 'nix' is required to build or launch the StrataOS Origin installer." >&2
   exit 1
 fi
 
@@ -41,6 +43,7 @@ fi
 export NIX_CONFIG="${NIX_CONFIG:+$NIX_CONFIG$'\n'}extra-experimental-features = nix-command flakes"
 export STRATA_FLAKE_DIR="${STRATA_FLAKE_DIR:-$REPO_DIR}"
 export STRATA_INSTALLER_MODE="1"
+export STRATA_EDITION="${STRATA_EDITION:-origin}"
 
 # Use a deterministic cache directory for the GC-root out-link so repeated runs
 # (including via `sudo ./install.sh`) reuse the store path instead of leaking temp dirs.
@@ -125,7 +128,7 @@ if [[ -z "$INSTALL_BIN" ]]; then
   fi
 
   START_TS="$(date +%s)"
-  echo ":: Preparing StrataOS 2.0 Installer (${MEM_GIB} GiB RAM; jobs=${SAFE_JOBS}, cores=${SAFE_CORES}, subs=${SAFE_SUBS})..." >&2
+  echo ":: Preparing StrataOS Origin Installer [edition=${STRATA_EDITION}] (${MEM_GIB} GiB RAM; jobs=${SAFE_JOBS}, cores=${SAFE_CORES}, subs=${SAFE_SUBS})..." >&2
   OUT_PATH="$(
     nix --extra-experimental-features "nix-command flakes" build \
       --max-jobs "$SAFE_JOBS" \

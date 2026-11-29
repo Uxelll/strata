@@ -144,8 +144,8 @@ in
     ];
 
     # ── OS Identity ─────────────────────────────────────────────────────────
-    system.nixos.distroName = "StrataOS";
-    system.nixos.distroId = "strata";
+    system.nixos.distroName = lib.mkDefault "StrataOS";
+    system.nixos.distroId = lib.mkDefault "strata";
     system.stateVersion = "26.05";
 
     # ── Nix Store & Daemon Architecture ─────────────────────────────────────

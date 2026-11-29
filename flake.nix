@@ -1,5 +1,5 @@
 {
-  description = "StrataOS — Next-Generation Stateless, Reproducible, High-Performance Linux Distribution";
+  description = "StrataOS Origin — Focused, Stateless, Reproducible, Privacy-First Linux Distribution";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -32,6 +32,10 @@
         if builtins.pathExists ./manifest.json
         then ./manifest.json
         else ./manifest.example.json;
+      originManifestPath =
+        if builtins.pathExists ./manifest.json
+        then ./manifest.json
+        else ./manifest.origin.json;
     in
     {
       lib = strataLib;
@@ -42,6 +46,93 @@
       };
 
       nixosConfigurations = {
+        # ── Flagship StrataOS Origin Configurations ──────────────────────────
+        strata-origin = strataLib.mkStrataSystem {
+          system = defaultSystem;
+          manifestFile = originManifestPath;
+          strata = {
+            edition = "origin";
+          };
+          modules =
+            if builtins.pathExists ./hardware-configuration.nix
+            then [ ./hardware-configuration.nix ]
+            else [ ];
+        };
+
+        strata-origin-laptop = strataLib.mkStrataSystem {
+          system = defaultSystem;
+          strata = {
+            edition = "origin";
+            hostname = "strata-origin-laptop";
+            username = "user";
+            profile = "laptop";
+            theme.palette = "origin-stone";
+            storage = {
+              disk = "/dev/nvme0n1";
+              encryption = true;
+            };
+            hardware.gpu = [ "intel" ];
+          };
+        };
+
+        strata-origin-daylight = strataLib.mkStrataSystem {
+          system = defaultSystem;
+          strata = {
+            edition = "origin";
+            hostname = "strata-origin-daylight";
+            username = "user";
+            profile = "desktop";
+            theme.palette = "origin-linen";
+            storage = {
+              disk = "/dev/nvme0n1";
+              encryption = true;
+            };
+          };
+        };
+
+        strata-origin-server = strataLib.mkStrataSystem {
+          system = defaultSystem;
+          strata = {
+            edition = "origin";
+            hostname = "strata-origin-server";
+            username = "admin";
+            profile = "server";
+            storage.disk = "/dev/vda";
+            security = {
+              hardening = "strict";
+              ssh = {
+                enable = true;
+                passwordAuthentication = false;
+                authorizedKeys = [
+                  "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGb4f1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6q7r8s9t0 admin@strata"
+                ];
+              };
+            };
+          };
+        };
+
+        strata-origin-arm64 = strataLib.mkStrataSystem {
+          system = "aarch64-linux";
+          strata = {
+            edition = "origin";
+            hostname = "strata-origin-arm64";
+            username = "admin";
+            profile = "server";
+            storage.disk = "/dev/vda";
+          };
+        };
+
+        strata-origin-iso = nixpkgs.lib.nixosSystem {
+          system = defaultSystem;
+          modules = [
+            (import ./modules/iso.nix {
+              inherit nixpkgs disko self;
+              edition = "origin";
+            })
+          ];
+        };
+
+        # ── Standard StrataOS 2.0 Configurations (Full Compatibility) ───────
         strata = strataLib.mkStrataSystem {
           system = defaultSystem;
           manifestFile = defaultManifestPath;
@@ -161,6 +252,7 @@
           };
         } // nixpkgs.lib.optionalAttrs (system == defaultSystem) {
           iso = self.nixosConfigurations.strata-iso.config.system.build.isoImage;
+          origin-iso = self.nixosConfigurations.strata-origin-iso.config.system.build.isoImage;
         }
       );
 
@@ -174,10 +266,26 @@
             type = "app";
             program = "${strataPackages.strata-desktop}/bin/strata-desktop";
           };
+          origin = {
+            type = "app";
+            program = "${pkgs.writeShellScript "strata-origin-app" ''
+              export STRATA_EDITION=origin
+              exec "${strataPackages.strata-desktop}/bin/strata-desktop" "$@"
+            ''}";
+          };
           install = {
             type = "app";
             program = "${pkgs.writeShellScript "strata-install-app" ''
               export STRATA_INSTALLER_MODE=1
+              export STRATA_EDITION="''${STRATA_EDITION:-origin}"
+              exec "${strataPackages.strata-desktop}/bin/strata-desktop" "$@"
+            ''}";
+          };
+          install-origin = {
+            type = "app";
+            program = "${pkgs.writeShellScript "strata-install-origin-app" ''
+              export STRATA_INSTALLER_MODE=1
+              export STRATA_EDITION=origin
               exec "${strataPackages.strata-desktop}/bin/strata-desktop" "$@"
             ''}";
           };
@@ -246,6 +354,7 @@
             STRATA_CONTRACT_JSON = "${pkgs.writeText "strata-contract.json" (builtins.toJSON strataLib.contract)}";
             STRATA_THEMES_JSON = "${pkgs.writeText "strata-themes.json" strataLib.assets.themesJson}";
             STRATA_MANIFEST_EXAMPLE_JSON = "${./manifest.example.json}";
+            STRATA_MANIFEST_ORIGIN_JSON = "${./manifest.origin.json}";
           };
         }
       );

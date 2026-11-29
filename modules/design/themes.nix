@@ -1,5 +1,6 @@
-# 7 Perceptually Uniform, WCAG 2.1 AA/AAA Verified StrataOS Palettes.
-# Self-contained Base24 definitions (5 Dark Architectural + 2 Daylight High-Contrast).
+# 9 Perceptually Uniform, WCAG 2.1 AA/AAA Verified StrataOS & StrataOS Origin Palettes.
+# Self-contained Base24 definitions (6 Dark Architectural + 3 Daylight High-Contrast,
+# led by the calm signature Origin Stone and Origin Linen palettes).
 let
   mkTheme = { name, scheme, slug, polarity, family, contrast, description, surfaces, accents, primary ? accents.blue }:
     surfaces // {
@@ -23,6 +24,83 @@ let
     };
 in
 {
+  "origin-stone" = mkTheme {
+    name = "Origin Stone";
+    scheme = "Strata Origin Stone";
+    slug = "StrataOriginStone";
+    polarity = "dark";
+    family = "Mineral Basalt & Glacier Slate";
+    contrast = "15.88:1";
+    description = "Signature StrataOS Origin dark palette: quiet mineral basalt surfaces with restrained glacier-slate accents.";
+    primary = "#67b7d1";
+    surfaces = {
+      base00 = "#0c0e11";
+      base01 = "#14171c";
+      base02 = "#20252d";
+      base03 = "#7d8796";
+      base04 = "#9ca5b3";
+      base05 = "#e6e9ee";
+      base06 = "#f2f4f7";
+      base07 = "#fafbfc";
+      base10 = "#090a0d";
+      base11 = "#050608";
+    };
+    accents = {
+      red = "#e87c7c";
+      orange = "#e59966";
+      yellow = "#e0bd66";
+      green = "#68c796";
+      cyan = "#5ec2cf";
+      blue = "#72a8e8";
+      magenta = "#b296e8";
+      bronze = "#c97d55";
+      bright_red = "#f4a3a3";
+      bright_yellow = "#ebd28a";
+      bright_green = "#94d9b5";
+      bright_cyan = "#8cd5df";
+      bright_blue = "#9cc2f2";
+      bright_magenta = "#cab7f2";
+    };
+  };
+
+  "origin-linen" = mkTheme {
+    name = "Origin Linen";
+    scheme = "Strata Origin Linen";
+    slug = "StrataOriginLinen";
+    polarity = "light";
+    family = "Gallery Linen & Deep Slate Ink";
+    contrast = "16.27:1";
+    description = "Signature StrataOS Origin daylight palette: unbleached gallery linen with calm architectural slate ink.";
+    primary = "#27537a";
+    surfaces = {
+      base00 = "#f7f6f2";
+      base01 = "#edeae3";
+      base02 = "#dcd7cd";
+      base03 = "#545b66";
+      base04 = "#3a404a";
+      base05 = "#17191d";
+      base06 = "#0f1114";
+      base07 = "#07080a";
+      base10 = "#efeae0";
+      base11 = "#e4dfd5";
+    };
+    accents = {
+      red = "#ad2b2b";
+      orange = "#a84a16";
+      yellow = "#7c5a0a";
+      green = "#1c6b4b";
+      cyan = "#146675";
+      blue = "#27537a";
+      magenta = "#5f3994";
+      bronze = "#783f22";
+      bright_red = "#b32454";
+      bright_yellow = "#8a6209";
+      bright_green = "#25703a";
+      bright_cyan = "#146e66";
+      bright_blue = "#1a5c8a";
+      bright_magenta = "#6e329e";
+    };
+  };
   "obsidian-cyan" = mkTheme {
     name = "Obsidian Cyan";
     scheme = "Strata Obsidian Cyan";

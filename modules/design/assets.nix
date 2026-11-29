@@ -214,7 +214,30 @@ let
     hi("DiagnosticHint",  { fg = "${c theme "base0B"}" })
   '';
 
-  svgWallpaper = name: theme: ''
+  svgWallpaper = name: theme:
+    if lib.hasPrefix "origin-" name then ''
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 3840 2160" width="3840" height="2160">
+      <defs>
+        <linearGradient id="origin-bg" x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" stop-color="${c theme "base10"}"/>
+          <stop offset="52%" stop-color="${c theme "base00"}"/>
+          <stop offset="100%" stop-color="${c theme "base01"}"/>
+        </linearGradient>
+        <linearGradient id="origin-band" x1="0%" y1="0%" x2="100%" y2="0%">
+          <stop offset="0%" stop-color="${theme.primary or (c theme "base0D")}" stop-opacity="0.14"/>
+          <stop offset="50%" stop-color="${theme.primary or (c theme "base0D")}" stop-opacity="0.06"/>
+          <stop offset="100%" stop-color="${c theme "base02"}" stop-opacity="0.0"/>
+        </linearGradient>
+      </defs>
+      <rect width="3840" height="2160" fill="url(#origin-bg)"/>
+      <rect x="0" y="1420" width="3840" height="2" fill="${theme.primary or (c theme "base0D")}" fill-opacity="0.22"/>
+      <rect x="0" y="1422" width="3840" height="238" fill="url(#origin-band)"/>
+      <rect x="0" y="1660" width="3840" height="2" fill="${c theme "base02"}" fill-opacity="0.55"/>
+      <rect x="0" y="1662" width="3840" height="228" fill="${c theme "base01"}" fill-opacity="0.72"/>
+      <rect x="0" y="1890" width="3840" height="2" fill="${c theme "base02"}" fill-opacity="0.75"/>
+      <rect x="0" y="1892" width="3840" height="268" fill="${c theme "base02"}" fill-opacity="0.38"/>
+    </svg>
+    '' else ''
     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 3840 2160" width="3840" height="2160">
       <defs>
         <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">

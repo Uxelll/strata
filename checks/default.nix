@@ -10,6 +10,7 @@ let
   };
 in
 {
+  origin = import ./origin.nix { inherit lib strataLib pkgs; };
   stateless = import ./stateless.nix { inherit lib strataLib pkgs; };
   storage = import ./storage.nix { inherit lib strataLib pkgs; };
   performance = import ./performance.nix { inherit lib strataLib pkgs; };

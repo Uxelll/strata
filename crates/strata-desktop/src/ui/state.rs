@@ -133,6 +133,125 @@ pub const NAV_GROUPS: &[&str] = &[
     "STORAGE & PROVISIONING",
 ];
 
+#[derive(Clone, Copy)]
+pub struct OriginSubTab {
+    pub page_id: &'static str,
+    pub label: &'static str,
+}
+
+#[derive(Clone, Copy)]
+pub struct OriginPillar {
+    pub id: &'static str,
+    pub title: &'static str,
+    pub subtitle: &'static str,
+    pub icon_glyph: &'static str,
+    pub default_page: &'static str,
+    pub tabs: &'static [OriginSubTab],
+}
+
+/// The 5 focused pillars of the StrataOS Origin Control Center.
+/// Consolidates all essential system operations into calm, progressive workspaces
+/// while keeping every underlying tool immediately accessible.
+pub const ORIGIN_PILLARS: &[OriginPillar] = &[
+    OriginPillar {
+        id: "home",
+        title: "Home",
+        subtitle: "System status & Origin posture",
+        icon_glyph: "◉",
+        default_page: "overview",
+        tabs: &[OriginSubTab {
+            page_id: "overview",
+            label: "Overview",
+        }],
+    },
+    OriginPillar {
+        id: "system",
+        title: "System",
+        subtitle: "Updates, snapshots & health",
+        icon_glyph: "↻",
+        default_page: "lifecycle",
+        tabs: &[
+            OriginSubTab {
+                page_id: "lifecycle",
+                label: "Updates & Generations",
+            },
+            OriginSubTab {
+                page_id: "snapshots",
+                label: "Btrfs Snapshots",
+            },
+            OriginSubTab {
+                page_id: "diagnostics",
+                label: "Health Audit",
+            },
+        ],
+    },
+    OriginPillar {
+        id: "software",
+        title: "Software",
+        subtitle: "Declared packages & profiles",
+        icon_glyph: "◫",
+        default_page: "packages",
+        tabs: &[
+            OriginSubTab {
+                page_id: "packages",
+                label: "Declared Apps",
+            },
+            OriginSubTab {
+                page_id: "nix_profiles",
+                label: "Nix Profiles",
+            },
+        ],
+    },
+    OriginPillar {
+        id: "privacy",
+        title: "Privacy & State",
+        subtitle: "Security, network & /persist",
+        icon_glyph: "⛨",
+        default_page: "security",
+        tabs: &[
+            OriginSubTab {
+                page_id: "security",
+                label: "Security & SSH",
+            },
+            OriginSubTab {
+                page_id: "persistence",
+                label: "Persistence (/persist)",
+            },
+        ],
+    },
+    OriginPillar {
+        id: "setup",
+        title: "Appearance & Setup",
+        subtitle: "Themes, display & manifest",
+        icon_glyph: "◐",
+        default_page: "themes",
+        tabs: &[
+            OriginSubTab {
+                page_id: "themes",
+                label: "Themes",
+            },
+            OriginSubTab {
+                page_id: "display",
+                label: "Display",
+            },
+            OriginSubTab {
+                page_id: "profiles",
+                label: "Profiles & Hardware",
+            },
+            OriginSubTab {
+                page_id: "settings",
+                label: "Manifest & Config",
+            },
+        ],
+    },
+];
+
+pub fn origin_pillar_for_page(page_id: &str) -> Option<&'static OriginPillar> {
+    ORIGIN_PILLARS
+        .iter()
+        .find(|p| p.tabs.iter().any(|t| t.page_id == page_id))
+}
+
 pub enum WorkerMsg {
     Progress(ProgressEvent),
     PreviewReady(ClosureBuildPreview),
@@ -565,6 +684,7 @@ pub struct SettingsState {
 }
 
 pub struct InstallerState {
+    pub edition: String,
     pub current_step: usize,
     pub loading: bool,
     pub preflight: Option<PreflightReport>,
@@ -600,4 +720,37 @@ pub struct InstallerState {
     pub prime_cache: Option<JsonValue>,
     pub preseed_imported: bool,
     pub mounts_cache: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_origin_pillars_cover_essential_workspaces() {
+        assert_eq!(ORIGIN_PILLARS.len(), 5);
+        for pillar in ORIGIN_PILLARS {
+            assert!(!pillar.tabs.is_empty());
+            assert!(
+                NAV_ITEMS.iter().any(|n| n.id == pillar.default_page),
+                "default_page '{}' must exist in NAV_ITEMS",
+                pillar.default_page
+            );
+            for tab in pillar.tabs {
+                assert!(
+                    NAV_ITEMS.iter().any(|n| n.id == tab.page_id),
+                    "tab '{}' must exist in NAV_ITEMS",
+                    tab.page_id
+                );
+                assert_eq!(
+                    origin_pillar_for_page(tab.page_id).map(|p| p.id),
+                    Some(pillar.id)
+                );
+            }
+        }
+        assert_eq!(origin_pillar_for_page("overview").map(|p| p.id), Some("home"));
+        assert_eq!(origin_pillar_for_page("snapshots").map(|p| p.id), Some("system"));
+        assert_eq!(origin_pillar_for_page("persistence").map(|p| p.id), Some("privacy"));
+        assert_eq!(origin_pillar_for_page("themes").map(|p| p.id), Some("setup"));
+    }
 }

@@ -7,7 +7,7 @@ use super::design_system::{
 use super::state::ConfirmAction;
 use super::StrataApp;
 use crate::lifecycle::{get_manifest_diff, get_system_status, PendingState};
-use crate::state::initialize_manifest_from_template;
+use crate::state::{evaluate_origin_posture, initialize_origin_manifest, set_edition};
 use crate::theme::get_theme;
 use gpui::{div, prelude::*, px, AnyElement, Context, Window};
 
@@ -64,8 +64,8 @@ impl StrataApp {
             "1 · DESIRED MANIFEST",
             status.hostname.clone(),
             format!(
-                "User {} · Profile {} · Kernel {}",
-                status.username, status.profile, status.kernel_track
+                "{} · User {} · Profile {} · Kernel {}",
+                status.distro, status.username, status.profile, status.kernel_track
             ),
             s1_tone,
             &t,
@@ -75,14 +75,14 @@ impl StrataApp {
                 div().px(px(12.0)).pb(px(12.0)).child(
                     btn(
                         "ov-init-manifest",
-                        "Initialize manifest.json",
+                        "Initialize Origin manifest.json",
                         BtnVariant::Primary,
                         false,
                         &t,
                     )
                     .on_click(cx.listener(|this, _, _, cx| {
                         let cfg = this.cfg.clone();
-                        this.run_save(None, move || initialize_manifest_from_template(&cfg), cx);
+                        this.run_save(None, move || initialize_origin_manifest(&cfg), cx);
                     })),
                 ),
             )
@@ -863,18 +863,144 @@ impl StrataApp {
             ))
             .child(act_body);
 
+        let doc = self.cached_doc();
+        let posture = evaluate_origin_posture(&doc);
+        let is_origin = posture.edition == "origin";
+        let posture_actions = div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap(px(8.0))
+            .child(badge(
+                format!(
+                    "{}/{} safeguards",
+                    posture.active_count, posture.total_count
+                ),
+                if posture.active_count == posture.total_count {
+                    BadgeTone::Ok
+                } else {
+                    BadgeTone::Info
+                },
+                &t,
+            ))
+            .when(!is_origin || posture.active_count < posture.total_count, |d| {
+                d.child(
+                    btn(
+                        "ov-adopt-origin",
+                        if is_origin {
+                            "Restore Origin Defaults"
+                        } else {
+                            "Switch to Origin"
+                        },
+                        BtnVariant::Tonal,
+                        false,
+                        &t,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        let cfg = this.cfg.clone();
+                        this.run_save(None, move || set_edition(&cfg, "origin", true), cx);
+                    })),
+                )
+            })
+            .when(is_origin, |d| {
+                d.child(
+                    btn(
+                        "ov-switch-standard",
+                        "Switch to Standard",
+                        BtnVariant::ChipIdle,
+                        false,
+                        &t,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        let cfg = this.cfg.clone();
+                        this.run_save(None, move || set_edition(&cfg, "standard", true), cx);
+                    })),
+                )
+            })
+            .into_any_element();
+
+        let origin_posture_panel = panel(&t)
+            .child(section_header(
+                if is_origin {
+                    "StrataOS Origin — Essential Safeguards"
+                } else {
+                    "Edition & Origin Safeguards (Standard Mode)"
+                },
+                Some(if is_origin {
+                    "Focused, privacy-first, quiet operating system posture — every safeguard remains fully user-overridable."
+                } else {
+                    "Full autonomous StrataOS suite active. Adopt Origin anytime for quiet, encrypted-DNS, minimal-persistence defaults."
+                }),
+                Some(posture_actions),
+                &t,
+            ))
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .gap(px(8.0))
+                    .children(posture.pillars.into_iter().map(|p| {
+                        inset_box(&t)
+                            .flex_1()
+                            .min_w(px(195.0))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap(px(6.0))
+                                    .child(
+                                        div()
+                                            .text_size(px(12.0))
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(t.fg)
+                                            .child(p.label),
+                                    )
+                                    .child(badge(
+                                        if p.active { "ACTIVE" } else { "CUSTOM" },
+                                        if p.active {
+                                            BadgeTone::Ok
+                                        } else {
+                                            BadgeTone::Muted
+                                        },
+                                        &t,
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.0))
+                                    .text_color(t.fg_muted)
+                                    .child(p.detail),
+                            )
+                    })),
+            );
+
         div()
             .w_full()
             .flex()
             .flex_col()
             .gap(px(16.0))
             .child(page_header(
-                "System Overview",
-                "Declarative state pipeline comparing desired manifest.json, pending changes, and the active NixOS generation.",
+                if is_origin {
+                    "StrataOS Origin"
+                } else {
+                    "System Overview"
+                },
+                if is_origin {
+                    "Return to the essential layer: ephemeral root, declarative state, privacy-first defaults, and reversible generations."
+                } else {
+                    "Declarative state pipeline comparing desired manifest.json, pending changes, and the active NixOS generation."
+                },
                 Some(hdr_actions),
                 &t,
             ))
             .child(pipeline)
+            .child(origin_posture_panel)
             .when(!status.manifest_valid && !status.manifest_errors.is_empty(), |d| {
                 d.child(callout(
                     BadgeTone::Err,

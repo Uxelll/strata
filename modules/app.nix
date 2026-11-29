@@ -16,6 +16,7 @@ let
   activatedManifest = {
     inherit (cfg)
       schemaVersion
+      edition
       hostname
       username
       timezone
@@ -76,6 +77,7 @@ in
     ];
 
     environment.etc."strata/contract.json".text = builtins.toJSON contract;
+    environment.etc."strata/edition".text = "${cfg.edition}\n";
     environment.etc."strata/activated-manifest.json".text = builtins.toJSON activatedManifest;
   };
 }

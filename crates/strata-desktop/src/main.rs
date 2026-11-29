@@ -33,8 +33,9 @@ fn main() {
             assert!(tokens.bg.a > 0.0 && tokens.fg.a > 0.0 && tokens.primary.a > 0.0);
         }
         println!(
-            "strata-desktop {} self-test OK (host={}, checks={}, disks={}, guard={})",
+            "strata-desktop {} self-test OK (edition={}, host={}, checks={}, disks={}, guard={})",
             VERSION,
+            status.edition,
             status.hostname,
             diag.checks.len(),
             preflight.disks.len(),

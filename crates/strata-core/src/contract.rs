@@ -19,6 +19,8 @@ struct UsernameSection<'a> {
 struct RawContract<'a> {
     schema_version: i64,
     #[serde(borrow)]
+    editions: Vec<&'a str>,
+    #[serde(borrow)]
     username: UsernameSection<'a>,
     #[serde(borrow)]
     profiles: Vec<&'a str>,
@@ -56,6 +58,7 @@ struct RawContract<'a> {
 
 pub struct Contract {
     pub schema_version: i64,
+    editions: Vec<&'static str>,
     reserved_usernames: Vec<&'static str>,
     profiles: Vec<&'static str>,
     palettes: Vec<&'static str>,
@@ -83,6 +86,7 @@ pub fn contract() -> &'static Contract {
             .expect("embedded STRATA_CONTRACT_JSON must match StrataOS schema contract");
         Contract {
             schema_version: raw.schema_version,
+            editions: raw.editions,
             reserved_usernames: raw.username.reserved,
             profiles: raw.profiles,
             palettes: raw.palettes,
@@ -104,6 +108,9 @@ pub fn contract() -> &'static Contract {
     })
 }
 
+pub fn editions() -> &'static [&'static str] {
+    &contract().editions
+}
 pub fn reserved_usernames() -> &'static [&'static str] {
     &contract().reserved_usernames
 }

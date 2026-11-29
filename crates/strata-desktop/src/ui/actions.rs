@@ -357,6 +357,26 @@ impl StrataApp {
             }
         }
         for (title, sub, action_id) in [
+            (
+                "Toggle Focused / All Workspaces",
+                "Origin Navigation",
+                "act:toggle_mode",
+            ),
+            (
+                "Toggle Simulation (Dry-Run) Mode",
+                "Safe Preview",
+                "act:toggle_dry_run",
+            ),
+            (
+                "Apply Origin Stone Theme (Dark)",
+                "Origin Signature Palette",
+                "act:theme_origin_stone",
+            ),
+            (
+                "Apply Origin Linen Theme (Daylight)",
+                "Origin Signature Palette",
+                "act:theme_origin_linen",
+            ),
             ("Run Health Audit", "Diagnostics & Drift", "act:health"),
             ("Build & Preview Closure", "System Lifecycle", "act:rebuild"),
             ("Refresh Nix Profiles", "Nix Profiles", "act:nix_profiles"),
@@ -379,6 +399,55 @@ impl StrataApp {
     pub(super) fn execute_palette_target(&mut self, target: &str, cx: &mut Context<Self>) {
         self.active_modal = None;
         match target {
+            "act:toggle_mode" => {
+                self.focused_mode = !self.focused_mode;
+                self.set_status(
+                    true,
+                    if self.focused_mode {
+                        "Switched to StrataOS Origin Focused navigation."
+                    } else {
+                        "Switched to All Workspaces (Advanced) navigation."
+                    },
+                    cx,
+                );
+            }
+            "act:toggle_dry_run" => {
+                let next = !self.cfg.dry_run.value;
+                self.cfg
+                    .dry_run
+                    .set(next, strata_core::config::Origin::Override);
+                self.set_status(
+                    true,
+                    if next {
+                        "Simulation (Dry-Run) enabled — no files or system state will be modified."
+                    } else {
+                        "Simulation (Dry-Run) disabled."
+                    },
+                    cx,
+                );
+            }
+            "act:theme_origin_stone" => {
+                self.update_tokens("origin-stone", cx);
+                let cfg = self.cfg.clone();
+                self.run_action(
+                    "Syncing 'origin-stone' across desktop toolkits...",
+                    Some("origin-stone".into()),
+                    true,
+                    move || crate::theme::apply_theme(&cfg, "origin-stone", false),
+                    cx,
+                );
+            }
+            "act:theme_origin_linen" => {
+                self.update_tokens("origin-linen", cx);
+                let cfg = self.cfg.clone();
+                self.run_action(
+                    "Syncing 'origin-linen' across desktop toolkits...",
+                    Some("origin-linen".into()),
+                    true,
+                    move || crate::theme::apply_theme(&cfg, "origin-linen", false),
+                    cx,
+                );
+            }
             "act:health" => {
                 self.switch_to_page("diagnostics", cx);
                 self.trigger_async_diagnostics(false, false, false, None, cx);

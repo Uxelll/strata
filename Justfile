@@ -14,17 +14,22 @@ build-themes:
 lint:
     shellcheck install.sh scripts/*.sh
 
-# Run WCAG 2.1 AA/AAA and perceptual hue audit across all 7 palettes
+# Run WCAG 2.1 AA/AAA and perceptual hue audit across all 9 palettes (including Origin Stone & Origin Linen)
 audit-design:
     nix build .#checks.x86_64-linux.design-system --no-link
+
+# Verify StrataOS Origin edition defaults, privacy posture, and user override sovereignty
+check-origin:
+    nix build .#checks.x86_64-linux.origin --no-link
 
 # Run Rust unit tests, self-test, and desktop bundle checks
 test:
     nix build .#checks.x86_64-linux.app --no-link
 
-# Run all 12 NixOS architectural, stateless, storage, performance, security, intelligence, orchestration, resilience, and desktop app checks
+# Run all 13 NixOS architectural, Origin, stateless, storage, performance, security, intelligence, orchestration, resilience, and desktop app checks
 check:
     nix build \
+      .#checks.x86_64-linux.origin \
       .#checks.x86_64-linux.stateless \
       .#checks.x86_64-linux.storage \
       .#checks.x86_64-linux.performance \

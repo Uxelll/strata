@@ -12,7 +12,7 @@ use crate::lock::{
 };
 use crate::schema::{is_valid_username, normalize_to_v2, validate_manifest};
 use crate::snapshot::list_snapshots;
-use crate::state::{default_manifest_template, load_manifest};
+use crate::state::{default_manifest_template, get_edition, load_manifest};
 use crate::VERSION;
 use std::collections::BTreeMap;
 use std::env;
@@ -31,6 +31,7 @@ fn is_canonical_flake_dir(path: &Path) -> bool {
 #[derive(Clone, Debug)]
 pub struct SystemStatusReport {
     pub distro: String,
+    pub edition: String,
     pub version: String,
     pub hostname: String,
     pub username: String,
@@ -160,9 +161,20 @@ pub fn get_system_status(cfg: &AppConfig) -> SystemStatusReport {
             .to_string()
     };
 
+    let edition = doc_ok
+        .map(get_edition)
+        .unwrap_or_else(|| get_edition(&JsonValue::Object(Vec::new())));
+    let is_origin = edition == "origin";
+    let default_pal = if is_origin {
+        "origin-stone"
+    } else {
+        "obsidian-cyan"
+    };
+    let default_persist = if is_origin { "minimal" } else { "workstation" };
+
     let palette = doc_ok
         .and_then(|d| d.get_path(&["theme", "palette"]).and_then(|v| v.as_str()))
-        .unwrap_or("obsidian-cyan")
+        .unwrap_or(default_pal)
         .to_string();
     let kernel_track = doc_ok
         .and_then(|d| d.get_path(&["hardware", "kernel"]).and_then(|v| v.as_str()))
@@ -173,7 +185,7 @@ pub fn get_system_status(cfg: &AppConfig) -> SystemStatusReport {
             d.get_path(&["persistence", "preset"])
                 .and_then(|v| v.as_str())
         })
-        .unwrap_or("workstation")
+        .unwrap_or(default_persist)
         .to_string();
 
     let snaps = list_snapshots(cfg);
@@ -187,9 +199,14 @@ pub fn get_system_status(cfg: &AppConfig) -> SystemStatusReport {
         .unwrap_or_else(|| "unavailable".into());
 
     SystemStatusReport {
-        distro: "StrataOS".into(),
+        distro: if is_origin {
+            "StrataOS Origin".into()
+        } else {
+            "StrataOS".into()
+        },
+        edition,
         version: VERSION.into(),
-        hostname: str_or("hostname", "strata"),
+        hostname: str_or("hostname", if is_origin { "strata-origin" } else { "strata" }),
         username: str_or("username", "user"),
         profile: str_or("profile", "desktop"),
         palette,

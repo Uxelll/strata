@@ -56,13 +56,17 @@ impl StrataApp {
                 "Apply Live previews immediately across GPUI and syncs your user session without editing manifest.json. Apply & Persist commits to manifest.json.",
             ));
 
+        let origin_palettes: Vec<&ThemeMeta> = theme_catalogue()
+            .iter()
+            .filter(|m| m.id.starts_with("origin-"))
+            .collect();
         let dark_palettes: Vec<&ThemeMeta> = theme_catalogue()
             .iter()
-            .filter(|m| m.mode == "dark")
+            .filter(|m| m.mode == "dark" && !m.id.starts_with("origin-"))
             .collect();
         let light_palettes: Vec<&ThemeMeta> = theme_catalogue()
             .iter()
-            .filter(|m| m.mode == "light")
+            .filter(|m| m.mode == "light" && !m.id.starts_with("origin-"))
             .collect();
 
         let render_card = |m: &'static ThemeMeta, is_active: bool, cx: &mut Context<Self>| {
@@ -196,13 +200,38 @@ impl StrataApp {
                 )
         };
 
+        let origin_sec = div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .child(section_header(
+                "StrataOS Origin Signature Palettes",
+                Some("Calm mineral dark & gallery-linen daylight surfaces engineered specifically for StrataOS Origin (15.88:1 – 16.27:1 WCAG AAA)"),
+                Some(code_pill(format!("{} signature", origin_palettes.len()), &t).into_any_element()),
+                &t,
+            ))
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .gap(px(12.0))
+                    .children(
+                        origin_palettes
+                            .into_iter()
+                            .map(|m| render_card(m, m.id == active_id, cx)),
+                    ),
+            );
+
         let dark_sec = div()
             .w_full()
             .flex()
             .flex_col()
             .gap(px(10.0))
             .child(section_header(
-                "Dark Architectural Palettes",
+                "Classic Dark Architectural Palettes",
                 Some("Low-glare dark surfaces (15.41:1 – 16.82:1 body contrast)"),
                 Some(code_pill(format!("{} themes", dark_palettes.len()), &t).into_any_element()),
                 &t,
@@ -227,7 +256,7 @@ impl StrataApp {
             .flex_col()
             .gap(px(10.0))
             .child(section_header(
-                "Daylight High-Contrast Palettes",
+                "Classic Daylight High-Contrast Palettes",
                 Some("True paper-white & editorial ivory daylight palettes (15.65:1 – 17.06:1 contrast)"),
                 Some(code_pill(format!("{} themes", light_palettes.len()), &t).into_any_element()),
                 &t,
@@ -249,11 +278,12 @@ impl StrataApp {
             .gap(px(16.0))
             .child(page_header(
                 "Design Themes",
-                "Seven mathematically verified WCAG 2.1 AAA palettes synchronized across GPUI, KDE Plasma 6, Kitty, btop, and Neovim.",
+                "Nine mathematically verified WCAG 2.1 AAA palettes — led by Origin Stone and Origin Linen — synchronized across GPUI, KDE Plasma 6, Kitty, btop, and Neovim.",
                 None,
                 &t,
             ))
             .child(active_panel)
+            .child(origin_sec)
             .child(dark_sec)
             .child(light_sec)
             .into_any_element()

@@ -78,13 +78,17 @@ def main(json_path: str) -> int:
     print(f"Themes       : {len(themes)} (Dark + Daylight)")
     print()
 
-    if len(themes) != 7:
-        failures.append(f"themes: expected 7 themes, got {len(themes)}")
+    if len(themes) < 9:
+        failures.append(f"themes: expected at least 9 themes (including Origin Stone & Origin Linen), got {len(themes)}")
+
+    for required in ("origin-stone", "origin-linen"):
+        if required not in themes:
+            failures.append(f"themes: missing required StrataOS Origin signature palette '{required}'")
 
     dark_count = sum(1 for t in themes.values() if t.get("polarity") == "dark")
     light_count = sum(1 for t in themes.values() if t.get("polarity") == "light")
-    if dark_count < 5 or light_count < 2:
-        failures.append(f"themes: expected 5 dark and 2 light themes, got {dark_count} dark / {light_count} light")
+    if dark_count < 6 or light_count < 3:
+        failures.append(f"themes: expected at least 6 dark and 3 light themes, got {dark_count} dark / {light_count} light")
 
     for name, theme in themes.items():
         for slot in ALL_SLOTS:
