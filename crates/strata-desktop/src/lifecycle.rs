@@ -8,7 +8,7 @@ use crate::json::JsonValue;
 use crate::lock::{
     backup_flake_lock_direct, format_unix_timestamp_utc, is_permission_denied, is_root,
     is_writable_path, priv_helper_command, privileged_command, run_priv_op, sha256_hex,
-    write_private_file_atomic, write_secret_file_direct, FileLock,
+    write_private_file_atomic, write_secret_file_direct, FileLock, FwupdRefreshSwitchGuard,
 };
 use crate::schema::{is_valid_username, normalize_to_v2, validate_manifest};
 use crate::snapshot::list_snapshots;
@@ -1293,9 +1293,11 @@ pub fn activate_closure(
         detail: format!("Executing switch-to-configuration {}", preview.action),
         log_line: Some(format!(":: Activating generation ({})", preview.action)),
     });
+    let _fwupd_guard = FwupdRefreshSwitchGuard::enter_for_action(&preview.action);
     let mut act_cmd = Command::new(&switch_bin);
     act_cmd.arg(&preview.action);
     let act_res = run_streaming_command(&mut act_cmd, "Activate System", 60, 100, on_progress);
+    drop(_fwupd_guard);
     cancel_closure_preview(preview);
 
     act_res
@@ -1355,6 +1357,7 @@ pub fn rebuild_direct(
     } else {
         // Hold parent lock only when not delegating to strata-priv-helper (which locks canonically).
         let _lock = FileLock::acquire(&cfg.lock_file.value, true)?;
+        let _fwupd_guard = FwupdRefreshSwitchGuard::enter_for_action(action);
         let mut direct = privileged_command("nixos-rebuild");
         direct.args([action, "--flake", &flake_ref]);
         return run_streaming_command(&mut direct, "nixos-rebuild", 10, 100, on_progress)
@@ -1792,6 +1795,7 @@ pub fn rollback_generation(
     }
 
     let _lock = FileLock::acquire(&cfg.lock_file.value, true)?;
+    let _fwupd_guard = FwupdRefreshSwitchGuard::enter_for_action("switch");
 
     if let Some(gen_id) = target_gen {
         let gen_str = gen_id.to_string();

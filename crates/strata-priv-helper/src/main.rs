@@ -25,7 +25,8 @@ use strata_core::installer::{
 use strata_core::json::JsonValue;
 use strata_core::lock::{
     backup_flake_lock_direct, ensure_no_symlink_components, ensure_subtree_has_no_symlinks,
-    is_root, sha256_hex, write_secret_file_direct, FileLock, O_NOFOLLOW_FLAG,
+    is_root, sha256_hex, write_secret_file_direct, FileLock, FwupdRefreshSwitchGuard,
+    O_NOFOLLOW_FLAG,
 };
 use strata_core::schema::{is_valid_username, validate_manifest};
 use strata_core::state::atomic_write_manifest_file;
@@ -450,6 +451,18 @@ fn ensure_snapshots_dir_priv() -> Result<PathBuf, String> {
     Ok(dir)
 }
 
+fn format_checked_command_error(label: &str, status: std::process::ExitStatus) -> String {
+    if status.code() == Some(4)
+        && (label == "switch-to-configuration" || label.starts_with("nixos-rebuild"))
+    {
+        return format!(
+            "{} exited with status 4 (new generation was activated, but one or more systemd units failed — see unit status above)",
+            label
+        );
+    }
+    format!("{} exited with status {}", label, status)
+}
+
 fn run_checked_command(cmd: &mut Command, label: &str) -> Result<(), String> {
     let status = cmd
         .status()
@@ -457,7 +470,7 @@ fn run_checked_command(cmd: &mut Command, label: &str) -> Result<(), String> {
     if status.success() {
         Ok(())
     } else {
-        Err(format!("{} exited with status {}", label, status))
+        Err(format_checked_command_error(label, status))
     }
 }
 
@@ -667,6 +680,7 @@ pub fn handle_priv_op(op: &str, args: &[String]) -> Result<(), String> {
                 .arg(&canonical);
             run_checked_command(&mut set_cmd, "nix-env --set")?;
 
+            let _fwupd_guard = FwupdRefreshSwitchGuard::enter_for_action(action);
             let mut act_cmd = Command::new(canonical.join("bin/switch-to-configuration"));
             act_cmd.arg(action);
             run_checked_command(&mut act_cmd, "switch-to-configuration")
@@ -682,6 +696,7 @@ pub fn handle_priv_op(op: &str, args: &[String]) -> Result<(), String> {
             let flake_dir = validate_priv_flake_dir(dir_raw)?;
             let action = validate_priv_action(action_raw)?;
             let _lock = FileLock::acquire_strict(Path::new(CANONICAL_LOCK_PATH), true)?;
+            let _fwupd_guard = FwupdRefreshSwitchGuard::enter_for_action(action);
             let flake_ref = format!("path:{}#strata", flake_dir.display());
             let mut cmd = Command::new("nixos-rebuild");
             cmd.args([action, "--flake", &flake_ref]);
@@ -702,6 +717,7 @@ pub fn handle_priv_op(op: &str, args: &[String]) -> Result<(), String> {
                 None => None,
             };
             let _lock = FileLock::acquire_strict(Path::new(CANONICAL_LOCK_PATH), true)?;
+            let _fwupd_guard = FwupdRefreshSwitchGuard::enter_for_action("switch");
             if let Some(gen_id) = gen_opt {
                 let mut sw_cmd = Command::new("nix-env");
                 sw_cmd.args([
@@ -840,6 +856,7 @@ pub fn handle_priv_op(op: &str, args: &[String]) -> Result<(), String> {
             }
 
             if do_rebuild {
+                let _fwupd_guard = FwupdRefreshSwitchGuard::enter_for_action("switch");
                 let flake_ref = format!("path:{}#strata", flake_dir.display());
                 let mut rb_cmd = Command::new("nixos-rebuild");
                 rb_cmd.args(["switch", "--flake", &flake_ref]);
@@ -1208,5 +1225,25 @@ mod tests {
         fs::write(&p, b"{\"a\":2}\n").unwrap();
         assert!(verify_expected_hash(&p, &h1).is_err());
         let _ = fs::remove_file(&p);
+    }
+
+    #[test]
+    fn test_format_checked_command_error_switch_status_4() {
+        use std::os::unix::process::ExitStatusExt;
+        let status4 = std::process::ExitStatus::from_raw(4 << 8);
+        let status1 = std::process::ExitStatus::from_raw(1 << 8);
+
+        let msg_switch = format_checked_command_error("switch-to-configuration", status4);
+        assert!(msg_switch.contains("status 4"));
+        assert!(msg_switch.contains("new generation was activated"));
+
+        let msg_rb = format_checked_command_error("nixos-rebuild", status4);
+        assert!(msg_rb.contains("new generation was activated"));
+
+        let msg_other = format_checked_command_error("nix-env --set", status4);
+        assert!(!msg_other.contains("new generation was activated"));
+
+        let msg_s1 = format_checked_command_error("switch-to-configuration", status1);
+        assert!(!msg_s1.contains("new generation was activated"));
     }
 }

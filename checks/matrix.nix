@@ -74,11 +74,38 @@ let
     if failed != [ ] then true
     else builtins.throw "negativeMatrix[${toString idx}] unexpectedly had 0 failed assertions";
 
+  fwupdEnabledCfg = evalSystem {
+    hostname = "strata-fwupd-on";
+    profile = "desktop";
+    storage.disk = "/dev/vda";
+    hardware.fwupd = true;
+  };
+
+  fwupdDisabledCfg = evalSystem {
+    hostname = "strata-fwupd-off";
+    profile = "server";
+    storage.disk = "/dev/vda";
+    hardware.fwupd = false;
+  };
+
+  fwupdExecStart = fwupdEnabledCfg.systemd.services.fwupd-refresh.serviceConfig.ExecStart;
+
+  fwupdAssertions = [
+    (fwupdEnabledCfg.services.fwupd.enable == true)
+    (builtins.elem "fwupd.service" fwupdEnabledCfg.systemd.services.fwupd-refresh.partOf)
+    (builtins.isList fwupdExecStart && builtins.length fwupdExecStart == 2)
+    (builtins.elemAt fwupdExecStart 0 == "")
+    (lib.hasInfix "strata-fwupd-refresh" (builtins.elemAt fwupdExecStart 1))
+    (fwupdDisabledCfg.services.fwupd.enable == false)
+    (!(fwupdDisabledCfg.systemd.services ? fwupd-refresh))
+  ];
+
   assertions =
     (lib.imap0 checkPositive validMatrix)
-    ++ (lib.imap0 checkNegative negativeMatrix);
+    ++ (lib.imap0 checkNegative negativeMatrix)
+    ++ fwupdAssertions;
 in
 assert lib.all (x: x) assertions;
 pkgs.runCommandLocal "check-strata-matrix" { } ''
-  echo "PASS: 10-profile positive matrix and 18 negative contract assertions verified." > "$out"
+  echo "PASS: 10-profile positive matrix, 18 negative contract assertions, and fwupd-refresh switch hardening verified." > "$out"
 ''

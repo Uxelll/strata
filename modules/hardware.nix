@@ -10,6 +10,35 @@ let
   isHybrid = has "nvidia" && (has "intel" || has "amd");
   virt = cfg.hardware.virtualization;
   validBus = id: id != null && builtins.match contract.pciBusIdRegex id != null;
+
+  # Wrapper for fwupd-refresh.service that avoids client/daemon version-mismatch
+  # failures during live NixOS generation switches (e.g. fwupd 2.1.9 -> 2.1.10).
+  fwupdRefreshWrapper = pkgs.writeShellScript "strata-fwupd-refresh" ''
+    set -u
+    resolve_fwupdmgr() {
+      if [ -x /run/current-system/sw/bin/fwupdmgr ]; then
+        printf '%s\n' /run/current-system/sw/bin/fwupdmgr
+      else
+        printf '%s\n' "${config.services.fwupd.package}/bin/fwupdmgr"
+      fi
+    }
+
+    bin="$(resolve_fwupdmgr)"
+    out=""
+    rc=0
+    out="$("$bin" refresh 2>&1)" || rc=$?
+
+    if [ "$rc" -ne 0 ] && printf '%s\n' "$out" | ${pkgs.gnugrep}/bin/grep -qi "Unsupported daemon version"; then
+      ${pkgs.coreutils}/bin/sleep 1
+      bin="$(resolve_fwupdmgr)"
+      exec "$bin" refresh
+    fi
+
+    if [ -n "$out" ]; then
+      printf '%s\n' "$out"
+    fi
+    exit "$rc"
+  '';
 in
 {
   config = {
@@ -78,6 +107,10 @@ in
     };
 
     services.fwupd.enable = cfg.hardware.fwupd;
+    systemd.services.fwupd-refresh = lib.mkIf cfg.hardware.fwupd {
+      partOf = [ "fwupd.service" ];
+      serviceConfig.ExecStart = [ "" "${fwupdRefreshWrapper}" ];
+    };
     services.hardware.bolt.enable = cfg.hardware.thunderbolt;
     hardware.sensor.iio.enable = cfg.hardware.sensors;
     hardware.steam-hardware.enable = cfg.features.gaming;

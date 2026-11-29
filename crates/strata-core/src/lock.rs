@@ -602,6 +602,143 @@ pub fn format_unix_timestamp_utc(secs: u64) -> String {
     format!("{:04}-{:02}-{:02} {:02}:{:02} UTC", year, m, d, hour, min)
 }
 
+fn resolve_systemctl_bin() -> Option<String> {
+    let sys = Path::new("/run/current-system/sw/bin/systemctl");
+    if sys.exists() {
+        return Some(sys.display().to_string());
+    }
+    find_in_path("systemctl")
+}
+
+/// Best-effort RAII guard that pauses `fwupd-refresh.timer` and stops/clears
+/// `fwupd-refresh.service` across live NixOS generation switches (`switch` / `rollback`).
+///
+/// Upstream `fwupd-refresh.timer` is not stopped by `switch-to-configuration` prior to
+/// `daemon-reload`. If it fires (or an in-flight `fwupd-refresh.service` is running) while
+/// `fwupd.service` is upgraded across versions (e.g. `2.1.9` -> `2.1.10`), the older
+/// `fwupdmgr` client exits with `Unsupported daemon version ...`, leaving
+/// `fwupd-refresh.service` failed and causing `switch-to-configuration` to exit with status 4.
+pub struct FwupdRefreshSwitchGuard {
+    systemctl: Option<String>,
+    restart_timer: bool,
+}
+
+impl FwupdRefreshSwitchGuard {
+    /// Enters the guard for live system switches (`action == "switch"`) when running as root.
+    pub fn enter_for_action(action: &str) -> Self {
+        if action != "switch" || !is_root() {
+            return Self {
+                systemctl: None,
+                restart_timer: false,
+            };
+        }
+        let Some(systemctl) = resolve_systemctl_bin() else {
+            return Self {
+                systemctl: None,
+                restart_timer: false,
+            };
+        };
+        Self::enter_with_bin(systemctl)
+    }
+
+    fn enter_with_bin(systemctl: String) -> Self {
+        let timer_was_active = Command::new(&systemctl)
+            .args(["is-active", "--quiet", "fwupd-refresh.timer"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+
+        if timer_was_active {
+            let _ = Command::new(&systemctl)
+                .args(["stop", "fwupd-refresh.timer"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+
+        // `fwupd-refresh.service` is Type=oneshot, so while executing its ActiveState is
+        // `activating` (where `systemctl is-active` returns 3). Query ActiveState directly.
+        let service_state = Command::new(&systemctl)
+            .args([
+                "show",
+                "-p",
+                "ActiveState",
+                "--value",
+                "fwupd-refresh.service",
+            ])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .unwrap_or_default();
+
+        if matches!(
+            service_state.as_str(),
+            "active" | "activating" | "reloading"
+        ) {
+            let _ = Command::new(&systemctl)
+                .args(["stop", "fwupd-refresh.service"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+
+        let service_failed = service_state == "failed"
+            || Command::new(&systemctl)
+                .args(["is-failed", "--quiet", "fwupd-refresh.service"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success());
+        if service_failed {
+            let _ = Command::new(&systemctl)
+                .args(["reset-failed", "fwupd-refresh.service"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+
+        Self {
+            systemctl: Some(systemctl),
+            restart_timer: timer_was_active,
+        }
+    }
+}
+
+impl Drop for FwupdRefreshSwitchGuard {
+    fn drop(&mut self) {
+        if !self.restart_timer {
+            return;
+        }
+        let Some(ref systemctl) = self.systemctl else {
+            return;
+        };
+        let still_enabled = Command::new(systemctl)
+            .args(["is-enabled", "--quiet", "fwupd-refresh.timer"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        if still_enabled {
+            let _ = Command::new(systemctl)
+                .args(["start", "fwupd-refresh.timer"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -696,6 +833,63 @@ mod tests {
         std::os::unix::fs::symlink("/etc/passwd", sub.join("evil")).unwrap();
         assert!(ensure_no_symlink_components(&dir.join("base"), Path::new("sub/evil")).is_err());
         assert!(ensure_subtree_has_no_symlinks(&dir.join("base")).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_fwupd_refresh_switch_guard_pauses_resets_and_restores() {
+        let dir = env::temp_dir().join(format!("strata-core-fwupd-guard-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let log_path = dir.join("systemctl.log");
+        let enabled_flag = dir.join("timer_enabled");
+        fs::write(&enabled_flag, b"1").unwrap();
+
+        let fake_systemctl = dir.join("fake-systemctl");
+        let script = format!(
+            "#!/bin/sh\n\
+             printf '%s\\n' \"$*\" >> \"{}\"\n\
+             case \"$1\" in\n\
+               is-active) exit 0 ;;\n\
+               show) printf 'activating\\n'; exit 0 ;;\n\
+               is-failed) exit 0 ;;\n\
+               is-enabled) test -f \"{}\" ;;\n\
+               stop|reset-failed|start) exit 0 ;;\n\
+               *) exit 0 ;;\n\
+             esac\n",
+            log_path.display(),
+            enabled_flag.display()
+        );
+        fs::write(&fake_systemctl, script).unwrap();
+        fs::set_permissions(&fake_systemctl, fs::Permissions::from_mode(0o755)).unwrap();
+
+        // Non-switch actions must never invoke systemctl.
+        let boot_guard = FwupdRefreshSwitchGuard::enter_for_action("boot");
+        assert!(!boot_guard.restart_timer);
+        drop(boot_guard);
+        assert!(!log_path.exists());
+
+        // Case 1: timer active + oneshot service activating + failed -> stop, reset, restart timer on drop
+        {
+            let guard = FwupdRefreshSwitchGuard::enter_with_bin(fake_systemctl.display().to_string());
+            assert!(guard.restart_timer);
+        }
+        let log = fs::read_to_string(&log_path).unwrap();
+        assert!(log.contains("stop fwupd-refresh.timer"));
+        assert!(log.contains("stop fwupd-refresh.service"));
+        assert!(log.contains("reset-failed fwupd-refresh.service"));
+        assert!(log.contains("start fwupd-refresh.timer"));
+
+        // Case 2: if new generation disabled fwupd, drop must NOT restart fwupd-refresh.timer
+        fs::write(&log_path, b"").unwrap();
+        fs::remove_file(&enabled_flag).unwrap();
+        {
+            let _guard = FwupdRefreshSwitchGuard::enter_with_bin(fake_systemctl.display().to_string());
+        }
+        let log2 = fs::read_to_string(&log_path).unwrap();
+        assert!(log2.contains("stop fwupd-refresh.timer"));
+        assert!(!log2.contains("start fwupd-refresh.timer"));
+
         let _ = fs::remove_dir_all(&dir);
     }
 }
