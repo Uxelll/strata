@@ -981,7 +981,7 @@ fn format_install_diagnosis(stage: &str, recent_lines: &[String], target_root: &
         || joined.contains("efi")
     {
         msg.push_str(&format!(
-            "\nCause: EFI bootloader installation failed (verify UEFI boot mode and /boot mount).\nFix: Verify {}/boot is mounted and use 'Repair Existing Target'.",
+            "\nCause: EFI bootloader installation failed (verify UEFI boot mode and /boot mount).\nFix: Boot the live environment in UEFI mode, verify {}/boot is mounted, and use 'Repair Existing Target'.",
             target_root.display()
         ));
     } else if joined.contains("unable to download") || joined.contains("curl") {
@@ -1077,6 +1077,8 @@ pub fn execute_install_pipeline(
             target_root.display()
         ));
     }
+
+    super::require_uefi(Path::new("/sys/firmware/efi").is_dir())?;
 
     if target_root != Path::new("/mnt") {
         return Err(format!(

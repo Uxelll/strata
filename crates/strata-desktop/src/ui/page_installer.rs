@@ -1543,7 +1543,7 @@ impl StrataApp {
                             "1. Click \"Restart Now\" below to boot into your new StrataOS 2.0 system.\n\
                              2. Unplug your USB drive or detach the Live ISO when the computer restarts.\n\
                              3. Sign in with your new account and open StrataOS Control Center to install apps, manage Nix profiles, or adjust settings.\n\
-                             4. Full installation log saved to /mnt/persist/var/log/strata-install.log.",
+                             4. After reboot, the installation log is at /persist/var/log/strata-install.log.",
                         )),
                 )
                 .child(

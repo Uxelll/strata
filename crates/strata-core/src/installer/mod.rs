@@ -30,6 +30,14 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+fn require_uefi(uefi_booted: bool) -> Result<(), String> {
+    if uefi_booted {
+        Ok(())
+    } else {
+        Err("UEFI boot mode is required. Reboot the live environment in UEFI mode before installing; no drive has been erased.".into())
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct PreflightReport {
     pub is_root: bool,
@@ -133,6 +141,11 @@ impl InstallerWizardState {
         enforce_live_disk: bool,
     ) -> Result<(), Vec<String>> {
         let mut errs = Vec::new();
+        if enforce_live_disk {
+            if let Err(err) = require_uefi(Path::new("/sys/firmware/efi").is_dir()) {
+                errs.push(err);
+            }
+        }
         let disk = self.disk.trim();
         if !is_whole_disk_path(disk) {
             errs.push(format!(
@@ -506,7 +519,7 @@ pub fn run_preflight(cfg: &AppConfig) -> PreflightReport {
     let mounts_content = fs::read_to_string("/proc/mounts").unwrap_or_default();
     let is_live_cd = is_live_cd_mounts(&mounts_content);
     let disks = discover_candidate_disks(&mounts_content);
-    let uefi_booted = Path::new("/sys/firmware/efi").exists();
+    let uefi_booted = Path::new("/sys/firmware/efi").is_dir();
     let mem = read_memory_telemetry();
     let memory_gib = mem.total_gib_rounded();
     let cpu = read_cpu_info();
@@ -692,6 +705,14 @@ mod tests {
             pr.get("nvidiaBusId").and_then(|v| v.as_str()),
             Some("PCI:1:0:0")
         );
+    }
+
+    #[test]
+    fn uefi_requirement_accepts_uefi_and_rejects_legacy_boot() {
+        assert!(require_uefi(true).is_ok());
+        let error = require_uefi(false).unwrap_err();
+        assert!(error.contains("Reboot"));
+        assert!(error.contains("no drive has been erased"));
     }
 
     #[test]

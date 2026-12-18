@@ -14,24 +14,15 @@ set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-if ! command -v nix >/dev/null 2>&1; then
-  echo "error: 'nix' is required to build or launch the StrataOS Origin installer." >&2
+# Keep the graphical application in the user's session; the backend elevates as needed.
+if [[ "${EUID:-$(id -u)}" -eq 0 && -n "${SUDO_USER:-}" ]]; then
+  echo "error: do not run the graphical installer with sudo. Run ./install.sh from your graphical session; privileges will be requested when needed." >&2
   exit 1
 fi
 
-# If invoked via `sudo ./install.sh`, recover Wayland/X11 session variables when stripped.
-if [[ "${EUID:-$(id -u)}" -eq 0 && -n "${SUDO_USER:-}" && -z "${WAYLAND_DISPLAY:-}" && -z "${DISPLAY:-}" ]]; then
-  SUDO_UID_VAL="$(id -u "$SUDO_USER" 2>/dev/null || true)"
-  if [[ -n "$SUDO_UID_VAL" && -d "/run/user/$SUDO_UID_VAL" ]]; then
-    export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$SUDO_UID_VAL}"
-    for sock in "/run/user/$SUDO_UID_VAL"/wayland-*; do
-      if [[ -S "$sock" ]]; then
-        export WAYLAND_DISPLAY
-        WAYLAND_DISPLAY="$(basename "$sock")"
-        break
-      fi
-    done
-  fi
+if ! command -v nix >/dev/null 2>&1; then
+  echo "error: 'nix' is required to build or launch the StrataOS Origin installer." >&2
+  exit 1
 fi
 
 if [[ "${STRATA_SELF_TEST:-0}" != "1" && -z "${WAYLAND_DISPLAY:-}" && -z "${DISPLAY:-}" ]]; then
@@ -46,7 +37,7 @@ export STRATA_INSTALLER_MODE="1"
 export STRATA_EDITION="${STRATA_EDITION:-origin}"
 
 # Use a deterministic cache directory for the GC-root out-link so repeated runs
-# (including via `sudo ./install.sh`) reuse the store path instead of leaking temp dirs.
+# reuse the store path instead of leaking temp dirs.
 if [[ "${EUID:-$(id -u)}" -eq 0 ]]; then
   LINK_DIR="/var/cache/strata-installer"
   mkdir -p "$LINK_DIR"
