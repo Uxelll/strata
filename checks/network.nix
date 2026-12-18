@@ -57,12 +57,14 @@ let
   laptopNetCfg = (strataLib.mkStrataSystem {
     strata = {
       profile = "laptop";
+      network.macRandomization = true;
       storage.disk = "/dev/vda";
     };
   }).config;
 
   assertions = [
     # 1. Adaptive Wi-Fi power saving & MAC randomization
+    (!strictDotCfg.networking.networkmanager.wifi.scanRandMacAddress)
     (netCfg.networking.networkmanager.wifi.powersave == false)
     (laptopNetCfg.networking.networkmanager.wifi.powersave == true)
     (laptopNetCfg.networking.networkmanager.wifi.scanRandMacAddress == true)

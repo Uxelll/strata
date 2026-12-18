@@ -1,4 +1,4 @@
-//! Workspace 2: System Lifecycle (`lifecycle`).
+//! System Lifecycle (`lifecycle`).
 
 use super::design_system::{
     badge, btn, btn_click, checkbox, code_pill, empty_state, list_row, number_stepper, page_header,
@@ -6,19 +6,14 @@ use super::design_system::{
 };
 use super::state::{ConfirmAction, WorkerMsg};
 use super::StrataApp;
-use crate::autonomy::{assess_deployment_risk, RiskTier};
 use crate::hardware::read_mount_usage;
-use crate::lifecycle::{
-    build_and_preview_closure, check_flake_inputs, diff_system_generations, list_generations,
-    update_flake_lock,
-};
+use crate::lifecycle::{build_and_preview_closure, diff_system_generations, list_generations};
 use gpui::{div, prelude::*, px, AnyElement, Context, Window};
 use std::path::Path;
 
 impl StrataApp {
     pub(super) fn refresh_lifecycle_state(&mut self, cx: &mut Context<Self>) {
         self.lifecycle.nix_mount = read_mount_usage(Path::new("/nix"));
-        self.lifecycle.flake_inputs = check_flake_inputs(&self.cfg).unwrap_or_default();
         self.lifecycle.generations = list_generations();
         cx.notify();
     }
@@ -274,75 +269,13 @@ impl StrataApp {
             ))
             .child(gens_body);
 
-        // Right Top: Flake Lockfile
-        let flake_panel = panel(&t)
+        let gc_panel = panel(&t)
             .child(section_header(
-                "Flake Lockfile (flake.lock)",
-                Some("Pinned nixpkgs & disko revisions"),
-                Some(
-                    btn(
-                        "lc-upd-flake",
-                        "Update Inputs",
-                        BtnVariant::Primary,
-                        false,
-                        &t,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        let cfg = this.cfg.clone();
-                        let commit = this.lifecycle.commit_flake;
-                        let rebuild = this.lifecycle.rebuild_after_flake;
-                        this.spawn_worker(
-                            "Updating flake.lock inputs...",
-                            move |tx| {
-                                let res = update_flake_lock(&cfg, commit, rebuild, &mut |ev| {
-                                    let _ = tx.send(WorkerMsg::Progress(ev));
-                                });
-                                let _ = tx.send(match res {
-                                    Ok(rep) => WorkerMsg::Finished {
-                                        ok: true,
-                                        summary: rep.summary,
-                                    },
-                                    Err(e) => WorkerMsg::Finished {
-                                        ok: false,
-                                        summary: e,
-                                    },
-                                });
-                            },
-                            cx,
-                        );
-                    }))
-                    .into_any_element(),
-                ),
+                "Store Garbage Collection",
+                Some("Prune old generations & reclaim store space (active generation always preserved)."),
+                None,
                 &t,
             ))
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .flex_wrap()
-                    .gap(px(14.0))
-                    .child(checkbox(
-                        "lc-commit-chk",
-                        self.lifecycle.commit_flake,
-                        "Commit flake.lock to Git",
-                        &t,
-                        cx.listener(|this, _, _, cx| {
-                            this.lifecycle.commit_flake = !this.lifecycle.commit_flake;
-                            cx.notify();
-                        }),
-                    ))
-                    .child(checkbox(
-                        "lc-rebuild-chk",
-                        self.lifecycle.rebuild_after_flake,
-                        "Rebuild after update",
-                        &t,
-                        cx.listener(|this, _, _, cx| {
-                            this.lifecycle.rebuild_after_flake =
-                                !this.lifecycle.rebuild_after_flake;
-                            cx.notify();
-                        }),
-                    )),
-            )
             .when_some(self.lifecycle.nix_mount.as_ref(), |d, nix_m| {
                 d.child(
                     list_row(&t).child(
@@ -378,47 +311,6 @@ impl StrataApp {
                     ),
                 )
             })
-            .when(self.lifecycle.flake_inputs.is_empty(), |d| {
-                d.child(empty_state(
-                    "No Flake Inputs",
-                    "No locked inputs discovered in flake.lock.",
-                    &t,
-                ))
-            })
-            .children(self.lifecycle.flake_inputs.iter().map(|inp| {
-                list_row(&t)
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(10.0))
-                            .child(
-                                div()
-                                    .w(px(110.0))
-                                    .text_size(px(12.5))
-                                    .font_weight(gpui::FontWeight::BOLD)
-                                    .text_color(t.fg)
-                                    .child(inp.name.clone()),
-                            )
-                            .child(code_pill(inp.short_rev.clone(), &t)),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(11.5))
-                            .text_color(t.fg_muted)
-                            .child(format!("{}d ago", inp.age_days)),
-                    )
-            }));
-
-        // Right Bottom: Store Garbage Collection
-        let gc_panel = panel(&t)
-            .child(section_header(
-                "Store Garbage Collection",
-                Some("Prune old generations & reclaim store space (active generation always preserved)."),
-                None,
-                &t,
-            ))
             .child(
                 div()
                     .flex()
@@ -543,116 +435,6 @@ impl StrataApp {
                     ),
             );
 
-        let right_col = div()
-            .w_full()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .gap(px(14.0))
-            .child(flake_panel)
-            .child(gc_panel);
-
-        let diff_pairs: Vec<(String, String, String)> = self
-            .cached_shell
-            .as_ref()
-            .and_then(|s| s.diff.as_ref().ok())
-            .map(|d| {
-                d.changes
-                    .iter()
-                    .map(|c| (c.key.clone(), c.before.clone(), c.after.clone()))
-                    .collect()
-            })
-            .unwrap_or_default();
-        let risk = assess_deployment_risk(&diff_pairs);
-        let risk_tone = match risk.tier {
-            RiskTier::Low => BadgeTone::Ok,
-            RiskTier::Moderate => BadgeTone::Info,
-            RiskTier::High => BadgeTone::Warn,
-            RiskTier::Critical => BadgeTone::Err,
-        };
-        let mut risk_panel = panel(&t)
-            .child(section_header(
-                "Deployment Risk & Blast-Radius Assessment",
-                Some("Evaluates pending manifest changes to recommend live switch vs staged --boot activation."),
-                Some(
-                    badge(
-                        format!("{} ({}/100)", risk.tier.as_str().to_uppercase(), risk.score),
-                        risk_tone,
-                        &t,
-                    )
-                    .into_any_element(),
-                ),
-                &t,
-            ))
-            .child(
-                div()
-                    .text_size(px(12.0))
-                    .text_color(t.fg)
-                    .child(risk.summary.clone()),
-            );
-        if !risk.factors.is_empty() {
-            for f in risk.factors.iter().take(6) {
-                risk_panel = risk_panel.child(
-                    list_row(&t)
-                        .child(badge(format!("+{}", f.weight), risk_tone, &t))
-                        .child(
-                            div()
-                                .flex_1()
-                                .text_size(px(11.5))
-                                .text_color(t.fg_muted)
-                                .child(f.detail.clone()),
-                        ),
-                );
-            }
-            if risk.recommend_boot_only && !self.lifecycle.boot_only {
-                risk_panel = risk_panel.child(
-                    div().flex().flex_row().child(
-                        btn(
-                            "lc-apply-boot-rec",
-                            "Enable Recommended --boot Mode",
-                            BtnVariant::Tonal,
-                            false,
-                            &t,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.lifecycle.boot_only = true;
-                            this.set_status(
-                                true,
-                                "Enabled staged --boot activation per deployment risk assessment.",
-                                cx,
-                            );
-                        })),
-                    ),
-                );
-            }
-        }
-
-        if let Some(av) = crate::resilience::read_activation_verify() {
-            risk_panel = risk_panel.child(
-                list_row(&t)
-                    .child(badge(
-                        if av.passed {
-                            "POST-ACTIVATION OK"
-                        } else {
-                            "POST-ACTIVATION FAILED"
-                        },
-                        if av.passed {
-                            BadgeTone::Ok
-                        } else {
-                            BadgeTone::Err
-                        },
-                        &t,
-                    ))
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_size(px(11.5))
-                            .text_color(t.fg_muted)
-                            .child(av.summary),
-                    ),
-            );
-        }
-
         div()
             .w_full()
             .flex()
@@ -660,13 +442,12 @@ impl StrataApp {
             .gap(px(16.0))
             .child(page_header(
                 "System Lifecycle",
-                "Safe single-build closure preview & activation, atomic generation rollback, flake.lock updates, and Nix store GC.",
+                "Safe single-build closure preview & activation, atomic generation rollback, and Nix store GC.",
                 None,
                 &t,
             ))
             .child(build_panel)
-            .child(risk_panel)
-            .child(split_two_col(gen_panel.into_any_element(), right_col.into_any_element()))
+            .child(split_two_col(gen_panel.into_any_element(), gc_panel.into_any_element()))
             .into_any_element()
     }
 }

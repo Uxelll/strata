@@ -2,7 +2,7 @@
 # StrataOS Origin One-Command Graphical Installer Launcher (`./install.sh`).
 # - Auto-enables Nix flakes on stock NixOS LiveCDs
 # - Launches the StrataOS Origin Installer by default (`STRATA_EDITION=origin`;
-#   override with `STRATA_EDITION=standard` for the full autonomous workstation suite)
+#   override with `STRATA_EDITION=standard` for standard workstation defaults)
 # - Builds or reuses `strata-desktop` (Native GPUI 0.2.2 Control Center & Installer
 #   bundling `disko`, `mkpasswd`, and `strata-priv-helper` with identical store hash
 #   to `nixosConfigurations.strata` so `nixos-install` never recompiles it)

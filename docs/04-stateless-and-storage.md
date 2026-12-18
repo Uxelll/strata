@@ -13,7 +13,7 @@ All state is partitioned into six strictly separated domains:
 | **3. Machine-Level Persistent State** | `/persist/etc/...`, `/persist/var/...` | Persistent across reboots; snapshotted daily | Synthesized `systemd.mounts` + `boot.initrd.systemd.mounts` ([`modules/stateless.nix`](../modules/stateless.nix)) + `/etc/strata/persistence.json` |
 | **4. Cryptographic & User Secrets** | `/persist/secrets` (`0700 root:root`), `<user>.passwd` (`0600`) | Persistent, isolated from `manifest.json` | `systemd.tmpfiles` + `strata-priv-helper` (Security & Installer) |
 | **5. User Personal Data & Configs** | `/persist/homes/<user>/...` $\rightarrow$ `/home/<user>/...` | Persistent per-user bind mounts | Multi-user `strata.persistence.user.{directories,files}` + `strata-desktop` Persistence workspace |
-| **6. Bounded GPU Shader Caches** | `/persist/homes/<user>/.cache/{mesa_shader_cache,nvidia,dxvk,vkd3d,vkd3d-proton}` | Persistent with automated LRU quota eviction | `strata-shader-cache-prune.timer` ([`modules/cache.nix`](../modules/cache.nix)) |
+| **6. GPU Shader Caches** | `/persist/homes/<user>/.cache/{mesa_shader_cache,nvidia,dxvk,vkd3d,vkd3d-proton}` | Persistent with driver limits for Mesa and NVIDIA. Run cleanup manually for all listed caches. | `sudo systemctl start strata-shader-cache-prune.service` ([`modules/cache.nix`](../modules/cache.nix)) |
 
 ---
 

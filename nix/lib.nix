@@ -8,9 +8,17 @@ let
   assets = import ../modules/design/assets.nix { inherit lib themes; };
   strataModule = import ./module.nix { inherit disko; };
 
-  # Strip installer-only transient keys (`password`, `passwordHash`, `luksPassword`, `confirmDisk`) before feeding into `options.strata`.
+  # Accept older v2 manifests without forwarding retired watcher policies or installer secrets.
   sanitizeManifestAttrs = raw:
-    builtins.removeAttrs raw [ "password" "passwordHash" "luksPassword" "confirmDisk" ];
+    let
+      retired = contract.retiredFields;
+      transient = [ "password" "passwordHash" "luksPassword" "confirmDisk" ];
+    in
+    lib.mapAttrs (name: value:
+      if builtins.isAttrs value && builtins.hasAttr name retired
+      then builtins.removeAttrs value retired.${name}
+      else value
+    ) (builtins.removeAttrs raw (transient ++ retired.""));
 
   fromManifestFile = path:
     sanitizeManifestAttrs (builtins.fromJSON (builtins.readFile path));

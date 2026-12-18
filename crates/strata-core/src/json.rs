@@ -172,6 +172,18 @@ impl JsonValue {
         matches!(self, JsonValue::Object(_))
     }
 
+    pub(crate) fn bool_at(&self, path: &[&str]) -> Option<bool> {
+        self.get_path(path).and_then(Self::as_bool)
+    }
+
+    pub(crate) fn str_at(&self, path: &[&str]) -> Option<&str> {
+        self.get_path(path).and_then(Self::as_str)
+    }
+
+    pub(crate) fn i64_at(&self, path: &[&str]) -> Option<i64> {
+        self.get_path(path).and_then(Self::as_i64)
+    }
+
     pub fn get_string_list(&self, path: &[&str]) -> Vec<String> {
         self.get_path(path)
             .and_then(|v| v.as_array())

@@ -167,12 +167,6 @@
     "weekly"
   ];
 
-  selfHealModes = [
-    "observe"
-    "safe"
-    "aggressive"
-  ];
-
   audioProfiles = [
     "balanced"
     "low-latency"
@@ -223,6 +217,16 @@
     "be" "ch" "at" "pl" "cz" "sk" "hu" "ro" "bg" "ru" "ua" "tr" "gr"
     "il" "ara" "ir" "in" "jp" "kr" "cn" "latam" "ca"
   ];
+
+  # Accept legacy v2 input, but omit retired policies from normalized and activated state.
+  retiredFields = {
+    "" = [ "selfHeal" "resilience" ];
+    storage = [ "intelligence" ];
+    security = [ "integrityMonitor" "runtimeAudit" ];
+    network = [ "watchdog" ];
+    performance = [ "adaptive" "thermalGuardC" ];
+    orchestration = [ "deferMaintenanceOnBattery" "deferMaintenancePsiLimit" ];
+  };
 
   preseedAllowedKeys = [
     "schemaVersion"

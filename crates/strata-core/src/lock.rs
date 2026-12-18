@@ -472,53 +472,6 @@ pub fn write_secret_file_direct(path: &Path, content: &[u8]) -> io::Result<()> {
     write_private_file_atomic(path, content)
 }
 
-pub fn prune_lock_backups(dir: &Path, keep: usize) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    let mut backups: Vec<String> = entries
-        .filter_map(|e| e.ok())
-        .filter_map(|e| e.file_name().into_string().ok())
-        .filter(|name| name.starts_with("flake.lock.bak-"))
-        .collect();
-    backups.sort();
-    if backups.len() > keep {
-        for old in &backups[..backups.len() - keep] {
-            let _ = fs::remove_file(dir.join(old));
-        }
-    }
-}
-
-pub fn backup_flake_lock_direct(flake_dir: &Path, keep: usize) -> Result<(), String> {
-    let lock_path = flake_dir.join("flake.lock");
-    if lock_path.exists() {
-        let ts = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
-        let bak_path = flake_dir.join(format!("flake.lock.bak-{}", ts));
-        let bak_is_symlink = fs::symlink_metadata(&bak_path)
-            .map(|m| m.file_type().is_symlink())
-            .unwrap_or(false);
-        if bak_is_symlink {
-            return Err(format!(
-                "refusing to overwrite symlinked flake.lock backup {}",
-                bak_path.display()
-            ));
-        }
-        fs::copy(&lock_path, &bak_path).map_err(|e| {
-            format!(
-                "failed to back up {} to {}: {}",
-                lock_path.display(),
-                bak_path.display(),
-                e
-            )
-        })?;
-        prune_lock_backups(flake_dir, keep);
-    }
-    Ok(())
-}
-
 /// Ensures no intermediate or leaf path component under `base` resolved along `rel` is a symlink.
 pub fn ensure_no_symlink_components(base: &Path, rel: &Path) -> Result<(), String> {
     let mut cur = base.to_path_buf();
@@ -568,13 +521,6 @@ pub fn ensure_subtree_has_no_symlinks(root: &Path) -> Result<(), String> {
         }
     }
     Ok(())
-}
-
-pub fn now_unix_secs() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
 }
 
 /// Formats a Unix epoch timestamp (seconds) as `YYYY-MM-DD HH:MM UTC` using Howard Hinnant's

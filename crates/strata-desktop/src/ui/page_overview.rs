@@ -1,13 +1,13 @@
-//! Workspace 1: System Overview (`overview`).
+//! System Overview (`overview`).
 
 use super::design_system::{
-    badge, btn, callout, code_pill, empty_state, inset_box, list_row, loading_state, metric_tile,
-    page_header, panel, progress_bar, section_header, split_two_col, BadgeTone, BtnVariant,
+    btn, callout, code_pill, empty_state, list_row, metric_tile, page_header, panel,
+    section_header, split_two_col, BadgeTone, BtnVariant,
 };
 use super::state::ConfirmAction;
 use super::StrataApp;
 use crate::lifecycle::{get_manifest_diff, get_system_status, PendingState};
-use crate::state::{evaluate_origin_posture, initialize_origin_manifest, set_edition};
+use crate::state::{initialize_origin_manifest, set_edition};
 use crate::theme::get_theme;
 use gpui::{div, prelude::*, px, AnyElement, Context, Window};
 
@@ -24,12 +24,44 @@ impl StrataApp {
             (get_system_status(&self.cfg), get_manifest_diff(&self.cfg))
         };
         let active_theme = get_theme(&status.palette);
-
+        let is_origin = status.edition == "origin";
         let hdr_actions = div()
             .flex()
             .flex_row()
             .flex_wrap()
             .gap(px(8.0))
+            .child(
+                btn(
+                    "ov-origin",
+                    if is_origin {
+                        "Restore Origin Defaults"
+                    } else {
+                        "Switch to Origin"
+                    },
+                    BtnVariant::Tonal,
+                    false,
+                    &t,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    let cfg = this.cfg.clone();
+                    this.run_save(None, move || set_edition(&cfg, "origin", true), cx);
+                })),
+            )
+            .when(is_origin, |d| {
+                d.child(
+                    btn(
+                        "ov-standard",
+                        "Switch to Standard",
+                        BtnVariant::ChipIdle,
+                        false,
+                        &t,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        let cfg = this.cfg.clone();
+                        this.run_save(None, move || set_edition(&cfg, "standard", true), cx);
+                    })),
+                )
+            })
             .child(
                 btn("ov-health", "Health Audit", BtnVariant::Tonal, false, &t).on_click(
                     cx.listener(|this, _, _, cx| {
@@ -324,7 +356,6 @@ impl StrataApp {
                     .children(
                         [
                             ("Packages", "packages"),
-                            ("Nix Profiles", "nix_profiles"),
                             ("Profiles & Features", "profiles"),
                             ("Persistence", "persistence"),
                             ("Themes", "themes"),
@@ -357,629 +388,6 @@ impl StrataApp {
             .child(insp_panel)
             .child(wf_panel);
 
-        // Live Telemetry & Core Services Split
-        let tel_refresh = btn(
-            "ov-tel-ref",
-            "Refresh Telemetry",
-            BtnVariant::Tonal,
-            false,
-            &t,
-        )
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.trigger_async_overview_telemetry(cx);
-        }));
-
-        let tel_body: AnyElement = if let Some(ref tel) = self.overview.telemetry {
-            let mut col = div().flex().flex_col().gap(px(10.0));
-            if !tel.warnings.is_empty() {
-                col = col.child(callout(
-                    BadgeTone::Warn,
-                    format!("Active System Alerts ({})", tel.warnings.len()),
-                    tel.warnings
-                        .iter()
-                        .map(|w| format!("• {}", w))
-                        .collect::<Vec<_>>()
-                        .join("\n"),
-                    Some(
-                        btn(
-                            "ov-warn-diag",
-                            "Open Diagnostics →",
-                            BtnVariant::Tonal,
-                            false,
-                            &t,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.switch_to_page("diagnostics", cx);
-                        }))
-                        .into_any_element(),
-                    ),
-                    &t,
-                ));
-            }
-
-            let gpu_desc = if tel.gpus.is_empty() {
-                "Framebuffer / Integrated".to_string()
-            } else {
-                tel.gpus
-                    .iter()
-                    .map(|g| format!("{} ({} · {})", g.vendor, g.driver, g.bdf))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            };
-            let disp_conn: Vec<String> = tel
-                .displays
-                .iter()
-                .filter(|d| d.connected)
-                .map(|d| match d.modes.first() {
-                    Some(m) => format!("{} ({})", d.connector, m),
-                    None => d.connector.clone(),
-                })
-                .collect();
-            let net_desc = if tel.network_ifaces.is_empty() {
-                "None detected".to_string()
-            } else {
-                tel.network_ifaces
-                    .iter()
-                    .map(|n| match n.speed_mbps {
-                        Some(sp) => format!("{} [{}/{} {}Mb/s]", n.name, n.kind, n.operstate, sp),
-                        None => format!("{} [{}/{}]", n.name, n.kind, n.operstate),
-                    })
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            };
-
-            col = col.child(
-                inset_box(&t)
-                    .child(super::design_system::eyebrow(
-                        "HOST HARDWARE & NETWORK TOPOLOGY",
-                        &t,
-                    ))
-                    .child(
-                        div()
-                            .w_full()
-                            .min_w_0()
-                            .text_size(px(11.5))
-                            .line_height(px(17.0))
-                            .text_color(t.fg)
-                            .child(format!(
-                                "CPU: {} ({} cores · {})\nGPUs: {}\nDisplays: {}\nNetwork: {}",
-                                tel.cpu.model_name,
-                                tel.cpu.core_count,
-                                tel.cpu.uarch,
-                                gpu_desc,
-                                if disp_conn.is_empty() {
-                                    "None connected / headless".into()
-                                } else {
-                                    disp_conn.join(", ")
-                                },
-                                net_desc,
-                            )),
-                    ),
-            );
-
-            col = col.child(
-                inset_box(&t).child(
-                    div()
-                        .w_full()
-                        .min_w_0()
-                        .text_size(px(11.5))
-                        .line_height(px(17.0))
-                        .text_color(t.fg_muted)
-                        .child(format!(
-                            "Load Avg: {} · {} · {}   |   Uptime: {}   |   Kernel {} · scx {} ({})",
-                            tel.load.load1,
-                            tel.load.load5,
-                            tel.load.load15,
-                            tel.load.uptime_formatted,
-                            tel.load.kernel_release,
-                            tel.load.scx_state,
-                            tel.load.scx_ops
-                        )),
-                ),
-            );
-
-            let mk_meter = |label: String, pct: u8, detail: String| {
-                div()
-                    .w_full()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.0))
-                    .child(
-                        div()
-                            .w_full()
-                            .min_w_0()
-                            .flex()
-                            .flex_row()
-                            .flex_wrap()
-                            .justify_between()
-                            .gap(px(6.0))
-                            .child(div().text_size(px(12.0)).text_color(t.fg).child(label))
-                            .child(
-                                div()
-                                    .font_family("JetBrains Mono")
-                                    .text_size(px(11.5))
-                                    .text_color(t.fg_muted)
-                                    .child(detail),
-                            ),
-                    )
-                    .child(progress_bar((pct.min(100) as f32) / 100.0, Some(pct), &t))
-            };
-
-            if let Some(pct) = (tel.memory.used_mib * 100).checked_div(tel.memory.total_mib) {
-                let pct = pct as u8;
-                col = col.child(mk_meter(
-                    "System Memory".into(),
-                    pct,
-                    format!(
-                        "{} / {} MiB ({}%)",
-                        tel.memory.used_mib, tel.memory.total_mib, pct
-                    ),
-                ));
-            }
-            if let Some(pct) =
-                (tel.memory.swap_used_mib * 100).checked_div(tel.memory.swap_total_mib)
-            {
-                let pct = pct as u8;
-                col = col.child(mk_meter(
-                    "Swap / Zram".into(),
-                    pct,
-                    format!(
-                        "{} / {} MiB ({}%)",
-                        tel.memory.swap_used_mib, tel.memory.swap_total_mib, pct
-                    ),
-                ));
-            }
-            for m in [&tel.root_usage, &tel.persist_usage, &tel.nix_usage]
-                .into_iter()
-                .flatten()
-            {
-                col = col.child(mk_meter(
-                    format!("Mount {}", m.mount_point),
-                    m.used_percent,
-                    format!(
-                        "{:.1} / {:.1} GiB ({}%)",
-                        m.used_gib, m.total_gib, m.used_percent
-                    ),
-                ));
-            }
-            if tel.psi.available {
-                let psi = tel.psi;
-                col = col.child(
-                    list_row(&t)
-                        .child(
-                            div()
-                                .text_size(px(12.0))
-                                .text_color(t.fg)
-                                .child("Kernel PSI Stall (avg10 / avg60)"),
-                        )
-                        .child(
-                            div()
-                                .font_family("JetBrains Mono")
-                                .text_size(px(11.5))
-                                .text_color(t.fg_muted)
-                                .child(format!(
-                                    "CPU {:.1}%/{:.1}% · Mem {:.1}%/{:.1}% · I/O {:.1}%/{:.1}%",
-                                    psi.cpu_some.avg10,
-                                    psi.cpu_some.avg60,
-                                    psi.memory_some.avg10,
-                                    psi.memory_some.avg60,
-                                    psi.io_some.avg10,
-                                    psi.io_some.avg60,
-                                )),
-                        ),
-                );
-            }
-            if let Some(ref bh) = tel.boot_health {
-                col = col.child(
-                    list_row(&t)
-                        .child(
-                            div()
-                                .text_size(px(12.0))
-                                .text_color(t.fg)
-                                .child("Boot Health Guard"),
-                        )
-                        .child(badge(
-                            if bh.ok {
-                                format!("Verified ({})", bh.timestamp_utc)
-                            } else {
-                                format!("Degraded ({} failed)", bh.failed_units.len())
-                            },
-                            if bh.ok {
-                                BadgeTone::Ok
-                            } else {
-                                BadgeTone::Warn
-                            },
-                            &t,
-                        )),
-                );
-            }
-            col.into_any_element()
-        } else {
-            loading_state(
-                "Collecting live memory, load, CPU/GPU, and storage metrics...",
-                &t,
-            )
-            .into_any_element()
-        };
-
-        let tel_panel = panel(&t)
-            .child(section_header(
-                "Live System Telemetry & Mount Capacity",
-                Some("Kernel memory, load average, hardware & storage partitions"),
-                Some(tel_refresh.into_any_element()),
-                &t,
-            ))
-            .child(tel_body);
-
-        let svc_body: AnyElement = if let Some(ref tel) = self.overview.telemetry {
-            let active_nix = if tel.active_nix_profile.is_empty() {
-                "none detected"
-            } else {
-                tel.active_nix_profile.as_str()
-            };
-            let fc = tel.failed_units.len();
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(10.0))
-                .child(div().flex().flex_row().flex_wrap().gap(px(6.0)).children(
-                    tel.services.iter().map(|s| {
-                        let tone = BadgeTone::from_status(match s.state.as_str() {
-                            "active" => "ok",
-                            "failed" | "activating" | "deactivating" => "warn",
-                            _ => "muted",
-                        });
-                        div()
-                            .px(px(9.0))
-                            .py(px(5.0))
-                            .rounded(px(6.0))
-                            .bg(t.inset_bg)
-                            .border_1()
-                            .border_color(match tone {
-                                BadgeTone::Ok => t.ok_border,
-                                BadgeTone::Warn => t.warn_border,
-                                _ => t.hairline,
-                            })
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(6.0))
-                            .child(div().text_size(px(12.0)).text_color(t.fg).child(s.label))
-                            .child(
-                                div()
-                                    .text_size(px(11.0))
-                                    .text_color(t.fg_muted)
-                                    .child(s.state.clone()),
-                            )
-                    }),
-                ))
-                .child(
-                    list_row(&t)
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w(px(180.0))
-                                .flex()
-                                .flex_row()
-                                .flex_wrap()
-                                .items_center()
-                                .gap(px(8.0))
-                                .child(badge("NIX PROFILES", BadgeTone::Info, &t))
-                                .child(code_pill(active_nix.to_string(), &t))
-                                .child(div().text_size(px(11.5)).text_color(t.fg_muted).child(
-                                    format!(
-                                        "{} profile(s) · {} pkg(s)",
-                                        tel.nix_profiles_count, tel.nix_profile_packages_count
-                                    ),
-                                )),
-                        )
-                        .child(
-                            btn(
-                                "ov-open-nixp",
-                                "Manage Profiles",
-                                BtnVariant::Tonal,
-                                false,
-                                &t,
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.switch_to_page("nix_profiles", cx);
-                            })),
-                        ),
-                )
-                .child(
-                    list_row(&t).child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_row()
-                            .flex_wrap()
-                            .items_center()
-                            .gap(px(8.0))
-                            .child(badge(
-                                format!("{} failed", fc),
-                                if fc == 0 {
-                                    BadgeTone::Ok
-                                } else {
-                                    BadgeTone::Err
-                                },
-                                &t,
-                            ))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w(px(160.0))
-                                    .text_size(px(12.0))
-                                    .text_color(t.fg_muted)
-                                    .child(if tel.failed_units.is_empty() {
-                                        "All active systemd units nominal.".to_string()
-                                    } else {
-                                        tel.failed_units.join(", ")
-                                    }),
-                            ),
-                    ),
-                )
-                .into_any_element()
-        } else {
-            loading_state("Checking systemd services and active Nix profiles...", &t)
-                .into_any_element()
-        };
-
-        let svc_panel = panel(&t)
-            .child(section_header(
-                "Core Services & Nix Profile Status",
-                Some("Systemd daemon states, failed units, and active Nix profiles"),
-                None,
-                &t,
-            ))
-            .child(svc_body);
-
-        // Activity Feed
-        let filtered_records: Vec<_> = self
-            .cached_history()
-            .iter()
-            .take(20)
-            .filter(|r| match self.overview.activity_filter.as_str() {
-                "ok" => r.ok,
-                "err" => !r.ok,
-                _ => true,
-            })
-            .take(10)
-            .cloned()
-            .collect();
-
-        let act_controls = div()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .gap(px(6.0))
-            .children(
-                [("all", "All"), ("ok", "OK"), ("err", "Errors")]
-                    .into_iter()
-                    .map(|(fid, lbl)| {
-                        let active = self.overview.activity_filter == fid;
-                        let target = fid.to_string();
-                        btn(
-                            format!("ov-act-flt-{}", fid),
-                            lbl,
-                            if active {
-                                BtnVariant::ChipActive
-                            } else {
-                                BtnVariant::ChipIdle
-                            },
-                            false,
-                            &t,
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.overview.activity_filter = target.clone();
-                            cx.notify();
-                        }))
-                    }),
-            )
-            .child(
-                btn("ov-clr-hist", "Clear History", BtnVariant::Tonal, false, &t).on_click(
-                    cx.listener(|this, _, _, cx| {
-                        this.open_confirm(
-                            "Clear Operation History",
-                            "Clear all recorded Control Center operation logs?",
-                            None,
-                            "Clear History",
-                            true,
-                            ConfirmAction::ClearHistory,
-                            cx,
-                        );
-                    }),
-                ),
-            )
-            .into_any_element();
-
-        let act_body: AnyElement = if filtered_records.is_empty() {
-            empty_state(
-                "No Operations Recorded Yet",
-                "Configuration saves, Nix profile edits, snapshots, and system builds appear here automatically.",
-                &t,
-            )
-            .into_any_element()
-        } else {
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(6.0))
-                .children(filtered_records.into_iter().map(|rec| {
-                    list_row(&t)
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w(px(220.0))
-                                .flex()
-                                .flex_row()
-                                .flex_wrap()
-                                .items_center()
-                                .gap(px(8.0))
-                                .child(badge(
-                                    if rec.ok { "OK" } else { "ERR" },
-                                    if rec.ok {
-                                        BadgeTone::Ok
-                                    } else {
-                                        BadgeTone::Err
-                                    },
-                                    &t,
-                                ))
-                                .child(code_pill(rec.category, &t))
-                                .child(
-                                    div()
-                                        .text_size(px(12.0))
-                                        .font_weight(gpui::FontWeight::MEDIUM)
-                                        .text_color(t.fg)
-                                        .child(rec.action),
-                                )
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w(px(160.0))
-                                        .text_size(px(11.5))
-                                        .text_color(t.fg_muted)
-                                        .child(rec.summary),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .flex_shrink_0()
-                                .text_size(px(11.0))
-                                .text_color(t.fg_muted)
-                                .child(rec.timestamp_utc),
-                        )
-                }))
-                .into_any_element()
-        };
-
-        let act_panel = panel(&t)
-            .child(section_header(
-                "Recent Control Center Activity",
-                Some("Persistent audit trail of Control Center saves, builds, and Nix operations"),
-                Some(act_controls),
-                &t,
-            ))
-            .child(act_body);
-
-        let doc = self.cached_doc();
-        let posture = evaluate_origin_posture(&doc);
-        let is_origin = posture.edition == "origin";
-        let posture_actions = div()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .items_center()
-            .gap(px(8.0))
-            .child(badge(
-                format!(
-                    "{}/{} safeguards",
-                    posture.active_count, posture.total_count
-                ),
-                if posture.active_count == posture.total_count {
-                    BadgeTone::Ok
-                } else {
-                    BadgeTone::Info
-                },
-                &t,
-            ))
-            .when(!is_origin || posture.active_count < posture.total_count, |d| {
-                d.child(
-                    btn(
-                        "ov-adopt-origin",
-                        if is_origin {
-                            "Restore Origin Defaults"
-                        } else {
-                            "Switch to Origin"
-                        },
-                        BtnVariant::Tonal,
-                        false,
-                        &t,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        let cfg = this.cfg.clone();
-                        this.run_save(None, move || set_edition(&cfg, "origin", true), cx);
-                    })),
-                )
-            })
-            .when(is_origin, |d| {
-                d.child(
-                    btn(
-                        "ov-switch-standard",
-                        "Switch to Standard",
-                        BtnVariant::ChipIdle,
-                        false,
-                        &t,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        let cfg = this.cfg.clone();
-                        this.run_save(None, move || set_edition(&cfg, "standard", true), cx);
-                    })),
-                )
-            })
-            .into_any_element();
-
-        let origin_posture_panel = panel(&t)
-            .child(section_header(
-                if is_origin {
-                    "StrataOS Origin — Essential Safeguards"
-                } else {
-                    "Edition & Origin Safeguards (Standard Mode)"
-                },
-                Some(if is_origin {
-                    "Focused, privacy-first, quiet operating system posture — every safeguard remains fully user-overridable."
-                } else {
-                    "Full autonomous StrataOS suite active. Adopt Origin anytime for quiet, encrypted-DNS, minimal-persistence defaults."
-                }),
-                Some(posture_actions),
-                &t,
-            ))
-            .child(
-                div()
-                    .w_full()
-                    .min_w_0()
-                    .flex()
-                    .flex_row()
-                    .flex_wrap()
-                    .gap(px(8.0))
-                    .children(posture.pillars.into_iter().map(|p| {
-                        inset_box(&t)
-                            .flex_1()
-                            .min_w(px(195.0))
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_row()
-                                    .items_center()
-                                    .justify_between()
-                                    .gap(px(6.0))
-                                    .child(
-                                        div()
-                                            .text_size(px(12.0))
-                                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                                            .text_color(t.fg)
-                                            .child(p.label),
-                                    )
-                                    .child(badge(
-                                        if p.active { "ACTIVE" } else { "CUSTOM" },
-                                        if p.active {
-                                            BadgeTone::Ok
-                                        } else {
-                                            BadgeTone::Muted
-                                        },
-                                        &t,
-                                    )),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(11.0))
-                                    .text_color(t.fg_muted)
-                                    .child(p.detail),
-                            )
-                    })),
-            );
-
         div()
             .w_full()
             .flex()
@@ -991,28 +399,27 @@ impl StrataApp {
                 } else {
                     "System Overview"
                 },
-                if is_origin {
-                    "Return to the essential layer: ephemeral root, declarative state, privacy-first defaults, and reversible generations."
-                } else {
-                    "Declarative state pipeline comparing desired manifest.json, pending changes, and the active NixOS generation."
-                },
+                "Review pending changes before rebuilding your system.",
                 Some(hdr_actions),
                 &t,
             ))
             .child(pipeline)
-            .child(origin_posture_panel)
-            .when(!status.manifest_valid && !status.manifest_errors.is_empty(), |d| {
-                d.child(callout(
-                    BadgeTone::Err,
-                    "SCHEMA v2 ERROR",
-                    status.manifest_errors.join("; "),
-                    None,
-                    &t,
-                ))
-            })
-            .child(split_two_col(left_panel.into_any_element(), right_col.into_any_element()))
-            .child(split_two_col(tel_panel.into_any_element(), svc_panel.into_any_element()))
-            .child(act_panel)
+            .when(
+                !status.manifest_valid && !status.manifest_errors.is_empty(),
+                |d| {
+                    d.child(callout(
+                        BadgeTone::Err,
+                        "SCHEMA v2 ERROR",
+                        status.manifest_errors.join("; "),
+                        None,
+                        &t,
+                    ))
+                },
+            )
+            .child(split_two_col(
+                left_panel.into_any_element(),
+                right_col.into_any_element(),
+            ))
             .into_any_element()
     }
 }

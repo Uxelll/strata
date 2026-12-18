@@ -159,11 +159,6 @@ in
         min-free = 1073741824; # 1 GiB
         max-free = 5368709120; # 5 GiB
       };
-      gc = {
-        automatic = true;
-        dates = "weekly";
-        options = "--delete-older-than 14d";
-      };
     };
 
     # Bound persistent journald disk usage to keep /var/log predictable on /persist.

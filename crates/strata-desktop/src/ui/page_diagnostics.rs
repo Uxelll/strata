@@ -1,4 +1,4 @@
-//! Workspace 3: Diagnostics & Maintenance (`diagnostics`).
+//! Diagnostics & Maintenance (`diagnostics`).
 
 use super::design_system::{
     badge, btn, btn_click, code_pill, empty_state, list_row, loading_state, metric_tile,
@@ -79,7 +79,7 @@ impl StrataApp {
                     ("issues", "Warnings & Failures"),
                     ("ok", "Passed"),
                     ("storage", "Storage & Store"),
-                    ("nix_profiles", "Nix & Profiles"),
+                    ("nix", "Nix"),
                 ]
                 .into_iter()
                 .map(|(fid, flbl)| {
@@ -113,13 +113,6 @@ impl StrataApp {
                 btn("dg-gc-jump", "Store GC →", BtnVariant::Tonal, false, &t).on_click(
                     cx.listener(|this, _, _, cx| {
                         this.switch_to_page("lifecycle", cx);
-                    }),
-                ),
-            )
-            .child(
-                btn("dg-np-jump", "Nix Profiles →", BtnVariant::Tonal, false, &t).on_click(
-                    cx.listener(|this, _, _, cx| {
-                        this.switch_to_page("nix_profiles", cx);
                     }),
                 ),
             )
@@ -191,7 +184,7 @@ impl StrataApp {
                 "issues" => c.status != "ok",
                 "ok" => c.status == "ok",
                 "storage" => c.category == "storage",
-                "nix_profiles" => c.category == "nix_profiles" || c.name.contains("profile"),
+                "nix" => c.category == "nix" || c.name.contains("profile"),
                 _ => true,
             })
             .collect();

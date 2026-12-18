@@ -46,15 +46,5 @@ in
         done
       '';
     };
-
-    systemd.timers.strata-shader-cache-prune = {
-      description = "Daily GPU Shader Cache Quota Check";
-      wantedBy = [ "timers.target" ];
-      timerConfig = {
-        OnCalendar = "daily";
-        Persistent = true;
-        RandomizedDelaySec = "30m";
-      };
-    };
   };
 }

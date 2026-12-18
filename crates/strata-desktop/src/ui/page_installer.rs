@@ -1,4 +1,4 @@
-//! Workspace 13: Guided 6-Step Graphical System Installer (`installer`).
+//! Guided 6-Step Graphical System Installer (`installer`).
 
 use super::design_system::{
     badge, btn, btn_click, callout, checkbox, code_pill, empty_state, eyebrow, inset_box, kv_row,
@@ -56,6 +56,7 @@ impl StrataApp {
                 self.installer.encryption = loaded.encryption;
                 self.installer.use_login_pw_luks = loaded.use_login_pw_for_luks;
                 self.installer.dns = loaded.dns_mode.clone();
+                self.installer.network = loaded.network.clone();
 
                 self.installer
                     .disk
@@ -123,6 +124,7 @@ impl StrataApp {
             keyboard_layout: self.installer.keyboard.read(cx).text().to_string(),
             timezone: self.installer.timezone.read(cx).text().to_string(),
             dns_mode: self.installer.dns.clone(),
+            network: self.installer.network.clone(),
             gpus: self.installer.gpus_cache.clone(),
             prime: self.installer.prime_cache.clone(),
             target_root: PathBuf::from(self.installer.target_root.read(cx).text()),
@@ -313,7 +315,7 @@ impl StrataApp {
                     .text_size(px(15.0))
                     .font_weight(gpui::FontWeight::BOLD)
                     .text_color(t.fg)
-                    .child("Focused, Ephemeral, Privacy-First Linux with Built-In Rollbacks"),
+                    .child("A lightweight desktop with built-in rollbacks"),
             )
             .child(
                 div()
@@ -868,9 +870,14 @@ impl StrataApp {
             .child(kv_row("Keyboard Layout", self.installer.keyboard.clone().into_any_element(), &t))
             .child(kv_row("Timezone (IANA)", self.installer.timezone.clone().into_any_element(), &t))
             .child(kv_row("DNS Resolver", dns_sel, &t))
-            .child(div().w_full().min_w_0().text_size(px(11.5)).text_color(t.fg_muted).child(
-                "Tip: 'system' uses your router/DHCP DNS; 'cloudflare', 'quad9', or 'mullvad' enable encrypted privacy DNS.",
-            ));
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .text_size(px(11.5))
+                    .text_color(t.fg_muted)
+                    .child("System uses DNS from your network. Choose a provider to override it."),
+            );
 
         div()
             .w_full()
@@ -967,16 +974,13 @@ impl StrataApp {
                                 this.installer.palette = "origin-stone".into();
                                 this.update_tokens("origin-stone", cx);
                             }
-                            if this.installer.dns == "system" {
-                                this.installer.dns = "quad9".into();
-                            }
                             cx.notify();
                         })),
                     )
                     .child(
                         btn(
                             "in-ed-standard",
-                            "StrataOS Standard (Full Autonomous Suite)",
+                            "StrataOS Standard",
                             if !is_origin {
                                 BtnVariant::ChipActive
                             } else {
@@ -998,9 +1002,9 @@ impl StrataApp {
                     .text_size(px(11.5))
                     .text_color(t.fg_muted)
                     .child(if is_origin {
-                        "Focused & privacy-first: strict Quad9 DNS-over-TLS + DNSSEC, AppArmor, MAC randomization, authenticated NTS time, minimal /persist, zero telemetry, and zero periodic polling timers."
+                        "Minimal persistent storage, built-in recovery snapshots and fewer desktop services."
                     } else {
-                        "Full autonomous workstation suite: enables periodic strata-watch self-healing, resilience telemetry, workstation persistence, and Flatpak out of the box."
+                        "Standard workstation defaults with extended persistence and Flatpak."
                     }),
             );
 
@@ -1234,9 +1238,9 @@ impl StrataApp {
             (
                 "Edition",
                 if wiz.edition == "origin" {
-                    "StrataOS Origin (Focused & Privacy-First)".into()
+                    "StrataOS Origin".into()
                 } else {
-                    "StrataOS Standard (Full Autonomous Suite)".into()
+                    "StrataOS Standard".into()
                 },
                 3usize,
             ),
@@ -1542,7 +1546,7 @@ impl StrataApp {
                         .child(div().w_full().min_w_0().text_size(px(12.0)).line_height(px(19.0)).text_color(t.fg).child(
                             "1. Click \"Restart Now\" below to boot into your new StrataOS 2.0 system.\n\
                              2. Unplug your USB drive or detach the Live ISO when the computer restarts.\n\
-                             3. Sign in with your new account and open StrataOS Control Center to install apps, manage Nix profiles, or adjust settings.\n\
+                             3. Sign in with your new account and open StrataOS Control Center to install apps or adjust settings.\n\
                              4. After reboot, the installation log is at /persist/var/log/strata-install.log.",
                         )),
                 )

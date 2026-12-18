@@ -310,21 +310,6 @@ impl StrataApp {
                 None
             }
         });
-        let nix_badge = self.nix_profiles.snapshot.as_ref().map(|s| {
-            let broken = s
-                .profiles
-                .iter()
-                .any(|p| p.format == crate::nix_profiles::ProfileFormat::Broken);
-            (
-                format!("{}", s.profiles.len()),
-                if broken {
-                    BadgeTone::Err
-                } else {
-                    BadgeTone::Info
-                },
-            )
-        });
-
         let nav_content: AnyElement = if self.focused_mode {
             let active_pillar_id = origin_pillar_for_page(&self.active_page).map(|p| p.id);
             let installer_active = self.active_page == "installer";
@@ -516,7 +501,6 @@ impl StrataApp {
                                 "lifecycle" => pending_badge.clone(),
                                 "packages" => pkg_count_badge.clone(),
                                 "diagnostics" => diag_badge.clone(),
-                                "nix_profiles" => nix_badge.clone(),
                                 _ => None,
                             };
                             div()

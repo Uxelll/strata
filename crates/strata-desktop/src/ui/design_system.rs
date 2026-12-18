@@ -662,43 +662,6 @@ where
         )
 }
 
-#[allow(dead_code)]
-pub fn cycle_selector<F>(
-    id: impl Into<SharedString>,
-    current: &str,
-    options: &[&str],
-    t: &DesignTokens,
-    on_pick: F,
-) -> Div
-where
-    F: Fn(String, &mut Window, &mut App) + Clone + 'static,
-{
-    let id_base: SharedString = id.into();
-    div()
-        .min_w_0()
-        .flex()
-        .flex_row()
-        .flex_wrap()
-        .gap(px(5.0))
-        .children(options.iter().enumerate().map(|(ix, &opt)| {
-            let active = opt == current;
-            let cb = on_pick.clone();
-            let val = opt.to_string();
-            btn(
-                format!("{}-opt-{}", id_base, ix),
-                opt.to_string(),
-                if active {
-                    BtnVariant::ChipActive
-                } else {
-                    BtnVariant::ChipIdle
-                },
-                false,
-                t,
-            )
-            .on_click(move |_, w, cx| cb(val.clone(), w, cx))
-        }))
-}
-
 pub fn empty_state(
     title: impl Into<SharedString>,
     detail: impl Into<SharedString>,

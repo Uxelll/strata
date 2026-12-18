@@ -1,4 +1,4 @@
-//! Workspace 11: Btrfs Snapshots & Automated Recovery Policy (`snapshots`).
+//! Btrfs Snapshots & Automated Recovery Policy (`snapshots`).
 
 use super::design_system::{
     btn, btn_click, code_pill, empty_state, eyebrow, inset_box, kv_row, list_row, number_stepper,
@@ -47,20 +47,6 @@ impl StrataApp {
             None => "/persist: unmounted".into(),
         };
 
-        let dr_pill_txt = crate::resilience::read_resilience_snapshot()
-            .map(|r| {
-                format!(
-                    "DR {}/100 · RPO {}",
-                    r.disaster_recovery.coverage_score,
-                    if r.disaster_recovery.rpo_met {
-                        "OK"
-                    } else {
-                        "GAP"
-                    }
-                )
-            })
-            .unwrap_or_else(|| "DR standby".into());
-
         let top_panel = panel(&t)
             .child(section_header(
                 "Checkpoint Management",
@@ -71,7 +57,6 @@ impl StrataApp {
                         .flex_row()
                         .flex_wrap()
                         .gap(px(6.0))
-                        .child(code_pill(dr_pill_txt, &t))
                         .child(code_pill(cap_txt, &t))
                         .child(code_pill(dir_txt.clone(), &t))
                         .into_any_element(),

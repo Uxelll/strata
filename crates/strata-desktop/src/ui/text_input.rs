@@ -241,25 +241,7 @@ impl TextInput {
         placeholder: impl Into<SharedString>,
         tokens: DesignTokens,
     ) -> Self {
-        Self {
-            focus_handle: cx.focus_handle(),
-            content: String::new(),
-            placeholder: placeholder.into(),
-            selected_range: 0..0,
-            selection_reversed: false,
-            marked_range: None,
-            last_layout: None,
-            last_bounds: None,
-            scroll_x: px(0.0),
-            multi_rows: Vec::new(),
-            multi_line_height: px(17.0),
-            is_selecting: false,
-            masked: false,
-            multiline: false,
-            mono: false,
-            height_px: 32.0,
-            tokens,
-        }
+        Self::new_with_value(cx, placeholder, String::new(), tokens)
     }
 
     pub fn new_with_value(
@@ -312,11 +294,6 @@ impl TextInput {
         s.mono = true;
         s.height_px = height_px.max(120.0);
         s
-    }
-
-    #[allow(dead_code)]
-    pub fn set_mono(&mut self, mono: bool) {
-        self.mono = mono;
     }
 
     pub fn set_tokens(&mut self, tokens: DesignTokens, cx: &mut Context<Self>) {

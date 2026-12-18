@@ -1,6 +1,6 @@
 # Round 2 Technical Design Document: Autonomous Intelligence, Self-Healing & Observability
 
-**Status:** Approved & Implemented (`feat/subsystem-expansion`)  
+> **Historical design.** The autonomous platform has been retired. See the [upgrade notes](../README.md#upgrading-an-existing-installation) for current behavior.
 **Scope:** `strata-core::intelligence`, `strata-watch` (Zero-GUI Rust Engine), `modules/intelligence.nix`, `strata-desktop` Intelligence Workspace, NixOS Checks & QEMU+KVM VM Verification
 
 ---

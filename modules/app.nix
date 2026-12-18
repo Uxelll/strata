@@ -32,9 +32,7 @@ let
       performance
       persistence
       recovery
-      selfHeal
       orchestration
-      resilience
       extraUsers
       extraPackages
       ;
@@ -58,7 +56,6 @@ let
         zramPercent
         zramMaxGiB
         btrfsAutoBalance
-        intelligence
         ;
     };
   };

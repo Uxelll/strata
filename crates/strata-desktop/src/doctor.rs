@@ -7,8 +7,7 @@ use crate::json::JsonValue;
 use crate::lock::{ensure_dir_exists, ensure_permissions};
 use crate::schema::{is_valid_user_persist_path, validate_manifest};
 use crate::state::{
-    check_builtin_ledger_conflict, evaluate_origin_posture, load_manifest, mutate_manifest,
-    PersistKind, PersistScope,
+    check_builtin_ledger_conflict, load_manifest, mutate_manifest, PersistKind, PersistScope,
 };
 use std::env;
 use std::fs;
@@ -236,22 +235,6 @@ pub fn run_diagnostics(cfg: &AppConfig, strict: bool, do_fix: bool) -> Diagnosti
                         detail: format!(
                             "{} passes Schema v2 validation",
                             cfg.manifest_path.value.display()
-                        ),
-                    });
-                    let posture = evaluate_origin_posture(&doc);
-                    checks.push(CheckItem {
-                        category: "manifest",
-                        name: "origin_posture".into(),
-                        status: if posture.edition == "origin"
-                            && posture.active_count < posture.total_count
-                        {
-                            "warn"
-                        } else {
-                            "ok"
-                        },
-                        detail: format!(
-                            "Edition '{}' · {}/{} Origin privacy & focus safeguards active",
-                            posture.edition, posture.active_count, posture.total_count
                         ),
                     });
                 }
@@ -622,9 +605,17 @@ pub fn run_diagnostics(cfg: &AppConfig, strict: bool, do_fix: bool) -> Diagnosti
         evaluate_expanded_subsystem_checks(doc, &cfg.persist_root.value, &mut checks);
     }
 
-    // 8. User Nix Profile, Store, Broken Symlink & Systemd Health Audits
-    // (audit_nix_profiles() already emits nix_daemon_socket + per-profile checks.)
-    checks.extend(crate::nix_profiles::audit_nix_profiles());
+    let daemon_ok = Path::new("/nix/var/nix/daemon-socket/socket").exists();
+    checks.push(CheckItem {
+        category: "nix",
+        name: "nix_daemon_socket".into(),
+        status: if daemon_ok { "ok" } else { "warn" },
+        detail: if daemon_ok {
+            "Nix multi-user daemon socket active at /nix/var/nix/daemon-socket/socket".into()
+        } else {
+            "Nix daemon socket not detected (running single-user or sandboxed)".into()
+        },
+    });
     for (mount_path, check_name, label) in [
         (Path::new("/nix"), "nix_store_usage", "/nix store"),
         (Path::new("/"), "root_tmpfs_usage", "Ephemeral /"),
@@ -655,7 +646,7 @@ pub fn run_diagnostics(cfg: &AppConfig, strict: bool, do_fix: bool) -> Diagnosti
             category: "storage",
             name: "broken_symlinks".into(),
             status: "ok",
-            detail: "No broken symlinks detected in flake or Nix profile directories".into(),
+            detail: "No broken symlinks detected in flake or /etc/strata directories".into(),
         });
     } else {
         checks.push(CheckItem {
@@ -1058,181 +1049,6 @@ fn evaluate_expanded_subsystem_checks(
             });
         }
     }
-
-    if let Some(snap) = crate::intelligence::read_health_snapshot() {
-        let score_ok = snap.health_score >= 80 && snap.quarantined_units.is_empty();
-        checks.push(CheckItem {
-            category: "services",
-            name: "strata_watch_health".into(),
-            status: if score_ok { "ok" } else { "warn" },
-            detail: format!(
-                "Autonomous Intelligence Score {}/100 (mode={}, workload={}, net={}, quarantined={})",
-                snap.health_score,
-                snap.self_heal_policy.mode.as_str(),
-                snap.performance.workload.as_str(),
-                snap.network.state.as_str(),
-                snap.quarantined_units.len()
-            ),
-        });
-        if snap.storage.btrfs_errors.total_errors() > 0 {
-            checks.push(CheckItem {
-                category: "storage",
-                name: "btrfs_device_errors".into(),
-                status: "fail",
-                detail: format!(
-                    "Btrfs reported {} I/O or corruption error(s) on /persist",
-                    snap.storage.btrfs_errors.total_errors()
-                ),
-            });
-        }
-        if !snap.security.integrity_findings.is_empty() {
-            checks.push(CheckItem {
-                category: "security",
-                name: "security_integrity_baseline".into(),
-                status: "fail",
-                detail: format!(
-                    "{} integrity finding(s): {}",
-                    snap.security.integrity_findings.len(),
-                    snap.security.integrity_findings[0].detail
-                ),
-            });
-        }
-    }
-
-    if let Some(audit) = crate::autonomy::read_runtime_audit() {
-        let proc_ok = audit.process_findings.is_empty();
-        checks.push(CheckItem {
-            category: "security",
-            name: "zero_trust_runtime_audit".into(),
-            status: if proc_ok && audit.security_posture_score >= 75 {
-                "ok"
-            } else {
-                "warn"
-            },
-            detail: format!(
-                "Zero-trust posture {}/100 ({} processes scanned, {} findings{})",
-                audit.security_posture_score,
-                audit.scanned_processes,
-                audit.process_findings.len(),
-                audit
-                    .dns_privacy
-                    .as_ref()
-                    .map(|d| format!(", DNS privacy {}/100", d.score))
-                    .unwrap_or_default()
-            ),
-        });
-        if audit.hardware_errors.edac_ue_count > 0 || audit.hardware_errors.edac_ce_count >= 10 {
-            checks.push(CheckItem {
-                category: "hardware",
-                name: "hardware_edac_errors".into(),
-                status: if audit.hardware_errors.edac_ue_count > 0 {
-                    "fail"
-                } else {
-                    "warn"
-                },
-                detail: format!(
-                    "EDAC reported {} uncorrected and {} corrected RAM errors across {} controller(s)",
-                    audit.hardware_errors.edac_ue_count,
-                    audit.hardware_errors.edac_ce_count,
-                    audit.hardware_errors.edac_controllers
-                ),
-            });
-        }
-    }
-
-    let queue = crate::autonomy::read_decision_queue();
-    let pending = queue.pending_count();
-    if pending > 0 {
-        checks.push(CheckItem {
-            category: "services",
-            name: "pending_autonomy_decisions".into(),
-            status: "warn",
-            detail: format!(
-                "{} autonomous decision proposal(s) awaiting operator review in Intelligence workspace",
-                pending
-            ),
-        });
-    }
-
-    if let Some(res) = crate::resilience::read_resilience_snapshot() {
-        checks.push(CheckItem {
-            category: "security",
-            name: "runtime_config_drift".into(),
-            status: if res.config_drift.unexpected_count == 0 {
-                "ok"
-            } else {
-                "warn"
-            },
-            detail: format!(
-                "Runtime drift: {} unexpected, {} expected lifecycle pending",
-                res.config_drift.unexpected_count, res.config_drift.expected_count
-            ),
-        });
-        if !res.incidents.is_empty() {
-            checks.push(CheckItem {
-                category: "security",
-                name: "security_incident_correlation".into(),
-                status: "fail",
-                detail: format!(
-                    "{} correlated security incident(s): {}",
-                    res.incidents.len(),
-                    res.incidents[0].title
-                ),
-            });
-        }
-        checks.push(CheckItem {
-            category: "hardware",
-            name: "hardware_reliability_trend".into(),
-            status: if res.hardware_reliability.degraded {
-                "warn"
-            } else {
-                "ok"
-            },
-            detail: format!(
-                "Hardware Reliability {}/100 (EDAC 24h CE delta={}, thermal excursions={})",
-                res.hardware_reliability.reliability_score,
-                res.hardware_reliability.edac_ce_delta_24h,
-                res.hardware_reliability.thermal_excursions
-            ),
-        });
-        checks.push(CheckItem {
-            category: "storage",
-            name: "disaster_recovery_readiness".into(),
-            status: if res.disaster_recovery.rpo_met && res.disaster_recovery.gaps.is_empty() {
-                "ok"
-            } else {
-                "warn"
-            },
-            detail: format!(
-                "DR Coverage {}/100 ({} verified snapshot(s), RPO met={})",
-                res.disaster_recovery.coverage_score,
-                res.disaster_recovery.verified_snapshots,
-                res.disaster_recovery.rpo_met
-            ),
-        });
-        if res.network_resilience.flapping || !res.network_resilience.degraded_interfaces.is_empty()
-        {
-            checks.push(CheckItem {
-                category: "network",
-                name: "network_resilience_flaps".into(),
-                status: "warn",
-                detail: format!(
-                    "Network transitions/1h={}, degraded ifaces={:?}",
-                    res.network_resilience.transitions_last_hour,
-                    res.network_resilience.degraded_interfaces
-                ),
-            });
-        }
-    }
-
-    if let Some(av) = crate::resilience::read_activation_verify() {
-        checks.push(CheckItem {
-            category: "services",
-            name: "post_activation_verify".into(),
-            status: if av.passed { "ok" } else { "fail" },
-            detail: av.summary,
-        });
-    }
 }
 
 pub fn scan_unpersisted_home(doc: Option<&JsonValue>) -> Vec<String> {
@@ -1437,22 +1253,7 @@ pub fn scan_broken_symlinks_in(dirs: &[&Path]) -> Vec<String> {
 }
 
 pub fn scan_broken_symlinks(cfg: &AppConfig) -> Vec<String> {
-    let prof_dir = crate::nix_profiles::resolve_profiles_dir();
-    let active_link = crate::nix_profiles::resolve_active_profile_link();
-    let etc_strata = Path::new("/etc/strata");
-    let mut broken = scan_broken_symlinks_in(&[&cfg.flake_dir.value, &prof_dir, etc_strata]);
-    if let Some(link) = active_link {
-        let is_link = fs::symlink_metadata(&link)
-            .map(|m| m.file_type().is_symlink())
-            .unwrap_or(false);
-        if is_link && fs::metadata(&link).is_err() {
-            let s = link.display().to_string();
-            if !broken.contains(&s) {
-                broken.push(s);
-            }
-        }
-    }
-    broken
+    scan_broken_symlinks_in(&[&cfg.flake_dir.value, Path::new("/etc/strata")])
 }
 
 #[cfg(test)]

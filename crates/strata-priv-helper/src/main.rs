@@ -4,8 +4,8 @@
 //! Executes strictly scoped root system operations:
 //!   - `write-manifest` (flock + SHA-256 compare-and-swap + Schema v2 validation)
 //!   - `write-secret` (mode 0600, symlink-safe, valid crypt hash only)
-//!   - `mkdir` / `chmod` / `backup-flake-lock` (strict allowlisted StrataOS paths)
-//!   - `activate-closure` / `rebuild` / `rollback` / `clean-generations` / `update-flake`
+//!   - `mkdir` / `chmod` (strict allowlisted StrataOS paths)
+//!   - `activate-closure` / `rebuild` / `rollback` / `clean-generations`
 //!   - `snapshot-create` / `snapshot-prune` / `snapshot-restore`
 //!   - `exec-install` / `exec-repair` (reads install plan JSON over stdin pipe; zero `/tmp` secrets)
 
@@ -24,9 +24,8 @@ use strata_core::installer::{
 };
 use strata_core::json::JsonValue;
 use strata_core::lock::{
-    backup_flake_lock_direct, ensure_no_symlink_components, ensure_subtree_has_no_symlinks,
-    is_root, sha256_hex, write_secret_file_direct, FileLock, FwupdRefreshSwitchGuard,
-    O_NOFOLLOW_FLAG,
+    ensure_no_symlink_components, ensure_subtree_has_no_symlinks, is_root, sha256_hex,
+    write_secret_file_direct, FileLock, FwupdRefreshSwitchGuard, O_NOFOLLOW_FLAG,
 };
 use strata_core::schema::{is_valid_username, validate_manifest};
 use strata_core::state::atomic_write_manifest_file;
@@ -644,24 +643,6 @@ pub fn handle_priv_op(op: &str, args: &[String]) -> Result<(), String> {
             f.set_permissions(fs::Permissions::from_mode(mode))
                 .map_err(|e| format!("failed to chmod {:04o} {}: {}", mode, path.display(), e))
         }
-        "backup-flake-lock" => {
-            let flags = parse_flags(args, &["--flake-dir", "--keep"], &[])?;
-            let dir_raw = flags
-                .get("--flake-dir")
-                .ok_or_else(|| "backup-flake-lock requires --flake-dir <dir>".to_string())?;
-            let flake_dir = validate_priv_flake_dir(dir_raw)?;
-            let keep: usize = match flags.get("--keep") {
-                Some(raw) => raw
-                    .parse::<usize>()
-                    .map_err(|_| format!("invalid --keep count '{}'", raw))?,
-                None => 5,
-            };
-            if !(1..=50).contains(&keep) {
-                return Err(format!("--keep must be between 1 and 50 (got {})", keep));
-            }
-            let _lock = FileLock::acquire_strict(Path::new(CANONICAL_LOCK_PATH), true)?;
-            backup_flake_lock_direct(&flake_dir, keep)
-        }
         "activate-closure" => {
             let flags = parse_flags(args, &["--store-path", "--action"], &[])?;
             let store_raw = flags
@@ -768,99 +749,6 @@ pub fn handle_priv_op(op: &str, args: &[String]) -> Result<(), String> {
                     "optimise",
                 ]);
                 run_checked_command(&mut opt_cmd, "nix store optimise")?;
-            }
-            Ok(())
-        }
-        "update-flake" => {
-            let flags = parse_flags(args, &["--flake-dir"], &["--commit", "--rebuild"])?;
-            let dir_raw = flags
-                .get("--flake-dir")
-                .ok_or_else(|| "update-flake requires --flake-dir <dir>".to_string())?;
-            let flake_dir = validate_priv_flake_dir(dir_raw)?;
-            let do_commit = flags.has("--commit");
-            let do_rebuild = flags.has("--rebuild");
-            let _lock = FileLock::acquire_strict(Path::new(CANONICAL_LOCK_PATH), true)?;
-
-            if flake_dir.join("flake.lock").exists() {
-                backup_flake_lock_direct(&flake_dir, 5)?;
-            }
-
-            let mut upd_cmd = Command::new("nix");
-            upd_cmd
-                .args([
-                    "--extra-experimental-features",
-                    "nix-command flakes",
-                    "flake",
-                    "update",
-                    "--flake",
-                ])
-                .arg(&flake_dir);
-            run_checked_command(&mut upd_cmd, "nix flake update")?;
-
-            if do_commit && flake_dir.join(".git").exists() {
-                let safe_cfg = format!("safe.directory={}", flake_dir.display());
-                let st_out = Command::new("git")
-                    .args(["-c", &safe_cfg, "-C"])
-                    .arg(&flake_dir)
-                    .args(["status", "--porcelain", "--", "flake.lock"])
-                    .output()
-                    .map_err(|e| format!("failed to inspect git status for flake.lock: {}", e))?;
-                if !st_out.status.success() {
-                    return Err(format!(
-                        "git status --porcelain -- flake.lock failed: {}",
-                        String::from_utf8_lossy(&st_out.stderr).trim()
-                    ));
-                }
-                if !st_out.stdout.is_empty() {
-                    let mut add_cmd = Command::new("git");
-                    add_cmd.args(["-c", &safe_cfg, "-C"]).arg(&flake_dir).args([
-                        "add",
-                        "--",
-                        "flake.lock",
-                    ]);
-                    run_checked_command(&mut add_cmd, "git add flake.lock")?;
-
-                    let has_name = Command::new("git")
-                        .args(["-c", &safe_cfg, "-C"])
-                        .arg(&flake_dir)
-                        .args(["config", "--get", "user.name"])
-                        .output()
-                        .map(|o| o.status.success() && !o.stdout.is_empty())
-                        .unwrap_or(false);
-                    let has_email = Command::new("git")
-                        .args(["-c", &safe_cfg, "-C"])
-                        .arg(&flake_dir)
-                        .args(["config", "--get", "user.email"])
-                        .output()
-                        .map(|o| o.status.success() && !o.stdout.is_empty())
-                        .unwrap_or(false);
-
-                    let mut commit_cmd = Command::new("git");
-                    commit_cmd.args(["-c", &safe_cfg]);
-                    if !has_name {
-                        commit_cmd.args(["-c", "user.name=StrataOS"]);
-                    }
-                    if !has_email {
-                        commit_cmd.args(["-c", "user.email=strata@localhost"]);
-                    }
-                    commit_cmd.arg("-C").arg(&flake_dir).args([
-                        "commit",
-                        "--only",
-                        "-m",
-                        "chore(flake): update flake.lock",
-                        "--",
-                        "flake.lock",
-                    ]);
-                    run_checked_command(&mut commit_cmd, "git commit flake.lock")?;
-                }
-            }
-
-            if do_rebuild {
-                let _fwupd_guard = FwupdRefreshSwitchGuard::enter_for_action("switch");
-                let flake_ref = format!("path:{}#strata", flake_dir.display());
-                let mut rb_cmd = Command::new("nixos-rebuild");
-                rb_cmd.args(["switch", "--flake", &flake_ref]);
-                run_checked_command(&mut rb_cmd, "nixos-rebuild switch")?;
             }
             Ok(())
         }
@@ -1072,6 +960,13 @@ mod tests {
 
     #[test]
     fn test_priv_op_security_boundaries() {
+        for op in ["update-flake", "backup-flake-lock"] {
+            assert_eq!(
+                handle_priv_op(op, &[]).unwrap_err(),
+                format!("unknown privileged operation '{}'", op)
+            );
+        }
+
         assert!(validate_priv_manifest_target("/persist/etc/nixos/manifest.json").is_ok());
         assert!(validate_priv_manifest_target("/etc/nixos/manifest.json").is_ok());
         assert!(validate_priv_manifest_target("/etc/shadow").is_err());

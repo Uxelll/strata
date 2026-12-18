@@ -5020,15 +5020,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "strata-watch"
-version = "2.0.0"
-dependencies = [
- "serde",
- "serde_json",
- "strata-core",
-]
-
-[[package]]
 name = "strict-num"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

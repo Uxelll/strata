@@ -18,17 +18,19 @@
 | :--- | :--- | :--- |
 | **Locked Flake Inputs (`flake.lock`)** | **`2`** (`nixpkgs`, `disko`) | Minimal supply-chain surface and deterministic lockfile maintenance |
 | **`nix flake show` IFD Status** | **100% Clean (Zero IFD)** across all checks, configs, and packages | Fast, deterministic evaluation without realizing derivations during eval |
-| **Desktop Control Center Workspaces** | **`13` Workspaces** (including first-class **Nix Profiles** & 6-Step **System Installer**) | Full transactional control over lifecycle, Nix profiles, packages, persistence, themes, displays, security, snapshots, diagnostics, setup, and installation |
+| **Control Center** | 11 workspaces | Includes the guided installer and declarative package manager. |
 | **WCAG 2.1 Verified Palettes** | **`7` Dual-Polarity** (5 Dark + 2 Daylight, AAA body text `15.41:1 – 17.06:1`) | Accessible in both dark studios and high-ambient-light environments |
 
 ---
 
 ## 3. Automated Verification Matrix (`checks/*.nix`)
 
-All 9 automated check derivations in [`checks/default.nix`](../checks/default.nix) build and pass in a hermetic Nix sandbox:
+The verification matrix in [checks/default.nix](../checks/default.nix) defines 11 checks.
 
 | Check Attribute (`.#checks.x86_64-linux.<name>`) | Source File | What It Verifies |
 | :--- | :--- | :--- |
+| `origin` | [checks/origin.nix](../checks/origin.nix) | Network defaults, overrides and legacy manifest compatibility |
+| `orchestration` | [checks/orchestration.nix](../checks/orchestration.nix) | Passive resource limits for maintenance and user sessions |
 | `stateless` | [`checks/stateless.nix`](../checks/stateless.nix) | Ephemeral `tmpfs` `/`, `/sysroot/var/lib/nixos` initrd mount, `/etc/machine-id` bind mount, multi-user homes (`alice` + `bob`), `minimal`/`workstation`/`developer` presets, and feature-aware persistence (`/var/lib/libvirt`, `tailscale`, `usbguard`, `boltd`, `colord`). |
 | `storage` | [`checks/storage.nix`](../checks/storage.nix) | Disko GPT layout, 1G ESP (`umask=0077`), LUKS2 (`cryptstrata`, `allowDiscards`), Btrfs subvolumes, Zram swap, `smartd`, TPM 2.0 initrd LUKS2 unlock, and configurable `strata-persist-snapshot` schedule/retention/space guard. |
 | `performance` | [`checks/performance.nix`](../checks/performance.nix) | Profile-driven `sched_ext` via `services.scx-loader`, `nix-daemon` cgroup isolation, GameMode (`enableRenice` yielding to `scx`), `thermald`, `irqbalance`, `ananicy-cpp`, configurable PSI `systemd-oomd`, and adaptive power scripts. |

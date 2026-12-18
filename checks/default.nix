@@ -18,9 +18,7 @@ in
   security = import ./security.nix { inherit lib strataLib pkgs; };
   desktop = import ./desktop.nix { inherit lib strataLib pkgs; };
   design-system = import ./design-system.nix { inherit lib strataLib pkgs; };
-  intelligence = import ./intelligence.nix { inherit lib strataLib pkgs; };
   orchestration = import ./orchestration.nix { inherit lib strataLib pkgs; };
-  resilience = import ./resilience.nix { inherit lib strataLib pkgs; };
   matrix = import ./matrix.nix { inherit lib strataLib pkgs; };
   app = import ./app.nix { inherit pkgs; diskoPkg = disko.packages.${pkgs.stdenv.hostPlatform.system}.disko; };
 }

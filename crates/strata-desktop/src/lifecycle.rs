@@ -1,14 +1,14 @@
 //! System Lifecycle Engine: Status, Manifest Diff, Single-Build Closure Preview & Activation,
-//! Flake Input Updates, Generations & Rollback, Garbage Collection, and Persistent Passwords.
+//! Flake Input Status, Generations & Rollback, Garbage Collection, and Persistent Passwords.
 
 use crate::config::{AppConfig, Origin};
 use crate::contract::reserved_usernames;
 use crate::installer::hash_password;
 use crate::json::JsonValue;
 use crate::lock::{
-    backup_flake_lock_direct, format_unix_timestamp_utc, is_permission_denied, is_root,
-    is_writable_path, priv_helper_command, privileged_command, run_priv_op, sha256_hex,
-    write_private_file_atomic, write_secret_file_direct, FileLock, FwupdRefreshSwitchGuard,
+    format_unix_timestamp_utc, is_permission_denied, is_root, priv_helper_command,
+    privileged_command, run_priv_op, sha256_hex, write_private_file_atomic,
+    write_secret_file_direct, FileLock, FwupdRefreshSwitchGuard,
 };
 use crate::schema::{is_valid_username, normalize_to_v2, validate_manifest};
 use crate::snapshot::list_snapshots;
@@ -109,22 +109,6 @@ pub struct FlakeInputStatus {
     pub short_rev: String,
     pub last_modified: u64,
     pub age_days: u64,
-}
-
-#[derive(Clone, Debug)]
-pub struct FlakeInputChange {
-    pub name: String,
-    pub before_rev: String,
-    pub after_rev: String,
-}
-
-#[derive(Clone, Debug)]
-pub struct FlakeUpdateReport {
-    pub changes: Vec<FlakeInputChange>,
-    pub committed: bool,
-    pub rebuilt: bool,
-    pub dry_run: bool,
-    pub summary: String,
 }
 
 #[derive(Clone, Debug)]
@@ -318,10 +302,6 @@ pub(crate) fn canonicalize_manifest_for_diff(doc: &JsonValue) -> JsonValue {
         JsonValue::Bool(printing_feat || scanning_feat),
     );
     base.set_path(
-        &["network", "macRandomization"],
-        JsonValue::Bool(profile == "laptop" || profile == "powersave"),
-    );
-    base.set_path(
         &["performance", "tuning"],
         JsonValue::Bool(profile != "powersave"),
     );
@@ -340,10 +320,6 @@ pub(crate) fn canonicalize_manifest_for_diff(doc: &JsonValue) -> JsonValue {
     base.set_path(
         &["performance", "irqbalance"],
         JsonValue::Bool(profile == "workstation" || profile == "server"),
-    );
-    base.set_path(
-        &["performance", "adaptive"],
-        JsonValue::Bool(profile == "laptop" || profile == "workstation"),
     );
     deep_merge_json(&mut base, &normalized);
 
@@ -1450,210 +1426,6 @@ pub fn check_flake_inputs(cfg: &AppConfig) -> Result<Vec<FlakeInputStatus>, Stri
     Ok(inputs)
 }
 
-pub fn update_flake_lock(
-    cfg: &AppConfig,
-    do_commit: bool,
-    do_rebuild: bool,
-    on_progress: &mut dyn FnMut(ProgressEvent),
-) -> Result<FlakeUpdateReport, String> {
-    if cfg.dry_run.value {
-        on_progress(ProgressEvent {
-            percent: 100,
-            phase: "Simulation".into(),
-            detail: "Simulated flake.lock update".into(),
-            log_line: Some(format!(
-                "[Simulation Mode] Would update flake inputs in {} (commit={}, rebuild={})",
-                cfg.flake_dir.value.display(),
-                do_commit,
-                do_rebuild
-            )),
-        });
-        return Ok(FlakeUpdateReport {
-            changes: Vec::new(),
-            committed: false,
-            rebuilt: false,
-            dry_run: true,
-            summary: "[Simulation Mode] Flake update simulated.".into(),
-        });
-    }
-
-    let lock_path = cfg.flake_dir.value.join("flake.lock");
-    let before_raw = fs::read_to_string(&lock_path).unwrap_or_default();
-    let needs_priv = !is_root() && !is_writable_path(&cfg.flake_dir.value);
-
-    let (committed, rebuilt) = if needs_priv && is_canonical_flake_dir(&cfg.flake_dir.value) {
-        let dir_str = cfg.flake_dir.value.display().to_string();
-        let before_head = if do_commit {
-            Command::new("git")
-                .arg("-C")
-                .arg(&cfg.flake_dir.value)
-                .args(["rev-parse", "HEAD"])
-                .output()
-                .ok()
-                .filter(|o| o.status.success())
-                .map(|o| o.stdout)
-        } else {
-            None
-        };
-
-        let mut args = vec!["--flake-dir", dir_str.as_str()];
-        if do_commit {
-            args.push("--commit");
-        }
-        if do_rebuild {
-            args.push("--rebuild");
-        }
-        let mut cmd = priv_helper_command(false, "update-flake", &args)?;
-        run_streaming_command(&mut cmd, "Flake Update", 10, 100, on_progress)
-            .map_err(|(err, _)| err)?;
-
-        let committed_flag = if do_commit {
-            let after_head = Command::new("git")
-                .arg("-C")
-                .arg(&cfg.flake_dir.value)
-                .args(["rev-parse", "HEAD"])
-                .output()
-                .ok()
-                .filter(|o| o.status.success())
-                .map(|o| o.stdout);
-            matches!((before_head, after_head), (Some(b), Some(a)) if b != a)
-        } else {
-            false
-        };
-        if do_rebuild {
-            record_activation_success(cfg, "switch");
-        }
-        (committed_flag, do_rebuild)
-    } else {
-        if needs_priv {
-            return Err(format!(
-                "Flake directory '{}' is not writable and is outside canonical system flake paths (/persist/etc/nixos, /etc/nixos); fix permissions or point STRATA_FLAKE_DIR to a writable checkout.",
-                cfg.flake_dir.value.display()
-            ));
-        }
-
-        let _lock = FileLock::acquire(&cfg.lock_file.value, true)?;
-        if lock_path.exists() {
-            backup_flake_lock_direct(&cfg.flake_dir.value, 5)?;
-        }
-
-        let mut cmd = Command::new("nix");
-        cmd.args([
-            "--extra-experimental-features",
-            "nix-command flakes",
-            "flake",
-            "update",
-            "--flake",
-        ])
-        .arg(&cfg.flake_dir.value);
-        run_streaming_command(&mut cmd, "Flake Update", 10, 75, on_progress)
-            .map_err(|(err, _)| err)?;
-
-        let mut committed_flag = false;
-        if do_commit {
-            let add_ok = Command::new("git")
-                .arg("-C")
-                .arg(&cfg.flake_dir.value)
-                .args(["add", "--", "flake.lock"])
-                .status()
-                .map(|s| s.success())
-                .unwrap_or(false);
-            let commit_ok = if add_ok {
-                Command::new("git")
-                    .arg("-C")
-                    .arg(&cfg.flake_dir.value)
-                    .args([
-                        "commit",
-                        "--only",
-                        "-m",
-                        "chore(flake): update flake.lock",
-                        "--",
-                        "flake.lock",
-                    ])
-                    .status()
-                    .map(|s| s.success())
-                    .unwrap_or(false)
-            } else {
-                false
-            };
-            committed_flag = commit_ok;
-        }
-
-        drop(_lock);
-
-        let mut rebuilt_flag = false;
-        if do_rebuild {
-            rebuild_direct(cfg, false, on_progress)?;
-            rebuilt_flag = true;
-        }
-        (committed_flag, rebuilt_flag)
-    };
-
-    let after_raw = fs::read_to_string(&lock_path).unwrap_or_default();
-    let changes = compute_lock_diff(&before_raw, &after_raw);
-
-    let summary = if changes.is_empty() {
-        "All flake inputs are already up-to-date.".to_string()
-    } else {
-        format!(
-            "Updated {} flake input(s): {}",
-            changes.len(),
-            changes
-                .iter()
-                .map(|c| format!("{} ({} -> {})", c.name, c.before_rev, c.after_rev))
-                .collect::<Vec<_>>()
-                .join(", ")
-        )
-    };
-
-    Ok(FlakeUpdateReport {
-        changes,
-        committed,
-        rebuilt,
-        dry_run: false,
-        summary,
-    })
-}
-
-fn compute_lock_diff(before: &str, after: &str) -> Vec<FlakeInputChange> {
-    let mut out = Vec::new();
-    let Ok(b_json) = JsonValue::parse(before) else {
-        return out;
-    };
-    let Ok(a_json) = JsonValue::parse(after) else {
-        return out;
-    };
-    let Some(b_nodes) = b_json.get("nodes").and_then(|v| v.as_object()) else {
-        return out;
-    };
-    let Some(a_nodes) = a_json.get("nodes").and_then(|v| v.as_object()) else {
-        return out;
-    };
-
-    for (name, a_node) in a_nodes {
-        if name == "root" {
-            continue;
-        }
-        let a_rev = a_node
-            .get_path(&["locked", "rev"])
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
-        let b_rev = b_nodes
-            .iter()
-            .find(|(k, _)| k == name)
-            .and_then(|(_, v)| v.get_path(&["locked", "rev"]).and_then(|r| r.as_str()))
-            .unwrap_or("");
-        if a_rev != b_rev && !a_rev.is_empty() {
-            out.push(FlakeInputChange {
-                name: name.clone(),
-                before_rev: b_rev.chars().take(9).collect(),
-                after_rev: a_rev.chars().take(9).collect(),
-            });
-        }
-    }
-    out
-}
-
 pub fn parse_generation_nixos_label(store_path: &str) -> String {
     let base = Path::new(store_path)
         .file_name()
@@ -2232,6 +2004,23 @@ mod tests {
     }
 
     #[test]
+    fn test_retired_policies_do_not_create_pending_changes() {
+        let current = default_manifest_template();
+        let mut old = current.clone();
+        old.set_path(&["selfHeal", "enable"], JsonValue::Bool(true));
+        old.set_path(&["resilience", "enable"], JsonValue::Bool(true));
+        old.set_path(&["security", "runtimeAudit"], JsonValue::Bool(true));
+        old.set_path(
+            &["orchestration", "deferMaintenancePsiLimit"],
+            JsonValue::Number(12.0),
+        );
+        let baseline = canonicalize_manifest_for_diff(&current);
+        assert_eq!(canonicalize_manifest_for_diff(&old), baseline);
+        old.set("hostname", JsonValue::String("changed-host".into()));
+        assert_ne!(canonicalize_manifest_for_diff(&old), baseline);
+    }
+
+    #[test]
     fn test_canonicalize_manifest_for_diff_matches_expanded_profile_defaults() {
         // A sparse laptop manifest omitting profile-derived defaults must NOT show false drift
         // against the fully-materialized activated-manifest.json produced by modules/options.nix.
@@ -2252,7 +2041,7 @@ mod tests {
         activated_laptop.set_path(&["hardware", "sensors"], JsonValue::Bool(true));
         activated_laptop.set_path(&["security", "apparmor"], JsonValue::Bool(true));
         activated_laptop.set_path(&["network", "mdns"], JsonValue::Bool(true));
-        activated_laptop.set_path(&["network", "macRandomization"], JsonValue::Bool(true));
+        activated_laptop.set_path(&["network", "macRandomization"], JsonValue::Bool(false));
         activated_laptop.set_path(&["performance", "thermald"], JsonValue::Bool(true));
         activated_laptop.set_path(
             &["performance", "nixDaemonIsolation"],

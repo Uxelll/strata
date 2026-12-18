@@ -49,8 +49,7 @@
     "tmpfsTmpSize": "25%",
     "zramPercent": 100,
     "zramMaxGiB": 8,
-    "btrfsAutoBalance": true,
-    "intelligence": false
+    "btrfsAutoBalance": true
   },
   "security": {
     "hardening": "standard",
@@ -61,8 +60,6 @@
     "usbGuard": false,
     "fido2": false,
     "auditd": false,
-    "integrityMonitor": false,
-    "runtimeAudit": false,
     "ssh": {
       "enable": false,
       "port": 22,
@@ -85,14 +82,13 @@
     "wifiPowerSave": null,
     "tcpBbr": true,
     "tcpMtuProbing": true,
-    "dns": "quad9",
-    "dnsOverTls": "strict",
-    "dnssec": "strict",
+    "dns": "system",
+    "dnsOverTls": "opportunistic",
+    "dnssec": "allow-downgrade",
     "mdns": false,
-    "macRandomization": true,
+    "macRandomization": false,
     "tailscale": false,
-    "nts": true,
-    "watchdog": false,
+    "nts": false,
     "sqm": {
       "enable": false,
       "uploadMbit": 50,
@@ -120,9 +116,7 @@
     "gamemode": false,
     "thermald": false,
     "irqbalance": false,
-    "oomdMemoryPressureLimit": 80,
-    "adaptive": false,
-    "thermalGuardC": 85
+    "oomdMemoryPressureLimit": 80
   },
   "persistence": {
     "preset": "minimal",
@@ -141,32 +135,12 @@
     "preRebuildSnapshot": true,
     "bootHealthCheck": true
   },
-  "selfHeal": {
-    "enable": false,
-    "mode": "observe",
-    "intervalSecs": 60,
-    "cooldownSecs": 300,
-    "maxRetriesPerHour": 3
-  },
   "orchestration": {
     "enable": true,
     "backgroundCpuWeight": 25,
     "backgroundIoWeight": 25,
     "backgroundMemoryHighPct": 40,
-    "interactiveMemoryLowPct": 20,
-    "deferMaintenanceOnBattery": true,
-    "deferMaintenancePsiLimit": 15
-  },
-  "resilience": {
-    "enable": false,
-    "configDriftCheck": true,
-    "incidentCorrelation": true,
-    "hardwareTrends": true,
-    "postActivationVerify": true,
-    "maxRpoHours": 36,
-    "minVerifiedSnapshots": 1,
-    "networkFlapThreshold": 3,
-    "offHostTarget": null
+    "interactiveMemoryLowPct": 20
   },
   "extraUsers": [],
   "extraPackages": []

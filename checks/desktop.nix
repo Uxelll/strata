@@ -89,6 +89,8 @@ let
     (builtins.elem pkgs.pipewire.jack deskCfg.environment.systemPackages)
     (deskCfg.environment.sessionVariables.MESA_SHADER_CACHE_MAX_SIZE == "6G")
     (deskCfg.systemd.services ? strata-shader-cache-prune)
+    (!(deskCfg.systemd.timers ? strata-shader-cache-prune))
+    (!deskCfg.nix.gc.automatic)
 
     # 5. Activated generation manifest snapshot exported without internal/derived fields
     (activatedText != null)

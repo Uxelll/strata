@@ -1,35 +1,23 @@
-//! Workspace 7: Profiles, Subsystem Features & Performance Engine (`profiles`).
+//! Profiles & Subsystem Features (`profiles`).
 
 use super::design_system::{
-    badge, btn, callout, code_pill, empty_state, kv_row, list_row, metric_tile, number_stepper,
-    page_header, panel, panel_active, section_header, split_two_col, toggle_switch, BadgeTone,
-    BtnVariant,
+    badge, btn, callout, code_pill, empty_state, list_row, metric_tile, page_header, panel,
+    panel_active, section_header, toggle_switch, BadgeTone, BtnVariant,
 };
 use super::state::{ConfirmAction, ModalState, PathTarget};
 use super::StrataApp;
-use crate::contract::schedulers;
 use crate::hardware::{detect_battery, detect_live_gpus};
 use crate::lifecycle::{get_manifest_diff, PendingState};
 use crate::schema::validate_manifest;
 use crate::state::{
-    compare_profiles, extract_setup_spec, list_features, list_profiles, load_or_default_manifest,
-    profile_detail_for, set_feature, set_profile, update_performance_policy, PerformanceTuningSpec,
+    extract_setup_spec, list_features, list_profiles, load_or_default_manifest, profile_detail_for,
+    set_feature, set_profile,
 };
 use gpui::{div, prelude::*, px, AnyElement, Context, Window};
 use std::path::Path;
 
 impl StrataApp {
     pub(super) fn refresh_profiles_state(&mut self, cx: &mut Context<Self>) {
-        let doc = self.cached_doc();
-        let spec = extract_setup_spec(&doc);
-        self.profiles.perf_tuning = spec.perf_tuning;
-        self.profiles.perf_scheduler = spec.perf_scheduler;
-        self.profiles.perf_shader_gib = spec.shader_cache_max_gib;
-        self.profiles.perf_nix_iso = spec.nix_daemon_isolation;
-        self.profiles.perf_gamemode = spec.gamemode;
-        self.profiles.perf_thermald = spec.thermald;
-        self.profiles.perf_irq = spec.irqbalance;
-        self.profiles.perf_oomd_pct = spec.oomd_memory_pressure_limit;
         self.profiles.has_battery = detect_battery();
         self.profiles.has_kvm = Path::new("/dev/kvm").exists();
         cx.notify();
@@ -352,19 +340,6 @@ impl StrataApp {
                                         .gap(px(8.0))
                                         .child(
                                             btn(
-                                                format!("pr-cmp-{}", pid),
-                                                "Compare",
-                                                BtnVariant::Secondary,
-                                                false,
-                                                &t,
-                                            )
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.profiles.compare_target = Some(pid.into());
-                                                cx.notify();
-                                            })),
-                                        )
-                                        .child(
-                                            btn(
                                                 format!("pr-sel-{}", pid),
                                                 "Select",
                                                 BtnVariant::Tonal,
@@ -396,101 +371,6 @@ impl StrataApp {
                             })
                     })),
             );
-
-        // Compare Panel (if selected and different from active profile)
-        let compare_panel = self
-            .profiles
-            .compare_target
-            .clone()
-            .filter(|tgt| tgt != &spec.profile)
-            .map(|target_id| {
-                let cmp_items = compare_profiles(&doc, &target_id);
-                let tid_apply = target_id.clone();
-                panel(&t)
-                    .child(section_header(
-                        format!("Profile Comparison: {} → {}", spec.profile, target_id),
-                        Some("Effective NixOS defaults comparison before switching"),
-                        Some(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .gap(px(8.0))
-                                .child(
-                                    btn(
-                                        "pr-cmp-apply",
-                                        format!("Apply '{}' Profile", target_id),
-                                        BtnVariant::Primary,
-                                        false,
-                                        &t,
-                                    )
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        if tid_apply == "server" {
-                                            this.open_confirm(
-                                                "Switch to Headless Server Profile",
-                                                "Switching to 'server' disables KDE Plasma 6 desktop packages and display manager on next rebuild. Continue?",
-                                                None,
-                                                "Switch to Server",
-                                                true,
-                                                ConfirmAction::SwitchToServerProfile,
-                                                cx,
-                                            );
-                                        } else {
-                                            let cfg = this.cfg.clone();
-                                            let t2 = tid_apply.clone();
-                                            this.run_save(None, move || set_profile(&cfg, &t2), cx);
-                                        }
-                                    })),
-                                )
-                                .child(
-                                    btn("pr-cmp-close", "Close", BtnVariant::Secondary, false, &t)
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.profiles.compare_target = None;
-                                            cx.notify();
-                                        })),
-                                )
-                                .into_any_element(),
-                        ),
-                        &t,
-                    ))
-                    .children(cmp_items.into_iter().map(|item| {
-                        list_row(&t)
-                            .when(item.changed, |d| {
-                                d.bg(t.warn_bg).border_color(t.warn_border)
-                            })
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .flex()
-                                    .flex_row()
-                                    .flex_wrap()
-                                    .items_center()
-                                    .gap(px(10.0))
-                                    .child(
-                                        div()
-                                            .w(px(170.0))
-                                            .flex_shrink_0()
-                                            .text_size(px(12.0))
-                                            .font_weight(gpui::FontWeight::BOLD)
-                                            .text_color(t.fg)
-                                            .child(item.setting),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w(px(100.0))
-                                            .text_size(px(12.0))
-                                            .text_color(t.fg_muted)
-                                            .child(item.current),
-                                    )
-                                    .child(div().flex_shrink_0().text_size(px(12.0)).text_color(t.fg_muted).child("→"))
-                                    .child(div().flex_1().min_w(px(100.0)).text_size(px(12.0)).text_color(t.fg).child(item.target)),
-                            )
-                            .when(item.changed, |d| {
-                                d.child(badge("CHANGED", BadgeTone::Warn, &t))
-                            })
-                    }))
-            });
 
         // Subsystem Features Filter + List
         let q = self
@@ -679,242 +559,6 @@ impl StrataApp {
             .child(filter_chips)
             .child(feat_body);
 
-        // Performance Engine Panel
-        let sched_sel = div()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .gap(px(5.0))
-            .children(schedulers().iter().map(|&sc| {
-                let active = self.profiles.perf_scheduler == sc;
-                let sv = sc.to_string();
-                btn(
-                    format!("pr-sc-{}", sc),
-                    sc,
-                    if active {
-                        BtnVariant::ChipActive
-                    } else {
-                        BtnVariant::ChipIdle
-                    },
-                    false,
-                    &t,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.profiles.perf_scheduler = sv.clone();
-                    cx.notify();
-                }))
-            }))
-            .into_any_element();
-
-        let perf_panel = panel(&t)
-            .child(section_header(
-                "Performance Engine",
-                Some("sched_ext BPF scheduler, cgroup isolation, OOMD PSI & shader cache limits"),
-                Some(
-                    btn(
-                        "pr-save-perf",
-                        "Save Tuning",
-                        BtnVariant::Primary,
-                        false,
-                        &t,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        let cfg = this.cfg.clone();
-                        let spec = PerformanceTuningSpec {
-                            tuning: this.profiles.perf_tuning,
-                            scheduler: this.profiles.perf_scheduler.clone(),
-                            shader_cache_max_gib: this.profiles.perf_shader_gib,
-                            nix_daemon_isolation: this.profiles.perf_nix_iso,
-                            gamemode: this.profiles.perf_gamemode,
-                            thermald: this.profiles.perf_thermald,
-                            irqbalance: this.profiles.perf_irq,
-                            oomd_memory_pressure_limit: this.profiles.perf_oomd_pct,
-                        };
-                        this.run_save(None, move || update_performance_policy(&cfg, &spec), cx);
-                    }))
-                    .into_any_element(),
-                ),
-                &t,
-            ))
-            .child(kv_row(
-                "Performance Tuning",
-                toggle_switch(
-                    "pr-ptun",
-                    self.profiles.perf_tuning,
-                    &t,
-                    cx.listener(|this, _, _, cx| {
-                        this.profiles.perf_tuning = !this.profiles.perf_tuning;
-                        cx.notify();
-                    }),
-                )
-                .into_any_element(),
-                &t,
-            ))
-            .child(kv_row("sched_ext Scheduler", sched_sel, &t))
-            .child(kv_row(
-                "Shader Cache Max (GiB)",
-                number_stepper(
-                    "pr-sh",
-                    self.profiles.perf_shader_gib,
-                    "GiB",
-                    &t,
-                    cx.listener(|this, _, _, cx| {
-                        this.profiles.perf_shader_gib = (this.profiles.perf_shader_gib - 1).max(1);
-                        cx.notify();
-                    }),
-                    cx.listener(|this, _, _, cx| {
-                        this.profiles.perf_shader_gib = (this.profiles.perf_shader_gib + 1).min(64);
-                        cx.notify();
-                    }),
-                )
-                .into_any_element(),
-                &t,
-            ))
-            .child(kv_row(
-                "Nix Daemon Cgroup Isolation",
-                toggle_switch(
-                    "pr-pnix",
-                    self.profiles.perf_nix_iso,
-                    &t,
-                    cx.listener(|this, _, _, cx| {
-                        this.profiles.perf_nix_iso = !this.profiles.perf_nix_iso;
-                        cx.notify();
-                    }),
-                )
-                .into_any_element(),
-                &t,
-            ))
-            .child(kv_row(
-                "Feral GameMode",
-                toggle_switch(
-                    "pr-pgm",
-                    self.profiles.perf_gamemode,
-                    &t,
-                    cx.listener(|this, _, _, cx| {
-                        this.profiles.perf_gamemode = !this.profiles.perf_gamemode;
-                        cx.notify();
-                    }),
-                )
-                .into_any_element(),
-                &t,
-            ))
-            .child(kv_row(
-                "Intel Thermald",
-                toggle_switch(
-                    "pr-pth",
-                    self.profiles.perf_thermald,
-                    &t,
-                    cx.listener(|this, _, _, cx| {
-                        this.profiles.perf_thermald = !this.profiles.perf_thermald;
-                        cx.notify();
-                    }),
-                )
-                .into_any_element(),
-                &t,
-            ))
-            .child(kv_row(
-                "IRQ Balance",
-                toggle_switch(
-                    "pr-pirq",
-                    self.profiles.perf_irq,
-                    &t,
-                    cx.listener(|this, _, _, cx| {
-                        this.profiles.perf_irq = !this.profiles.perf_irq;
-                        cx.notify();
-                    }),
-                )
-                .into_any_element(),
-                &t,
-            ))
-            .child(kv_row(
-                "OOMD PSI Pressure Limit (%)",
-                number_stepper(
-                    "pr-poomd",
-                    self.profiles.perf_oomd_pct,
-                    "%",
-                    &t,
-                    cx.listener(|this, _, _, cx| {
-                        this.profiles.perf_oomd_pct = (this.profiles.perf_oomd_pct - 5).max(50);
-                        cx.notify();
-                    }),
-                    cx.listener(|this, _, _, cx| {
-                        this.profiles.perf_oomd_pct = (this.profiles.perf_oomd_pct + 5).min(95);
-                        cx.notify();
-                    }),
-                )
-                .into_any_element(),
-                &t,
-            ));
-
-        // History Section
-        let mut hist_panel = panel(&t).child(section_header(
-            "Profile & Feature Change History",
-            Some("Recent profile switches, feature toggles, and tuning updates"),
-            Some(
-                btn(
-                    "pr-hist-tog",
-                    if self.profiles.show_history {
-                        "Hide"
-                    } else {
-                        "Show"
-                    },
-                    BtnVariant::Tonal,
-                    false,
-                    &t,
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.profiles.show_history = !this.profiles.show_history;
-                    cx.notify();
-                }))
-                .into_any_element(),
-            ),
-            &t,
-        ));
-        if self.profiles.show_history {
-            let recs = self.cached_history_for_categories(&["profiles", "features"], 10);
-            if recs.is_empty() {
-                hist_panel = hist_panel.child(
-                    div()
-                        .text_size(px(12.0))
-                        .text_color(t.fg_muted)
-                        .child("No profile or feature changes recorded yet."),
-                );
-            } else {
-                hist_panel = hist_panel.children(recs.into_iter().map(|r| {
-                    list_row(&t).child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_row()
-                            .flex_wrap()
-                            .items_center()
-                            .gap(px(8.0))
-                            .child(badge(
-                                if r.ok { "OK" } else { "ERR" },
-                                if r.ok { BadgeTone::Ok } else { BadgeTone::Err },
-                                &t,
-                            ))
-                            .child(
-                                div()
-                                    .flex_shrink_0()
-                                    .text_size(px(11.0))
-                                    .text_color(t.fg_muted)
-                                    .child(r.timestamp_utc),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w(px(180.0))
-                                    .text_size(px(12.0))
-                                    .text_color(t.fg)
-                                    .child(r.summary),
-                            ),
-                    )
-                }));
-            }
-        }
-
         div()
             .w_full()
             .flex()
@@ -922,7 +566,7 @@ impl StrataApp {
             .gap(px(16.0))
             .child(page_header(
                 "Profiles & Subsystem Features",
-                "Compare hardware role profiles, inspect feature dependencies & persisted state, export presets, and tune sched_ext.",
+                "Select a profile, inspect feature dependencies and export presets. Adjust performance in Configuration.",
                 Some(hdr_actions),
                 &t,
             ))
@@ -931,9 +575,7 @@ impl StrataApp {
                 callout(BadgeTone::Warn, "ADVISORY", adv, None, &t)
             }))
             .child(prof_panel)
-            .children(compare_panel)
-            .child(split_two_col(feat_panel.into_any_element(), perf_panel.into_any_element()))
-            .child(hist_panel)
+            .child(feat_panel)
             .into_any_element()
     }
 }

@@ -2,14 +2,12 @@
 //! and Native File-Portal Prompts for `StrataApp`.
 
 use crate::installer::run_preflight;
-use crate::nix_profiles::collect_nix_profiles_snapshot;
 use crate::packages::{search_nixpkgs, verify_declared_packages};
 use crate::state::{
     export_manifest_to_file, export_packages_to_file, export_profile_bundle_to_file,
     import_manifest_from_file, import_packages_from_file, import_profile_bundle_from_file,
     list_packages, load_or_default_manifest, SaveOutcome, StateError,
 };
-use crate::telemetry::collect_overview_telemetry;
 use gpui::{AppContext, Context, Entity, PathPromptOptions};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -31,6 +29,26 @@ impl WorkerTx {
 }
 
 impl StrataApp {
+    pub(super) fn run_with_progress<F>(&mut self, title: &str, task: F, cx: &mut Context<Self>)
+    where
+        F: FnOnce(&mut dyn FnMut(crate::ProgressEvent)) -> Result<String, String> + Send + 'static,
+    {
+        self.spawn_worker(
+            title,
+            move |tx| {
+                let result = task(&mut |event| {
+                    let _ = tx.send(WorkerMsg::Progress(event));
+                });
+                let (ok, summary) = match result {
+                    Ok(message) => (true, message),
+                    Err(error) => (false, error),
+                };
+                let _ = tx.send(WorkerMsg::Finished { ok, summary });
+            },
+            cx,
+        );
+    }
+
     pub fn run_save<F>(
         &mut self,
         clear_target: Option<Entity<TextInput>>,
@@ -39,21 +57,10 @@ impl StrataApp {
     ) where
         F: FnOnce() -> Result<SaveOutcome, StateError> + Send + 'static,
     {
-        let origin_page = self.active_page.clone();
-        let dry_run = self.cfg.dry_run.value;
         self.run_bg(
             op,
             move |this, res, cx| match res {
                 Ok(out) => {
-                    let cat = Self::infer_history_category(&origin_page, &out.message);
-                    crate::history::record_operation(
-                        cat,
-                        "save",
-                        &origin_page,
-                        true,
-                        out.dry_run,
-                        &out.message,
-                    );
                     if let Some(ent) = clear_target {
                         ent.update(cx, |i, cx| i.clear(cx));
                     }
@@ -65,15 +72,6 @@ impl StrataApp {
                 }
                 Err(e) => {
                     let msg = e.to_string();
-                    let cat = Self::infer_history_category(&origin_page, &msg);
-                    crate::history::record_operation(
-                        cat,
-                        "save",
-                        &origin_page,
-                        false,
-                        dry_run,
-                        &msg,
-                    );
                     this.set_status(false, msg, cx);
                 }
             },
@@ -91,23 +89,11 @@ impl StrataApp {
     ) where
         F: FnOnce() -> Result<String, String> + Send + 'static,
     {
-        let origin_page = self.active_page.clone();
-        let action_lbl = status_label.to_string();
-        let dry_run = self.cfg.dry_run.value;
         self.set_status(true, status_label, cx);
         self.run_bg(
             op,
             move |this, res, cx| match res {
                 Ok(msg) => {
-                    let cat = Self::infer_history_category(&origin_page, &msg);
-                    crate::history::record_operation(
-                        cat,
-                        &action_lbl,
-                        &origin_page,
-                        true,
-                        dry_run,
-                        &msg,
-                    );
                     if let Some(pal) = apply_palette {
                         this.update_tokens(&pal, cx);
                     }
@@ -116,24 +102,10 @@ impl StrataApp {
                         this.refresh_shell_snapshot(cx);
                         let p = this.active_page.clone();
                         this.refresh_page_state(&p, true, cx);
-                    } else if let Some(ref mut sh) = this.cached_shell {
-                        sh.history = crate::history::load_history(120);
                     }
                     this.set_status(true, msg, cx);
                 }
                 Err(e) => {
-                    let cat = Self::infer_history_category(&origin_page, &e);
-                    crate::history::record_operation(
-                        cat,
-                        &action_lbl,
-                        &origin_page,
-                        false,
-                        dry_run,
-                        &e,
-                    );
-                    if let Some(ref mut sh) = this.cached_shell {
-                        sh.history = crate::history::load_history(120);
-                    }
                     this.set_status(false, e, cx);
                 }
             },
@@ -154,24 +126,6 @@ impl StrataApp {
             });
         })
         .detach();
-    }
-
-    pub fn trigger_async_overview_telemetry(&mut self, cx: &mut Context<Self>) {
-        if self.overview.telemetry_loading {
-            return;
-        }
-        self.overview.telemetry_loading = true;
-        let cfg = self.cfg.clone();
-        cx.notify();
-        self.run_bg(
-            move || collect_overview_telemetry(&cfg),
-            |this, tel, cx| {
-                this.overview.telemetry = Some(tel);
-                this.overview.telemetry_loading = false;
-                cx.notify();
-            },
-            cx,
-        );
     }
 
     pub fn trigger_async_diagnostics(
@@ -207,57 +161,13 @@ impl StrataApp {
                     this.refresh_shell_snapshot(cx);
                 }
                 if let Some(m) = done_msg {
-                    if refresh_after {
-                        crate::history::record_operation(
-                            "diagnostics",
-                            "auto-fix",
-                            "diagnostics",
-                            report.fail_count == 0,
-                            this.cfg.dry_run.value,
-                            &m,
-                        );
-                    }
                     this.set_status(true, m, cx);
                 } else {
                     let msg = format!(
                         "Diagnostics complete: {} ok · {} warn · {} fail",
                         report.ok_count, report.warn_count, report.fail_count
                     );
-                    if refresh_after {
-                        crate::history::record_operation(
-                            "diagnostics",
-                            "auto-fix",
-                            "diagnostics",
-                            report.fail_count == 0,
-                            this.cfg.dry_run.value,
-                            &msg,
-                        );
-                    }
                     this.set_status(report.fail_count == 0, msg, cx);
-                }
-            },
-            cx,
-        );
-    }
-
-    pub fn trigger_async_nix_profiles(&mut self, msg: Option<&str>, cx: &mut Context<Self>) {
-        if self.nix_profiles.loading {
-            return;
-        }
-        self.nix_profiles.loading = true;
-        let hint = self.nix_profiles.selected_profile_path.clone();
-        let done_msg = msg.map(str::to_string);
-        cx.notify();
-        self.run_bg(
-            move || collect_nix_profiles_snapshot(hint.as_deref()),
-            move |this, snap, cx| {
-                this.nix_profiles.loading = false;
-                this.nix_profiles.selected_profile_path = Some(snap.selected_path.clone());
-                this.nix_profiles.snapshot = Some(snap);
-                if let Some(m) = done_msg {
-                    this.set_status(true, m, cx);
-                } else {
-                    cx.notify();
                 }
             },
             cx,
@@ -427,8 +337,6 @@ impl StrataApp {
         self.append_console_line(&format!("=== {} ===", title));
         cx.notify();
 
-        let origin_page = self.active_page.clone();
-        let worker_title_for_hist = title.to_string();
         let is_installer_job = self.installer.job_active;
         let (tx, rx) = async_channel::unbounded::<WorkerMsg>();
 
@@ -517,15 +425,6 @@ impl StrataApp {
                                 stop = true;
                             }
                             WorkerMsg::Finished { ok, summary } => {
-                                let cat = Self::infer_history_category(&origin_page, &summary);
-                                crate::history::record_operation(
-                                    cat,
-                                    &worker_title_for_hist,
-                                    &origin_page,
-                                    ok,
-                                    app.cfg.dry_run.value,
-                                    &summary,
-                                );
                                 app.worker_busy = false;
                                 app.worker_progress = None;
                                 app.worker_title = "Idle".into();

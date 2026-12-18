@@ -1,19 +1,16 @@
 //! StrataOS Native GPUI Desktop Control Center & System Installer.
 //!
 //! Presentation layer built strictly on `gpui 0.2.2` while keeping all OS, NixOS,
-//! storage, package, Nix profile, and installer logic inside `strata-core` and
+//! storage, package, and installer logic inside `strata-core` and
 //! domain service modules. Modularized across `shell`, `modals`, `workers`, `actions`,
-//! `state`, `design_system`, `text_input`, and 13 focused workspace `page_*` views.
+//! `state`, `design_system`, `text_input`, and workspace `page_*` views.
 
 mod actions;
 mod design_system;
 mod modals;
 mod page_diagnostics;
-mod page_display;
 mod page_installer;
-mod page_intelligence;
 mod page_lifecycle;
-mod page_nix_profiles;
 mod page_overview;
 mod page_packages;
 mod page_persistence;
@@ -76,15 +73,11 @@ pub struct StrataApp {
     pub active_modal: Option<ModalState>,
     pub focus_handle: FocusHandle,
 
-    pub overview: OverviewState,
     pub lifecycle: LifecycleState,
     pub diag: DiagnosticsState,
-    pub intelligence: IntelligenceState,
     pub packages: PackagesState,
-    pub nix_profiles: NixProfilesState,
     pub persist: PersistenceState,
     pub profiles: ProfilesState,
-    pub display: DisplayState,
     pub security: SecurityState,
     pub snapshots: SnapshotsState,
     pub settings: SettingsState,
@@ -221,21 +214,16 @@ impl StrataApp {
             dirty_pages: HashSet::new(),
             active_modal: None,
             focus_handle: cx.focus_handle(),
-            overview: OverviewState::default(),
             lifecycle: LifecycleState {
                 boot_only: false,
-                commit_flake: false,
-                rebuild_after_flake: false,
                 clean_mode: 0,
                 clean_keep: 5,
                 clean_since: mk_input("Duration (e.g. 14d)", "14d", cx),
                 clean_optimise: false,
-                flake_inputs: Vec::new(),
                 nix_mount: None,
                 generations: Vec::new(),
             },
             diag: DiagnosticsState::default(),
-            intelligence: IntelligenceState::default(),
             packages: PackagesState {
                 add_input: {
                     let ent = mk_input(
@@ -266,16 +254,10 @@ impl StrataApp {
                     ent
                 },
                 filter_input: mk_input("Filter declared packages...", "", cx),
-                active_category: "cli".into(),
-                status_filter: "all".into(),
                 sort_asc: true,
                 selected: HashSet::new(),
                 verify_cache: HashMap::new(),
-                profile_pkgs_cache: Vec::new(),
-                profile_scan_seq: 0,
                 nixpkgs_pill: "nixpkgs: locked".into(),
-                active_profile_name: String::new(),
-                active_profile_path: None,
                 verify_seq: 0,
                 verify_loading: false,
                 search_seq: 0,
@@ -283,48 +265,6 @@ impl StrataApp {
                 last_search_query: String::new(),
                 last_search_hits: Vec::new(),
                 last_search_error: None,
-                show_profile_crossref: false,
-                show_builtins: false,
-                show_history: false,
-            },
-            nix_profiles: NixProfilesState {
-                custom_path: {
-                    let ent = mk_input(
-                        "Open or create profile path (e.g. dev or ~/.local/state/nix/profiles/dev)",
-                        "",
-                        cx,
-                    );
-                    cx.subscribe(&ent, |this, _, ev: &TextInputEvent, cx| {
-                        if matches!(ev, TextInputEvent::Submit(_)) {
-                            this.action_open_custom_nix_profile(cx);
-                        }
-                    })
-                    .detach();
-                    ent
-                },
-                pkg_add: {
-                    let ent = mk_input(
-                        "Package or flake installable (e.g. ripgrep, nixpkgs#jq, github:owner/repo#pkg)",
-                        "",
-                        cx,
-                    );
-                    cx.subscribe(&ent, |this, _, ev: &TextInputEvent, cx| {
-                        if matches!(ev, TextInputEvent::Submit(_)) {
-                            this.action_add_profile_package(cx);
-                        }
-                    })
-                    .detach();
-                    ent
-                },
-                pkg_filter: mk_input("Filter installed packages...", "", cx),
-                wipe_older: mk_input("e.g. 14d (blank = all non-current)", "", cx),
-                selected_profile_path: None,
-                active_tab: 0,
-                compare_from_gen: None,
-                compare_to_gen: None,
-                snapshot: None,
-                loading: false,
-                show_history: false,
             },
             persist: PersistenceState {
                 preset: "workstation".into(),
@@ -337,34 +277,10 @@ impl StrataApp {
                 builtin_ledger: None,
             },
             profiles: ProfilesState {
-                compare_target: None,
                 feature_search: mk_input("Search features, packages, or services...", "", cx),
                 feature_filter: "all".into(),
-                perf_tuning: true,
-                perf_scheduler: "auto".into(),
-                perf_shader_gib: 4,
-                perf_nix_iso: true,
-                perf_gamemode: false,
-                perf_thermald: false,
-                perf_irq: false,
-                perf_oomd_pct: 80,
-                show_history: false,
                 has_battery: false,
                 has_kvm: false,
-            },
-            display: DisplayState {
-                motion_profile: "standard".into(),
-                audio_profile: "balanced".into(),
-                kde_connect: false,
-                night_light_enable: false,
-                night_light_temp: 3500,
-                out_input: mk_input("DP-1, HDMI-A-1, eDP-1", "", cx),
-                mode_input: mk_input("2560x1440@165 or preferred", "preferred", cx),
-                pos_input: mk_input("0,0 or auto", "auto", cx),
-                scale_input: mk_input("1, 1.25, 1.5", "1", cx),
-                vrr: "automatic".into(),
-                rotation: "normal".into(),
-                detected_outputs: Vec::new(),
             },
             security: SecurityState {
                 hardening: "standard".into(),
@@ -500,12 +416,8 @@ impl StrataApp {
                 locale: mk_input("en_US.UTF-8", "en_US.UTF-8", cx),
                 keyboard: mk_input("us", "us", cx),
                 timezone: mk_input("UTC or Europe/Berlin", "UTC", cx),
-                dns: if is_origin_installer {
-                    "quad9"
-                } else {
-                    "system"
-                }
-                .into(),
+                dns: "system".into(),
+                network: crate::json::JsonValue::Object(Vec::new()),
                 profile: "desktop".into(),
                 palette: if is_origin_installer {
                     "origin-stone"
@@ -536,17 +448,9 @@ impl StrataApp {
             &self.packages.add_input,
             &self.packages.nix_search_input,
             &self.packages.filter_input,
-            &self.nix_profiles.custom_path,
-            &self.nix_profiles.pkg_add,
-            &self.nix_profiles.pkg_filter,
-            &self.nix_profiles.wipe_older,
             &self.persist.path_input,
             &self.persist.search_input,
             &self.profiles.feature_search,
-            &self.display.out_input,
-            &self.display.mode_input,
-            &self.display.pos_input,
-            &self.display.scale_input,
             &self.security.tcp_ports,
             &self.security.udp_ports,
             &self.security.new_key,
@@ -611,13 +515,11 @@ impl StrataApp {
         let status = get_system_status(&self.cfg);
         let diff = get_manifest_diff(&self.cfg);
         let pkg_sync = compute_package_sync_for_config(&self.cfg, &doc);
-        let history = crate::history::load_history(120);
         self.cached_shell = Some(ShellSnapshot {
             status,
             diff,
             doc,
             pkg_sync,
-            history,
         });
         cx.notify();
     }
@@ -627,26 +529,6 @@ impl StrataApp {
             .as_ref()
             .map(|s| s.doc.clone())
             .unwrap_or_else(|| load_or_default_manifest(&self.cfg))
-    }
-
-    pub fn cached_history(&self) -> &[crate::history::OperationRecord] {
-        self.cached_shell
-            .as_ref()
-            .map(|s| s.history.as_slice())
-            .unwrap_or(&[])
-    }
-
-    pub fn cached_history_for_categories(
-        &self,
-        categories: &[&str],
-        limit: usize,
-    ) -> Vec<crate::history::OperationRecord> {
-        self.cached_history()
-            .iter()
-            .filter(|r| categories.contains(&r.category.as_str()))
-            .take(limit)
-            .cloned()
-            .collect()
     }
 
     pub fn switch_to_page(&mut self, page_id: &str, cx: &mut Context<Self>) {
@@ -671,31 +553,15 @@ impl StrataApp {
 
     pub fn refresh_page_state(&mut self, page_id: &str, force_async: bool, cx: &mut Context<Self>) {
         match page_id {
-            "overview" => {
-                if (force_async || self.overview.telemetry.is_none())
-                    && !self.overview.telemetry_loading
-                {
-                    self.trigger_async_overview_telemetry(cx);
-                }
-            }
             "lifecycle" => self.refresh_lifecycle_state(cx),
             "diagnostics" => {
                 if (force_async || self.diag.report.is_none()) && !self.diag.loading {
                     self.trigger_async_diagnostics(false, false, false, None, cx);
                 }
             }
-            "intelligence" => self.refresh_intelligence_state(cx),
-            "packages" => self.refresh_packages_state(cx),
-            "nix_profiles" => {
-                if (force_async || self.nix_profiles.snapshot.is_none())
-                    && !self.nix_profiles.loading
-                {
-                    self.trigger_async_nix_profiles(None, cx);
-                }
-            }
+            "packages" => self.refresh_packages_state(),
             "persistence" => self.refresh_persistence_state(cx),
             "profiles" => self.refresh_profiles_state(cx),
-            "display" => self.refresh_display_state(cx),
             "security" => self.refresh_security_state(cx),
             "snapshots" => self.refresh_snapshots_state(cx),
             "settings" => self.refresh_settings_state(cx),
@@ -730,42 +596,14 @@ impl StrataApp {
         }
     }
 
-    pub(super) fn infer_history_category(page: &str, summary: &str) -> &'static str {
-        let lower = summary.to_ascii_lowercase();
-        if page == "profiles" && (lower.contains("feature") || lower.contains("subsystem feature"))
-        {
-            return "features";
-        }
-        match page {
-            "overview" => "system",
-            "lifecycle" => "lifecycle",
-            "diagnostics" => "diagnostics",
-            "intelligence" => "intelligence",
-            "snapshots" => "snapshots",
-            "persistence" => "persistence",
-            "packages" => "packages",
-            "nix_profiles" => "nix_profiles",
-            "profiles" => "profiles",
-            "themes" => "themes",
-            "display" => "display",
-            "security" => "security",
-            "settings" => "settings",
-            "installer" => "installer",
-            _ => "system",
-        }
-    }
-
     fn render_active_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         match self.active_page.as_str() {
             "overview" => self.render_page_overview(window, cx),
             "lifecycle" => self.render_page_lifecycle(window, cx),
             "diagnostics" => self.render_page_diagnostics(window, cx),
-            "intelligence" => self.render_page_intelligence(window, cx),
             "packages" => self.render_page_packages(window, cx),
-            "nix_profiles" => self.render_page_nix_profiles(window, cx),
             "persistence" => self.render_page_persistence(window, cx),
             "profiles" => self.render_page_profiles(window, cx),
-            "display" => self.render_page_display(window, cx),
             "themes" => self.render_page_themes(window, cx),
             "security" => self.render_page_security(window, cx),
             "snapshots" => self.render_page_snapshots(window, cx),

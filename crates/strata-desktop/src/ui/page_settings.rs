@@ -656,7 +656,7 @@ impl StrataApp {
                                 &t,
                             ))
                             .when(self.settings.show_net_sec, |d| {
-                                d.child(kv_row("DNS Privacy Mode", dns_sel, &t))
+                                d.child(kv_row("DNS Resolver", dns_sel, &t))
                                     .child(kv_row("DNS-over-TLS", dot_sel, &t))
                                     .child(kv_row("DNSSEC Policy", dnssec_sel, &t))
                                     .child(kv_row("mDNS Discovery", toggle_switch("st-mdns", self.settings.mdns, &t, cx.listener(|this, _, _, cx| { this.settings.mdns = !this.settings.mdns; cx.notify(); })).into_any_element(), &t))

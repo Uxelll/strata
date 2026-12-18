@@ -5,7 +5,7 @@ use gpui::{div, prelude::*, px, AnyElement, Context, MouseButton};
 use std::path::PathBuf;
 
 use super::design_system::{self, badge, btn, empty_state, modal_shell, BadgeTone, BtnVariant};
-use super::state::{ModalState, WorkerMsg};
+use super::state::ModalState;
 use super::StrataApp;
 
 impl StrataApp {
@@ -216,27 +216,13 @@ impl StrataApp {
                             let cfg = this.cfg.clone();
                             let p = prev_clone.clone();
                             this.active_modal = None;
-                            this.spawn_worker(
+                            this.run_with_progress(
                                 if bo {
                                     "Setting next-boot NixOS configuration..."
                                 } else {
                                     "Switching running NixOS configuration..."
                                 },
-                                move |tx| {
-                                    let res = activate_closure(&cfg, &p, &mut |ev| {
-                                        let _ = tx.send(WorkerMsg::Progress(ev));
-                                    });
-                                    let _ = tx.send(match res {
-                                        Ok(m) => WorkerMsg::Finished {
-                                            ok: true,
-                                            summary: m,
-                                        },
-                                        Err(e) => WorkerMsg::Finished {
-                                            ok: false,
-                                            summary: e,
-                                        },
-                                    });
-                                },
+                                move |progress| activate_closure(&cfg, &p, progress),
                                 cx,
                             );
                         })),

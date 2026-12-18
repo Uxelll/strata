@@ -3,16 +3,13 @@
 //! Shared by both `strata-priv-helper` (root Polkit helper, zero GUI linkage)
 //! and `strata-desktop` (unprivileged GPUI Control Center & System Installer).
 
-pub mod autonomy;
 pub mod config;
 pub mod contract;
 pub mod hardware;
 pub mod installer;
-pub mod intelligence;
 pub mod json;
 pub mod lock;
 pub mod nix_log;
-pub mod resilience;
 pub mod schema;
 pub mod state;
 

@@ -1,6 +1,6 @@
 # StrataOS Round 4 — Advanced System Intelligence, Predictive Resilience & Autonomous Operations
 
-> **Status:** Implemented & Verified on branch `feat/subsystem-expansion` (uncommitted working tree atop `9d33d4f`, Zero-IFD, 0 new external crates, 0 new flake inputs, `x86_64-linux` + `aarch64-linux` verified).
+> **Historical design.** The autonomous platform has been retired. See the [upgrade notes](../README.md#upgrading-an-existing-installation) for current behavior.
 
 ---
 

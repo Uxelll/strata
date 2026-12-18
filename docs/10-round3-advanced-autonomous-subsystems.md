@@ -1,6 +1,6 @@
 # StrataOS Round 3 — Advanced Autonomous Subsystems, Cgroup v2 Orchestration & Zero-Trust Runtime Governance
 
-> **Status:** Implemented & Verified on branch `feat/subsystem-expansion` (uncommitted working tree, Zero-IFD, 0 new external crates, 0 new flake inputs, `x86_64-linux` + `aarch64-linux` verified).
+> **Historical design.** The autonomous platform has been retired. See the [upgrade notes](../README.md#upgrading-an-existing-installation) for current behavior.
 
 ---
 

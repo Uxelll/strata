@@ -84,6 +84,7 @@ pub struct InstallerWizardState {
     pub keyboard_layout: String,
     pub timezone: String,
     pub dns_mode: String,
+    pub network: JsonValue,
     pub gpus: Vec<String>,
     pub prime: Option<JsonValue>,
     pub target_root: PathBuf,
@@ -129,7 +130,8 @@ impl InstallerWizardState {
             locale: detect_default_locale(),
             keyboard_layout: "us".into(),
             timezone: detect_default_timezone(),
-            dns_mode: if is_origin { "quad9" } else { "system" }.into(),
+            dns_mode: "system".into(),
+            network: JsonValue::Object(Vec::new()),
             gpus,
             prime,
             target_root: PathBuf::from("/mnt"),
@@ -209,8 +211,11 @@ impl InstallerWizardState {
         }
         if !dns_modes().contains(&self.dns_mode.as_str()) {
             errs.push(format!("Invalid DNS mode '{}'.", self.dns_mode));
-        } else if has_strict_dns_conflict(Some(&self.edition), Some(&self.dns_mode), None) {
-            errs.push("Origin uses strict DNS over TLS. In Account & Region, set DNS Resolver to quad9, cloudflare, or mullvad.".into());
+        } else if has_strict_dns_conflict(
+            Some(&self.dns_mode),
+            self.network.str_at(&["dnsOverTls"]),
+        ) {
+            errs.push("Strict DNS over TLS requires a compatible provider. In Account & Region, set DNS Resolver to quad9, cloudflare, or mullvad.".into());
         }
         if !is_valid_timezone(self.timezone.trim()) {
             errs.push(
@@ -254,11 +259,8 @@ impl InstallerWizardState {
             hw_obj.push(("prime".into(), pr.clone()));
         }
 
-        let mut net_obj = vec![("dns".into(), JsonValue::String(self.dns_mode.clone()))];
-        if self.edition == "origin" && self.dns_mode != "system" {
-            net_obj.push(("dnsOverTls".into(), JsonValue::String("strict".into())));
-            net_obj.push(("dnssec".into(), JsonValue::String("strict".into())));
-        }
+        let mut network = self.network.clone();
+        network.set("dns", JsonValue::String(self.dns_mode.clone()));
 
         let mut doc = JsonValue::Object(vec![
             ("schemaVersion".into(), JsonValue::Number(2.0)),
@@ -305,7 +307,7 @@ impl InstallerWizardState {
                     ("encryption".into(), JsonValue::Bool(self.encryption)),
                 ]),
             ),
-            ("network".into(), JsonValue::Object(net_obj)),
+            ("network".into(), network),
             ("hardware".into(), JsonValue::Object(hw_obj)),
         ]);
 
@@ -389,11 +391,6 @@ impl InstallerWizardState {
         } else {
             "obsidian-cyan"
         };
-        let default_dns = if edition == "origin" {
-            "quad9"
-        } else {
-            "system"
-        };
         let st = Self {
             edition,
             disk: norm
@@ -446,10 +443,14 @@ impl InstallerWizardState {
                 .and_then(|v| v.as_str())
                 .unwrap_or("UTC")
                 .to_string(),
+            network: norm
+                .get("network")
+                .cloned()
+                .unwrap_or_else(|| JsonValue::Object(Vec::new())),
             dns_mode: norm
                 .get_path(&["network", "dns"])
                 .and_then(|v| v.as_str())
-                .unwrap_or(default_dns)
+                .unwrap_or("system")
                 .to_string(),
             gpus,
             prime,
@@ -719,7 +720,7 @@ mod tests {
     }
 
     #[test]
-    fn test_wizard_blocks_system_dns_with_origin_defaults() {
+    fn test_wizard_requires_custom_dns_only_for_explicit_strict_tls() {
         let cfg =
             AppConfig::resolve_with_env(&ConfigOverrides::default(), &BTreeMap::new()).unwrap();
         let mut wiz = InstallerWizardState::new_detected(&cfg);
@@ -729,7 +730,10 @@ mod tests {
         wiz.timezone = "UTC".into();
         wiz.edition = "origin".into();
         wiz.dns_mode = "system".into();
-
+        assert_eq!(wiz.validate("", false), Ok(()));
+        assert_eq!(validate_preseed(&wiz.to_preseed_doc().unwrap()), Ok(()));
+        wiz.network
+            .set("dnsOverTls", JsonValue::String("strict".into()));
         let errors = wiz.validate("", false).unwrap_err();
         assert!(errors
             .iter()
@@ -738,7 +742,13 @@ mod tests {
         wiz.dns_mode = "quad9".into();
         assert_eq!(wiz.validate("", false), Ok(()));
         assert_eq!(validate_preseed(&wiz.to_preseed_doc().unwrap()), Ok(()));
-
+        assert_eq!(
+            wiz.to_preseed_doc()
+                .unwrap()
+                .str_at(&["network", "dnsOverTls"]),
+            Some("strict")
+        );
+        wiz.network = JsonValue::Object(Vec::new());
         wiz.edition = "standard".into();
         wiz.dns_mode = "system".into();
         assert_eq!(wiz.validate("", false), Ok(()));

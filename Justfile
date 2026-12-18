@@ -18,7 +18,7 @@ lint:
 audit-design:
     nix build .#checks.x86_64-linux.design-system --no-link
 
-# Verify StrataOS Origin edition defaults, privacy posture, and user override sovereignty
+# Verify Origin defaults and user overrides
 check-origin:
     nix build .#checks.x86_64-linux.origin --no-link
 
@@ -26,7 +26,7 @@ check-origin:
 test:
     nix build .#checks.x86_64-linux.app --no-link
 
-# Run all 13 NixOS architectural, Origin, stateless, storage, performance, security, intelligence, orchestration, resilience, and desktop app checks
+# Run all 11 NixOS architectural, Origin, stateless, storage, performance, security, orchestration, and desktop app checks
 check:
     nix build \
       .#checks.x86_64-linux.origin \
@@ -37,9 +37,7 @@ check:
       .#checks.x86_64-linux.security \
       .#checks.x86_64-linux.desktop \
       .#checks.x86_64-linux.design-system \
-      .#checks.x86_64-linux.intelligence \
       .#checks.x86_64-linux.orchestration \
-      .#checks.x86_64-linux.resilience \
       .#checks.x86_64-linux.matrix \
       .#checks.x86_64-linux.app \
       --no-link

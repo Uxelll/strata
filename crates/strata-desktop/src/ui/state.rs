@@ -5,7 +5,6 @@ use crate::doctor::DiagnosticsReport;
 use crate::installer::PreflightReport;
 use crate::json::JsonValue;
 use crate::lifecycle::{ClosureBuildPreview, ManifestDiffReport, SystemStatusReport};
-use crate::nix_profiles::{NixProfilePackage, NixProfilesSnapshot};
 use crate::packages::{PackageSearchHit, PackageSyncReport, PackageVerifyInfo};
 use crate::ProgressEvent;
 use gpui::Entity;
@@ -44,14 +43,7 @@ pub const NAV_ITEMS: &[NavItem] = &[
         title: "Diagnostics",
         group: "SYSTEM",
         icon_glyph: "⚑",
-        keywords: "doctor health audit drift fix home nix profiles storage",
-    },
-    NavItem {
-        id: "intelligence",
-        title: "Intelligence",
-        group: "SYSTEM",
-        icon_glyph: "✦",
-        keywords: "self-heal watch anomaly forecast smart thermal psi watchdog security audit",
+        keywords: "doctor health audit drift fix home nix storage",
     },
     NavItem {
         id: "packages",
@@ -59,14 +51,7 @@ pub const NAV_ITEMS: &[NavItem] = &[
         group: "DECLARATIVE STATE",
         icon_glyph: "◫",
         keywords:
-            "extraPackages software nix install add remove search verify bundle import export",
-    },
-    NavItem {
-        id: "nix_profiles",
-        title: "Nix Profiles",
-        group: "DECLARATIVE STATE",
-        icon_glyph: "☰",
-        keywords: "nix profile generation closure package rollback upgrade store env",
+            "extraPackages software nix install add remove search verify import export",
     },
     NavItem {
         id: "persistence",
@@ -81,13 +66,6 @@ pub const NAV_ITEMS: &[NavItem] = &[
         group: "DECLARATIVE STATE",
         icon_glyph: "⊞",
         keywords: "desktop laptop gaming workstation server sched_ext performance validate",
-    },
-    NavItem {
-        id: "display",
-        title: "Display & Monitors",
-        group: "ENVIRONMENT",
-        icon_glyph: "▭",
-        keywords: "wayland kwin resolution scale vrr rotation motion pipewire gpu",
     },
     NavItem {
         id: "themes",
@@ -115,7 +93,7 @@ pub const NAV_ITEMS: &[NavItem] = &[
         title: "Configuration",
         group: "STORAGE & PROVISIONING",
         icon_glyph: "⚙",
-        keywords: "setup raw json manifest studio runtime env hardware network sqm qos",
+        keywords: "setup raw json manifest studio runtime env hardware network sqm qos performance scheduler shader cache gamemode",
     },
     NavItem {
         id: "installer",
@@ -156,7 +134,7 @@ pub const ORIGIN_PILLARS: &[OriginPillar] = &[
     OriginPillar {
         id: "home",
         title: "Home",
-        subtitle: "System status & Origin posture",
+        subtitle: "System status & changes",
         icon_glyph: "◉",
         default_page: "overview",
         tabs: &[OriginSubTab {
@@ -188,23 +166,17 @@ pub const ORIGIN_PILLARS: &[OriginPillar] = &[
     OriginPillar {
         id: "software",
         title: "Software",
-        subtitle: "Declared packages & profiles",
+        subtitle: "Declared packages",
         icon_glyph: "◫",
         default_page: "packages",
-        tabs: &[
-            OriginSubTab {
-                page_id: "packages",
-                label: "Declared Apps",
-            },
-            OriginSubTab {
-                page_id: "nix_profiles",
-                label: "Nix Profiles",
-            },
-        ],
+        tabs: &[OriginSubTab {
+            page_id: "packages",
+            label: "Declared Apps",
+        }],
     },
     OriginPillar {
-        id: "privacy",
-        title: "Privacy & State",
+        id: "security_state",
+        title: "Security & State",
         subtitle: "Security, network & /persist",
         icon_glyph: "⛨",
         default_page: "security",
@@ -222,17 +194,13 @@ pub const ORIGIN_PILLARS: &[OriginPillar] = &[
     OriginPillar {
         id: "setup",
         title: "Appearance & Setup",
-        subtitle: "Themes, display & manifest",
+        subtitle: "Themes, profiles & manifest",
         icon_glyph: "◐",
         default_page: "themes",
         tabs: &[
             OriginSubTab {
                 page_id: "themes",
                 label: "Themes",
-            },
-            OriginSubTab {
-                page_id: "display",
-                label: "Display",
             },
             OriginSubTab {
                 page_id: "profiles",
@@ -264,13 +232,11 @@ pub struct ShellSnapshot {
     pub diff: Result<ManifestDiffReport, String>,
     pub doc: JsonValue,
     pub pkg_sync: PackageSyncReport,
-    pub history: Vec<crate::history::OperationRecord>,
 }
 
 #[derive(Clone, Debug)]
 pub enum ConfirmAction {
     RestoreManifestBackup,
-    ClearHistory,
     DirectRebuild {
         boot_only: bool,
     },
@@ -288,28 +254,8 @@ pub enum ConfirmAction {
         packages: Vec<String>,
     },
     ClearAllPackages,
-    UpgradeAllProfilePackages {
-        name: String,
-        path: PathBuf,
-    },
-    RemoveProfilePackage {
-        name: String,
-        path: PathBuf,
-        element: String,
-    },
-    RollbackNixProfile {
-        name: String,
-        path: PathBuf,
-        generation: Option<u64>,
-    },
-    WipeProfileHistory {
-        name: String,
-        path: PathBuf,
-        older_than: Option<String>,
-    },
     SwitchToServerProfile,
     ResetFeatureOverrides,
-    ClearMonitors,
     SaveSecurityPolicy {
         spec: crate::state::SecurityPolicySpec,
     },
@@ -374,31 +320,12 @@ pub enum ModalState {
     },
 }
 
-pub struct OverviewState {
-    pub telemetry: Option<crate::telemetry::OverviewTelemetry>,
-    pub telemetry_loading: bool,
-    pub activity_filter: String,
-}
-
-impl Default for OverviewState {
-    fn default() -> Self {
-        Self {
-            telemetry: None,
-            telemetry_loading: false,
-            activity_filter: "all".into(),
-        }
-    }
-}
-
 pub struct LifecycleState {
     pub boot_only: bool,
-    pub commit_flake: bool,
-    pub rebuild_after_flake: bool,
     pub clean_mode: usize,
     pub clean_keep: i64,
     pub clean_since: Entity<TextInput>,
     pub clean_optimise: bool,
-    pub flake_inputs: Vec<crate::lifecycle::FlakeInputStatus>,
     pub nix_mount: Option<crate::hardware::MountUsage>,
     pub generations: Vec<crate::lifecycle::SystemGeneration>,
 }
@@ -419,102 +346,14 @@ impl Default for DiagnosticsState {
     }
 }
 
-pub struct IntelligenceState {
-    pub snapshot: Option<crate::intelligence::HealthSnapshot>,
-    pub history: Vec<crate::intelligence::TelemetrySample>,
-    pub events: Vec<crate::intelligence::HealthEvent>,
-    pub decision_queue: crate::autonomy::DecisionQueue,
-    pub runtime_audit: Option<crate::autonomy::RuntimeSecurityAudit>,
-    pub resilience: Option<crate::resilience::ResilienceSnapshot>,
-    pub incidents: Vec<crate::resilience::SecurityIncident>,
-    pub activation_verify: Option<crate::resilience::ActivationVerifyReport>,
-    pub event_filter: String,
-    pub self_heal_enable: bool,
-    pub self_heal_mode: String,
-    pub interval_secs: i64,
-    pub cooldown_secs: i64,
-    pub max_retries_per_hour: i64,
-    pub storage_intelligence: bool,
-    pub security_integrity: bool,
-    pub perf_adaptive: bool,
-    pub thermal_guard_c: i64,
-    pub network_watchdog: bool,
-    pub orch_enable: bool,
-    pub orch_bg_cpu: i64,
-    pub orch_bg_io: i64,
-    pub orch_bg_mem_high: i64,
-    pub orch_int_mem_low: i64,
-    pub orch_defer_bat: bool,
-    pub orch_defer_psi: i64,
-    pub sec_runtime_audit: bool,
-    pub res_enable: bool,
-    pub res_drift: bool,
-    pub res_incidents: bool,
-    pub res_hw_trends: bool,
-    pub res_post_verify: bool,
-    pub res_max_rpo: i64,
-    pub res_min_snaps: i64,
-    pub res_flap_thresh: i64,
-    pub res_off_host_target: Option<String>,
-}
-
-impl Default for IntelligenceState {
-    fn default() -> Self {
-        Self {
-            snapshot: None,
-            history: Vec::new(),
-            events: Vec::new(),
-            decision_queue: crate::autonomy::DecisionQueue::default(),
-            runtime_audit: None,
-            resilience: None,
-            incidents: Vec::new(),
-            activation_verify: None,
-            event_filter: "all".into(),
-            self_heal_enable: true,
-            self_heal_mode: "safe".into(),
-            interval_secs: 60,
-            cooldown_secs: 300,
-            max_retries_per_hour: 3,
-            storage_intelligence: true,
-            security_integrity: true,
-            perf_adaptive: false,
-            thermal_guard_c: 85,
-            network_watchdog: true,
-            orch_enable: true,
-            orch_bg_cpu: 25,
-            orch_bg_io: 25,
-            orch_bg_mem_high: 40,
-            orch_int_mem_low: 20,
-            orch_defer_bat: true,
-            orch_defer_psi: 15,
-            sec_runtime_audit: true,
-            res_enable: true,
-            res_drift: true,
-            res_incidents: true,
-            res_hw_trends: true,
-            res_post_verify: true,
-            res_max_rpo: 36,
-            res_min_snaps: 1,
-            res_flap_thresh: 3,
-            res_off_host_target: None,
-        }
-    }
-}
-
 pub struct PackagesState {
     pub add_input: Entity<TextInput>,
     pub nix_search_input: Entity<TextInput>,
     pub filter_input: Entity<TextInput>,
-    pub active_category: String,
-    pub status_filter: String,
     pub sort_asc: bool,
     pub selected: HashSet<String>,
     pub verify_cache: HashMap<String, PackageVerifyInfo>,
-    pub profile_pkgs_cache: Vec<(String, Vec<NixProfilePackage>)>,
-    pub profile_scan_seq: u64,
     pub nixpkgs_pill: String,
-    pub active_profile_name: String,
-    pub active_profile_path: Option<PathBuf>,
     pub verify_seq: u64,
     pub verify_loading: bool,
     pub search_seq: u64,
@@ -522,23 +361,6 @@ pub struct PackagesState {
     pub last_search_query: String,
     pub last_search_hits: Vec<PackageSearchHit>,
     pub last_search_error: Option<String>,
-    pub show_profile_crossref: bool,
-    pub show_builtins: bool,
-    pub show_history: bool,
-}
-
-pub struct NixProfilesState {
-    pub custom_path: Entity<TextInput>,
-    pub pkg_add: Entity<TextInput>,
-    pub pkg_filter: Entity<TextInput>,
-    pub wipe_older: Entity<TextInput>,
-    pub selected_profile_path: Option<PathBuf>,
-    pub active_tab: usize, // 0 = Packages, 1 = History & Rollback, 2 = Closure Diffs
-    pub compare_from_gen: Option<u64>,
-    pub compare_to_gen: Option<u64>,
-    pub snapshot: Option<NixProfilesSnapshot>,
-    pub loading: bool,
-    pub show_history: bool,
 }
 
 pub struct PersistenceState {
@@ -553,35 +375,10 @@ pub struct PersistenceState {
 }
 
 pub struct ProfilesState {
-    pub compare_target: Option<String>,
     pub feature_search: Entity<TextInput>,
     pub feature_filter: String,
-    pub perf_tuning: bool,
-    pub perf_scheduler: String,
-    pub perf_shader_gib: i64,
-    pub perf_nix_iso: bool,
-    pub perf_gamemode: bool,
-    pub perf_thermald: bool,
-    pub perf_irq: bool,
-    pub perf_oomd_pct: i64,
-    pub show_history: bool,
     pub has_battery: bool,
     pub has_kvm: bool,
-}
-
-pub struct DisplayState {
-    pub motion_profile: String,
-    pub audio_profile: String,
-    pub kde_connect: bool,
-    pub night_light_enable: bool,
-    pub night_light_temp: i64,
-    pub out_input: Entity<TextInput>,
-    pub mode_input: Entity<TextInput>,
-    pub pos_input: Entity<TextInput>,
-    pub scale_input: Entity<TextInput>,
-    pub vrr: String,
-    pub rotation: String,
-    pub detected_outputs: Vec<crate::hardware::LiveDisplayOutput>,
 }
 
 pub struct SecurityState {
@@ -714,6 +511,7 @@ pub struct InstallerState {
     pub keyboard: Entity<TextInput>,
     pub timezone: Entity<TextInput>,
     pub dns: String,
+    pub network: JsonValue,
     pub profile: String,
     pub palette: String,
     pub gpus_cache: Vec<String>,
@@ -748,9 +546,21 @@ mod tests {
                 );
             }
         }
-        assert_eq!(origin_pillar_for_page("overview").map(|p| p.id), Some("home"));
-        assert_eq!(origin_pillar_for_page("snapshots").map(|p| p.id), Some("system"));
-        assert_eq!(origin_pillar_for_page("persistence").map(|p| p.id), Some("privacy"));
-        assert_eq!(origin_pillar_for_page("themes").map(|p| p.id), Some("setup"));
+        assert_eq!(
+            origin_pillar_for_page("overview").map(|p| p.id),
+            Some("home")
+        );
+        assert_eq!(
+            origin_pillar_for_page("snapshots").map(|p| p.id),
+            Some("system")
+        );
+        assert_eq!(
+            origin_pillar_for_page("persistence").map(|p| p.id),
+            Some("security_state")
+        );
+        assert_eq!(
+            origin_pillar_for_page("themes").map(|p| p.id),
+            Some("setup")
+        );
     }
 }

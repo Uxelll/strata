@@ -1,26 +1,26 @@
 # StrataOS Origin
 
-**A Focused, Stateless, Reproducible, Privacy-First Linux Distribution Engineered From First Principles.**
+**A lightweight Linux desktop with hardware-aware performance settings and built-in rollback.**
 
-StrataOS Origin distills the StrataOS 2.0 platform into a calm, sovereign, deliberately focused operating system: a pure, Zero-IFD NixOS foundation (`2` locked flake inputs: `nixpkgs` and `disko`) paired with a **GPU-accelerated native GPUI (`gpui 0.2.2`) Rust Control Center & Guided Installer (`strata-desktop`)**, an **ephemeral `tmpfs` root with minimal selective persistence**, **privacy-first encrypted networking & zero-telemetry desktop hygiene**, **hardware-aware `sched_ext` BPF scheduling**, and a **9-palette WCAG 2.1 AA/AAA verified dual-polarity design system** led by **Origin Stone** and **Origin Linen**.
+StrataOS combines a guided installer and native control center with a reproducible NixOS configuration. Choose a hardware profile, review changes before rebuilding, and return to an earlier system generation if a change causes trouble.
 
-> Both **`edition = "origin"`** (focused, privacy-first, quiet by default) and **`edition = "standard"`** (full autonomous workstation suite) are first-class citizens in Schema v2 and remain 100% compatible and switchable at any time. See [StrataOS Origin Architecture & Specification](docs/11-strataos-origin.md).
+[Compare Origin and Standard](docs/11-strataos-origin.md) to choose between minimal persistence and workstation defaults.
 
 ---
 
 ## Core Architectural Pillars
 
-1. **Focused Origin Posture ([`modules/origin.nix`](modules/origin.nix), [`manifest.origin.json`](manifest.origin.json))**:
-   - **Privacy & Security by Default**: Quad9 DNS with strict DNS-over-TLS + strict DNSSEC, Wi-Fi MAC randomization, RFC 8915 authenticated Chrony NTS time sync, AppArmor mandatory access control, stateful `nftables` host firewall, hardened zero-telemetry Firefox policies, and zero-telemetry KDE Plasma configuration.
-   - **Quiet, Intentional Runtime**: Zero unsolicited 60-second background polling timers (`selfHeal` and `resilience` are opt-in), while passive cgroup v2 interactive protection (`strata-background.slice`) and automated Btrfs recovery checkpoints remain active.
-   - **Full User Sovereignty**: Every Origin default uses `lib.mkOverride 1200`, so any explicit setting in `manifest.json` cleanly overrides it.
+1. **Origin defaults** ([module](modules/origin.nix), [example manifest](manifest.origin.json))
+- **Networking** uses the resolver supplied by your network. Both editions support custom providers and encrypted DNS.
+   - **Background maintenance** keeps recovery snapshots and passive cgroup limits. Both editions run without the autonomous watcher.
+   - **Manual cleanup** is available in System Lifecycle. To prune shader caches, run `sudo systemctl start strata-shader-cache-prune.service`. Neither job runs on a schedule.
+- **Security and recovery** include AppArmor, a firewall and snapshots before a rebuild.
 2. **Privilege-Separated Native GPUI Rust Stack ([`crates/`](crates/))**:
    - Split cleanly along Unix & security boundaries:
-     - `strata-core`: zero-GUI core providing JSON parsing, Nix-generated Schema v2 contract, Origin posture evaluation, atomic I/O, SHA-256 compare-and-swap locking, zero-subprocess `statvfs`/PCI hardware telemetry, and modular installer pipeline.
+     - `strata-core`: zero-GUI core providing JSON parsing, Nix-generated Schema v2 contract, atomic I/O, SHA-256 compare-and-swap locking, zero-subprocess `statvfs`/PCI hardware telemetry, and modular installer pipeline.
      - `strata-priv-helper`: minimal root Polkit helper depending **only** on `strata-core` (verified zero GUI/display/GTK/Vulkan linkage via `ldd`).
-     - `strata-watch`: zero-GUI autonomous diagnostics & optional self-healing engine (verified zero GUI linkage via `ldd`).
      - `strata-desktop`: unprivileged GPU-accelerated native GPUI (`gpui 0.2.2` over Wayland/X11 & Vulkan/Blade) Control Center & Guided System Installer packaged hermetically with `rustPlatform.buildRustPackage` and zero GTK/GLib linkage (verified via `ldd`).
-   - **Origin Focused Navigation (Default)**: Organizes everyday system ownership into **5 calm pillars** (**Home**, **System**, **Software**, **Privacy & State**, **Appearance & Setup**) with contextual sub-tabs and an on-demand console drawer hidden until a build or job runs — with 1-click progressive disclosure (**All Workspaces** or `Ctrl+K`) to all 14 underlying engineering workspaces.
+- **Navigation** groups the control center into Home, System, Software, Security & State, and Appearance & Setup. Use Ctrl+K to jump to a workspace.
    - Protected by advisory `flock` locking + SHA-256 compare-and-swap on privileged writes, Schema v2 validation before write, atomic `.bak` backups, and graphical confirmation dialogs for destructive operations.
 3. **True Stateless Ephemeral Root ([`modules/stateless.nix`](modules/stateless.nix), [`modules/storage.nix`](modules/storage.nix))**:
    - `/` and `/tmp` are mounted as volatile `tmpfs` instances wiped clean on every reboot.
@@ -33,6 +33,12 @@ StrataOS Origin distills the StrataOS 2.0 platform into a calm, sovereign, delib
    - **9 original themes** led by **Origin Stone** (dark, 15.88:1 AAA) and **Origin Linen** (daylight, 16.27:1 AAA), plus the **7 classic palettes** (`obsidian-cyan`, `nordic-aurora`, `carbon-violet`, `evergreen-mist`, `titanium-amber`, `alabaster-ink`, `solar-parchment`), achieving **15.41:1 – 17.06:1** body text contrast (WCAG AAA) across KDE, GTK 3/4, Kitty, btop, Neovim, 4K SVG wallpapers, and `strata-desktop`.
 
 ---
+
+## Upgrading an existing installation
+
+Older v2 manifests are accepted. The installer and system builder ignore retired watcher settings, including `selfHeal` and `resilience`. Remove those settings from any direct NixOS module overrides. Rebuild to apply the service changes. Use Diagnostics for on-demand checks. Background remediation, predictive maintenance deferral and post-activation verification are no longer available.
+
+Use Packages for declarative software changes. Existing user profiles remain on disk and can be managed with `nix profile`. Update flake inputs from the flake directory with `nix flake update` and review the lockfile before rebuilding. Use KDE for session display changes or the manifest for reproducible monitor settings.
 
 ## Repository Structure
 
@@ -73,17 +79,15 @@ StrataOS Origin distills the StrataOS 2.0 platform into a calm, sovereign, delib
 │   └── strata-desktop/             # Unprivileged native GPUI (`gpui 0.2.2`) Control Center & 6-step Guided System Installer (zero GTK/GLib linkage)
 │       └── src/
 │           ├── lib.rs              # Library root (re-exports strata_core + display env init_check)
-│           ├── lifecycle.rs        # Single-build closure preview, rebuild, update, diff, rollback, clean, passwd
-│           ├── nix_profiles.rs     # First-class Nix profile, generation, package, diff, conflict & recovery manager
-│           ├── packages.rs         # Locked nixpkgs search, attribute verification, inspect & curated bundles
-│           ├── history.rs          # Bounded 0600 Control Center operation audit log
-│           ├── telemetry.rs        # Live kernel memory, load, statvfs mount capacity, CPU/GPU/network, systemd & warning telemetry
+│           ├── lifecycle.rs        # Single-build closure preview, rebuild, diff, rollback, clean, passwd
+│           ├── packages.rs         # Locked nixpkgs search, verification and declarative package changes
+│           ├── telemetry.rs        # Failed systemd units and boot health reports
 │           ├── snapshot.rs         # Read-only Btrfs snapshot manager (/persist/.snapshots)
 │           ├── doctor.rs           # System health, Nix store/symlink & /etc/strata/persistence.json drift auditor
 │           ├── theme.rs            # Typed GPUI `DesignTokens` + multi-toolkit asset sync driven by Nix-generated themes.json
-│           ├── ui/                 # Modular GPUI 13-workspace Control Center (`page_*.rs`), reusable primitives (`design_system.rs`, `text_input.rs`) & 6-step Guided Installer (`page_installer.rs`)
+│           ├── ui/                 # Modular GPUI 11-workspace Control Center (`page_*.rs`), reusable primitives (`design_system.rs`, `text_input.rs`) & 6-step Guided Installer (`page_installer.rs`)
 │           └── main.rs             # Unprivileged GPUI entry point (`strata-desktop`)
-├── checks/                         # 9 hermetic Nix verification derivations
+├── checks/                         # 11 hermetic Nix verification derivations
 ├── tests/                          # NixOS VM stateless lifecycle test suite
 ├── scripts/                        # WCAG auditor and benchmark automation
 └── docs/                           # Complete 8-phase engineering documentation suite
@@ -125,7 +129,7 @@ nix --extra-experimental-features 'nix-command flakes' flake show --no-write-loc
 # Build the zero-GUI helper, native GPUI desktop application, themes pack, and 4K wallpapers
 nix --extra-experimental-features 'nix-command flakes' build .#strata-priv-helper .#strata-desktop .#strata-themes-pack .#strata-wallpapers
 
-# Run all 13 automated NixOS Origin, architectural, WCAG contrast, and desktop app checks
+# Run all 11 automated NixOS Origin, architectural, WCAG contrast, and desktop app checks
 just check
 ```
 
@@ -133,7 +137,7 @@ just check
 
 ## Engineering Documentation Suite
 
-1. [StrataOS Origin: Product Architecture, Philosophy & Specification](docs/11-strataos-origin.md)
+1. [Choosing an edition](docs/11-strataos-origin.md)
 2. [Phase 1: Systems Research, Problem Statement & Requirements](docs/01-discovery-and-assessment.md)
 2. [Phase 2: System Architecture & Engineering Trade-Offs](docs/02-architecture-and-design.md)
 3. [Phase 3: Identity, Branding & Dual-Polarity Design System](docs/03-identity-and-design-system.md)

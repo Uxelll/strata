@@ -91,7 +91,7 @@ in
     edition = mkOption {
       type = types.enum contract.editions;
       default = "standard";
-      description = "StrataOS product edition (`origin` for the focused, privacy-first, quiet experience; `standard` for the full autonomous workstation suite).";
+      description = "Choose Origin for a lean desktop or Standard for workstation defaults.";
     };
 
     hostname = mkOption {
@@ -295,11 +295,6 @@ in
         default = true;
         description = "Enable weekly idle-priority filtered Btrfs data/metadata chunk balancing on /persist to prevent ENOSPC.";
       };
-      intelligence = mkOption {
-        type = types.bool;
-        default = true;
-        description = "Enable proactive NVMe/SMART/Btrfs error monitoring and capacity exhaustion forecasting in strata-watch.";
-      };
     };
 
     security = {
@@ -344,16 +339,6 @@ in
         default = cfg.security.hardening == "strict";
         defaultText = lib.literalExpression ''config.strata.security.hardening == "strict"'';
         description = "Enable Linux Audit Framework (auditd) with StrataOS watch rules on /persist/secrets, manifest.json, and strata-priv-helper.";
-      };
-      integrityMonitor = mkOption {
-        type = types.bool;
-        default = true;
-        description = "Enable SHA-256 baseline integrity verification and audit/SSH burst threat correlation in strata-watch.";
-      };
-      runtimeAudit = mkOption {
-        type = types.bool;
-        default = true;
-        description = "Enable zero-trust /proc runtime process, capability, EDAC hardware error, and DNS-privacy posture auditing in strata-watch.";
       };
       ssh = mkOption {
         type = sshSubmodule;
@@ -450,8 +435,7 @@ in
       };
       macRandomization = mkOption {
         type = types.bool;
-        default = cfg.profile == "laptop" || cfg.profile == "powersave";
-        defaultText = lib.literalExpression ''config.strata.profile == "laptop" || config.strata.profile == "powersave"'';
+        default = false;
         description = "Randomize Wi-Fi scan and association MAC addresses via NetworkManager.";
       };
       tailscale = mkOption {
@@ -464,11 +448,6 @@ in
         default = cfg.security.hardening == "strict";
         defaultText = lib.literalExpression ''config.strata.security.hardening == "strict"'';
         description = "Enable RFC 8915 Network Time Security (NTS) authenticated time synchronization via Chrony (replaces unauthenticated timesyncd).";
-      };
-      watchdog = mkOption {
-        type = types.bool;
-        default = true;
-        description = "Enable non-blocking gateway/DNS connectivity watchdog and safe resolver cache recovery in strata-watch.";
       };
       sqm = {
         enable = mkOption {
@@ -572,17 +551,6 @@ in
         default = 80;
         description = "PSI memory pressure percentage threshold (50-95) for systemd-oomd.";
       };
-      adaptive = mkOption {
-        type = types.bool;
-        default = cfg.profile == "laptop" || cfg.profile == "workstation";
-        defaultText = lib.literalExpression ''config.strata.profile == "laptop" || config.strata.profile == "workstation"'';
-        description = "Enable PSI and thermal-guarded adaptive workload power profile management in strata-watch.";
-      };
-      thermalGuardC = mkOption {
-        type = types.ints.between 65 100;
-        default = 85;
-        description = "Peak thermal sensor threshold in degrees Celsius (65-100) triggering thermal-guard power throttling.";
-      };
     };
 
     recovery = {
@@ -618,39 +586,11 @@ in
       };
     };
 
-    selfHeal = {
-      enable = mkOption {
-        type = types.bool;
-        default = true;
-        description = "Enable autonomous strata-watch intelligence sampling, anomaly detection, and circuit-breaker self-healing.";
-      };
-      mode = mkOption {
-        type = types.enum contract.selfHealModes;
-        default = "safe";
-        description = "Autonomous recovery aggressiveness (observe, safe, or aggressive).";
-      };
-      intervalSecs = mkOption {
-        type = types.ints.between 30 3600;
-        default = 60;
-        description = "Periodic strata-watch telemetry & health evaluation cadence in seconds (30-3600).";
-      };
-      cooldownSecs = mkOption {
-        type = types.ints.between 60 3600;
-        default = 300;
-        description = "Minimum cooldown seconds between automated restarts of the same allowlisted unit.";
-      };
-      maxRetriesPerHour = mkOption {
-        type = types.ints.between 1 10;
-        default = 3;
-        description = "Maximum automated restart attempts per allowlisted unit within a rolling 1-hour window before quarantine.";
-      };
-    };
-
     orchestration = {
       enable = mkOption {
         type = types.bool;
         default = true;
-        description = "Enable cgroup v2 autonomous resource orchestration (strata-background.slice, interactive user.slice memory protection, and predictive maintenance gating).";
+        description = "Enable cgroup v2 resource limits for strata-background.slice and memory protection for user.slice.";
       };
       backgroundCpuWeight = mkOption {
         type = types.ints.between 10 100;
@@ -671,64 +611,6 @@ in
         type = types.ints.between 5 50;
         default = 20;
         description = "Cgroup v2 MemoryLow best-effort protection percentage for interactive user.slice workloads (5-50).";
-      };
-      deferMaintenanceOnBattery = mkOption {
-        type = types.bool;
-        default = true;
-        description = "Defer heavy background maintenance (Btrfs balance, fstrim) automatically when AC power is offline.";
-      };
-      deferMaintenancePsiLimit = mkOption {
-        type = types.ints.between 5 60;
-        default = 15;
-        description = "PSI 10s stall percentage threshold above which background maintenance defers cleanly (5-60).";
-      };
-    };
-
-    resilience = {
-      enable = mkOption {
-        type = types.bool;
-        default = true;
-        description = "Enable Round 4 predictive resilience engines (runtime configuration drift, multi-signal incident correlation, hardware trends, DR readiness, network transition tracking, and post-activation verification).";
-      };
-      configDriftCheck = mkOption {
-        type = types.bool;
-        default = true;
-        description = "Compare live kernel sysctls, mounts, AppArmor, and core units against declared NixOS manifest with lifecycle attribution.";
-      };
-      incidentCorrelation = mkOption {
-        type = types.bool;
-        default = true;
-        description = "Correlate auth/audit bursts, integrity drift, zero-trust /proc anomalies, and security control drift into bounded forensic incidents.";
-      };
-      hardwareTrends = mkOption {
-        type = types.bool;
-        default = true;
-        description = "Track rolling NVMe, thermal, and EDAC memory error trends for predictive hardware degradation warnings.";
-      };
-      postActivationVerify = mkOption {
-        type = types.bool;
-        default = true;
-        description = "Run confined post-activation verification service (strata-post-activation-verify.service) writing /run/strata/activation-verify.json and recommending rollback on deployment failure.";
-      };
-      maxRpoHours = mkOption {
-        type = types.ints.between 1 720;
-        default = 36;
-        description = "Maximum allowed age in hours of the newest verified /persist Btrfs recovery point (RPO target, 1-720).";
-      };
-      minVerifiedSnapshots = mkOption {
-        type = types.ints.between 1 30;
-        default = 1;
-        description = "Minimum required number of verified read-only snapshots under /persist/.snapshots (1-30).";
-      };
-      networkFlapThreshold = mkOption {
-        type = types.ints.between 2 20;
-        default = 3;
-        description = "Connectivity state transitions per hour above which recurring network instability is flagged (2-20).";
-      };
-      offHostTarget = mkOption {
-        type = types.nullOr types.str;
-        default = null;
-        description = "Optional validated replication URI or mount path (ssh://, btrfs://, s3://, /mnt/, /media/, /run/media/) preparing for encrypted off-host Btrfs send.";
       };
     };
 

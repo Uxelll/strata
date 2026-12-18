@@ -1,19 +1,14 @@
-# StrataOS Autonomous Cgroup v2 Resource Orchestration & Predictive Maintenance Gating.
+# StrataOS Cgroup v2 resource limits.
 #
 # Protects interactive desktop/session latency by confining heavy background maintenance
 # (Btrfs balance, snapshots, shader-cache pruning, fstrim) inside `strata-background.slice`
 # with bounded CPU/IO weights and MemoryHigh throttling, while reserving best-effort MemoryLow
-# for `user.slice` and gating heavy jobs with `strata-watch maintenance-gate` via ExecCondition.
-{ config, lib, pkgs, strataDiskoPkg ? null, ... }:
+# for `user.slice`.
+{ config, lib, ... }:
 
 let
   cfg = config.strata;
   orch = cfg.orchestration;
-  strataPkgs = import ../nix/packages.nix {
-    inherit pkgs;
-    diskoPkg = strataDiskoPkg;
-  };
-  watchBin = "${strataPkgs.strata-watch}/bin/strata-watch";
 in
 {
   config = lib.mkIf orch.enable {
@@ -42,14 +37,12 @@ in
     systemd.services.strata-btrfs-balance = lib.mkIf cfg.storage.btrfsAutoBalance {
       serviceConfig = {
         Slice = "strata-background.slice";
-        ExecCondition = "${watchBin} maintenance-gate";
       };
     };
 
     systemd.services.fstrim = {
       serviceConfig = {
         Slice = "strata-background.slice";
-        ExecCondition = "${watchBin} maintenance-gate";
       };
     };
 

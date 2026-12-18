@@ -96,52 +96,9 @@ pkgs.testers.runNixOSTest {
     machine.succeed("systemctl start strata-btrfs-balance.service")
     machine.succeed("test -z \"$(systemctl --failed --no-legend)\"")
 
-    # 10. Verify Round 2 Autonomous Intelligence engine (`strata-watch`), snapshot/ring-buffer, & circuit-breaker heal hook
-    machine.succeed("test -x /run/current-system/sw/bin/strata-watch")
-    machine.succeed("strata-watch self-test")
-    machine.succeed("systemctl start strata-watch.service")
-    machine.succeed("${pkgs.jq}/bin/jq -e '.healthScore >= 80 and .security.baselineTrackedFiles >= 1' /run/strata/health-snapshot.json")
-    machine.succeed("test -s /var/log/strata-telemetry.jsonl")
-    machine.succeed("strata-watch heal-unit --unit strata-persist-snapshot.service --dry-run")
-    machine.succeed("test -s /var/log/strata-events.jsonl")
-    machine.succeed("test -z \"$(systemctl --failed --no-legend)\"")
-
-    # 11. Verify Round 3 Autonomous Cgroup v2 Orchestration, Zero-Trust Runtime Audit, Maintenance Gate & Decision Queue
     machine.succeed("systemctl show -p Slice strata-btrfs-balance.service | grep -q 'Slice=strata-background.slice'")
     machine.succeed("systemctl show -p Slice strata-persist-snapshot.service | grep -q 'Slice=strata-background.slice'")
     machine.succeed("systemctl show -p CPUWeight strata-background.slice | grep -q 'CPUWeight=25'")
-    rc, gate_out = machine.execute("strata-watch maintenance-gate --json")
-    assert rc in (0, 75), f"unexpected maintenance-gate exit code: {rc} ({gate_out})"
-    import json as _json
-    gate_doc = _json.loads(gate_out)
-    assert isinstance(gate_doc.get("allowed"), bool) and isinstance(gate_doc.get("reasons"), list)
-    machine.succeed("${pkgs.jq}/bin/jq -e '.scannedProcesses >= 5 and .securityPostureScore >= 50 and (.dnsPrivacy.score >= 25)' /run/strata/runtime-audit.json")
-    machine.succeed("test -f /run/strata/decision-queue.json")
-    # Safe failure-injection & decision-override roundtrip against isolated temp state dir (zero system pollution)
-    machine.succeed("mkdir -p /tmp/r3-inject/run /tmp/r3-inject/log && printf '{\"ok\":false}\n{\"ok\":false}\n' > /tmp/r3-inject/log/strata-boot-health.jsonl")
-    machine.succeed("printf '{\"units\":{\"chronyd.service\":{\"unit\":\"chronyd.service\",\"attemptEpochs\":[1,2,3],\"lastAttemptEpoch\":3,\"quarantined\":true,\"lastOutcome\":\"quarantined\"}}}\n' > /tmp/r3-inject/run/self-heal-state.json")
-    machine.succeed("strata-watch tick --dry-run --state-dir /tmp/r3-inject/run --log-dir /tmp/r3-inject/log")
-    machine.succeed("${pkgs.jq}/bin/jq -e '.proposals | any(.id == \"rollback-degraded-generation\" and .requiresHumanApproval == true and .status == \"pending\")' /tmp/r3-inject/run/decision-queue.json")
-    machine.succeed("strata-watch decide --id rollback-degraded-generation --action defer --state-dir /tmp/r3-inject/run --log-dir /tmp/r3-inject/log")
-    machine.succeed("${pkgs.jq}/bin/jq -e '.proposals | any(.id == \"rollback-degraded-generation\" and .status == \"deferred\")' /tmp/r3-inject/run/decision-queue.json")
-    # Re-running tick must preserve human deferred decision without re-spamming
-    machine.succeed("strata-watch tick --dry-run --state-dir /tmp/r3-inject/run --log-dir /tmp/r3-inject/log")
-    machine.succeed("${pkgs.jq}/bin/jq -e '.proposals | any(.id == \"rollback-degraded-generation\" and .status == \"deferred\")' /tmp/r3-inject/run/decision-queue.json")
-    machine.succeed("rm -rf /tmp/r3-inject")
-    machine.succeed("test -z \"$(systemctl --failed --no-legend)\"")
-
-    # 12. Verify Round 4 Predictive Resilience, Post-Activation Verification, Config Drift & Incident Correlation
-    machine.succeed("systemctl is-active strata-post-activation-verify.service || systemctl start strata-post-activation-verify.service")
-    machine.succeed("${pkgs.jq}/bin/jq -e '.passed == true and .rollbackRecommended == false' /run/strata/activation-verify.json")
-    machine.succeed("systemctl start strata-watch.service")
-    machine.succeed("strata-watch resilience --json | ${pkgs.jq}/bin/jq -e '.hardwareReliability.reliabilityScore >= 80 and .disasterRecovery.verifiedSnapshots >= 1 and .disasterRecovery.rpoMet == true and .configDrift.unexpectedCount == 0'")
-    machine.succeed("test -s /var/log/strata-hardware-trends.jsonl")
-    # Safe Round 4 failure-injection: verify-activation against missing persist root must fail cleanly & emit human-approved rollback proposal
-    machine.succeed("mkdir -p /tmp/r4-inject/run /tmp/r4-inject/log")
-    machine.fail("strata-watch verify-activation --strict --persist-root /tmp/r4-inject/nonexistent-persist --state-dir /tmp/r4-inject/run --log-dir /tmp/r4-inject/log")
-    machine.succeed("${pkgs.jq}/bin/jq -e '.passed == false and .rollbackRecommended == true' /tmp/r4-inject/run/activation-verify.json")
-    machine.succeed("${pkgs.jq}/bin/jq -e '.proposals | any(.id == \"rollback-failed-activation\" and .requiresHumanApproval == true and .status == \"pending\")' /tmp/r4-inject/run/decision-queue.json")
-    machine.succeed("rm -rf /tmp/r4-inject")
     machine.succeed("test -z \"$(systemctl --failed --no-legend)\"")
   '';
 }

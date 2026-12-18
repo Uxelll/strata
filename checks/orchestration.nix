@@ -1,4 +1,4 @@
-# Autonomous Cgroup v2 Orchestration, Predictive Maintenance Gating & Runtime Audit Check.
+# Passive cgroup v2 resource limits for maintenance and interactive sessions.
 { lib, strataLib, pkgs }:
 
 let
@@ -6,15 +6,12 @@ let
     strata = {
       profile = "workstation";
       storage.disk = "/dev/nvme0n1";
-      security.runtimeAudit = true;
       orchestration = {
         enable = true;
         backgroundCpuWeight = 20;
         backgroundIoWeight = 15;
         backgroundMemoryHighPct = 35;
         interactiveMemoryLowPct = 25;
-        deferMaintenanceOnBattery = true;
-        deferMaintenancePsiLimit = 12;
       };
     };
   }).config;
@@ -23,7 +20,6 @@ let
     strata = {
       profile = "server";
       storage.disk = "/dev/vda";
-      security.runtimeAudit = false;
       orchestration.enable = false;
     };
   }).config;
@@ -31,11 +27,8 @@ let
   assertions = [
     # 1. Options & activated manifest exposure
     (workstationCfg.strata.orchestration.enable == true)
-    (workstationCfg.strata.security.runtimeAudit == true)
     (disabledCfg.strata.orchestration.enable == false)
-    (disabledCfg.strata.security.runtimeAudit == false)
     (lib.hasInfix "\"orchestration\"" workstationCfg.environment.etc."strata/activated-manifest.json".text)
-    (lib.hasInfix "\"runtimeAudit\":true" workstationCfg.environment.etc."strata/activated-manifest.json".text)
 
     # 2. Cgroup v2 slices & interactive protection
     (workstationCfg.systemd.slices ? strata-background)
@@ -45,11 +38,9 @@ let
     (workstationCfg.systemd.slices.strata-background.sliceConfig.ManagedOOMPreference == "kill")
     (workstationCfg.systemd.slices.user.sliceConfig.MemoryLow == "25%")
 
-    # 3. Background maintenance services isolated in strata-background.slice & maintenance-gated
+    # 3. Background maintenance services isolated in strata-background.slice
     (workstationCfg.systemd.services.strata-btrfs-balance.serviceConfig.Slice == "strata-background.slice")
-    (lib.hasInfix "strata-watch maintenance-gate" workstationCfg.systemd.services.strata-btrfs-balance.serviceConfig.ExecCondition)
     (workstationCfg.systemd.services.fstrim.serviceConfig.Slice == "strata-background.slice")
-    (lib.hasInfix "strata-watch maintenance-gate" workstationCfg.systemd.services.fstrim.serviceConfig.ExecCondition)
     (workstationCfg.systemd.services.strata-persist-snapshot.serviceConfig.Slice == "strata-background.slice")
     (workstationCfg.systemd.services.strata-shader-cache-prune.serviceConfig.Slice == "strata-background.slice")
 
@@ -60,5 +51,5 @@ let
 in
 assert lib.all (x: x) assertions;
 pkgs.runCommandLocal "check-strata-orchestration" { } ''
-  echo "PASS: Cgroup v2 orchestration slices, maintenance gating, and runtime audit policy verified." > "$out"
+  echo "PASS: Cgroup v2 orchestration slices, and resource limits verified." > "$out"
 ''

@@ -368,7 +368,7 @@ pub fn initialize_origin_manifest(cfg: &AppConfig) -> Result<SaveOutcome, StateE
     )
 }
 
-// ── StrataOS Origin Edition & Privacy Posture ────────────────────────────────
+// System editions
 
 pub fn get_edition(doc: &JsonValue) -> String {
     if let Some(ed) = doc.get("edition").and_then(|v| v.as_str()) {
@@ -405,15 +405,7 @@ pub fn set_edition(
         )));
     }
     let msg = if apply_recommended_defaults {
-        format!(
-            "Switched system edition to '{}' with recommended {} posture (rebuild to activate).",
-            ed,
-            if ed == "origin" {
-                "Origin privacy & focus"
-            } else {
-                "Standard workstation"
-            }
-        )
+        format!("Applied {ed} edition defaults. Rebuild to activate.")
     } else {
         format!("Set strata.edition = '{}' (rebuild to activate).", ed)
     };
@@ -421,10 +413,7 @@ pub fn set_edition(
         doc.set("edition", JsonValue::String(ed.to_string()));
         if apply_recommended_defaults {
             if ed == "origin" {
-                let cur_pal = doc
-                    .get_path(&["theme", "palette"])
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("obsidian-cyan");
+                let cur_pal = doc.str_at(&["theme", "palette"]).unwrap_or("obsidian-cyan");
                 if cur_pal == "obsidian-cyan" {
                     doc.set_path(
                         &["theme", "palette"],
@@ -435,22 +424,8 @@ pub fn set_edition(
                     &["persistence", "preset"],
                     JsonValue::String("minimal".into()),
                 );
-                doc.set_path(&["network", "dns"], JsonValue::String("quad9".into()));
-                doc.set_path(
-                    &["network", "dnsOverTls"],
-                    JsonValue::String("strict".into()),
-                );
-                doc.set_path(&["network", "dnssec"], JsonValue::String("strict".into()));
-                doc.set_path(&["network", "macRandomization"], JsonValue::Bool(true));
-                doc.set_path(&["network", "nts"], JsonValue::Bool(true));
-                doc.set_path(&["network", "mdns"], JsonValue::Bool(false));
-                doc.set_path(&["network", "watchdog"], JsonValue::Bool(false));
                 doc.set_path(&["security", "firewall"], JsonValue::Bool(true));
                 doc.set_path(&["security", "apparmor"], JsonValue::Bool(true));
-                doc.set_path(&["security", "integrityMonitor"], JsonValue::Bool(false));
-                doc.set_path(&["security", "runtimeAudit"], JsonValue::Bool(false));
-                doc.set_path(&["selfHeal", "enable"], JsonValue::Bool(false));
-                doc.set_path(&["resilience", "enable"], JsonValue::Bool(false));
                 doc.set_path(&["orchestration", "enable"], JsonValue::Bool(true));
                 doc.set_path(&["recovery", "enable"], JsonValue::Bool(true));
                 doc.set_path(&["recovery", "preRebuildSnapshot"], JsonValue::Bool(true));
@@ -461,136 +436,11 @@ pub fn set_edition(
                     &["persistence", "preset"],
                     JsonValue::String("workstation".into()),
                 );
-                doc.set_path(&["selfHeal", "enable"], JsonValue::Bool(true));
-                doc.set_path(&["resilience", "enable"], JsonValue::Bool(true));
                 doc.set_path(&["features", "flatpak"], JsonValue::Bool(true));
             }
         }
         Ok(())
     })
-}
-
-#[derive(Clone, Debug)]
-pub struct OriginPosturePillar {
-    pub label: &'static str,
-    pub active: bool,
-    pub detail: String,
-}
-
-#[derive(Clone, Debug)]
-pub struct OriginPostureSummary {
-    pub edition: String,
-    pub pillars: Vec<OriginPosturePillar>,
-    pub active_count: usize,
-    pub total_count: usize,
-}
-
-pub fn evaluate_origin_posture(doc: &JsonValue) -> OriginPostureSummary {
-    let edition = get_edition(doc);
-    let is_origin = edition == "origin";
-
-    let dns = doc
-        .get_path(&["network", "dns"])
-        .and_then(|v| v.as_str())
-        .unwrap_or(if is_origin { "quad9" } else { "system" });
-    let dot = doc
-        .get_path(&["network", "dnsOverTls"])
-        .and_then(|v| v.as_str())
-        .unwrap_or(if is_origin { "strict" } else { "opportunistic" });
-    let dnssec = doc
-        .get_path(&["network", "dnssec"])
-        .and_then(|v| v.as_str())
-        .unwrap_or(if is_origin { "strict" } else { "allow-downgrade" });
-    let firewall = doc
-        .get_path(&["security", "firewall"])
-        .and_then(|v| v.as_bool())
-        .unwrap_or(true);
-    let apparmor = doc
-        .get_path(&["security", "apparmor"])
-        .and_then(|v| v.as_bool())
-        .unwrap_or(is_origin);
-    let mac_rand = doc
-        .get_path(&["network", "macRandomization"])
-        .and_then(|v| v.as_bool())
-        .unwrap_or(is_origin);
-    let nts = doc
-        .get_path(&["network", "nts"])
-        .and_then(|v| v.as_bool())
-        .unwrap_or(is_origin);
-    let quiet_bg = !doc
-        .get_path(&["selfHeal", "enable"])
-        .and_then(|v| v.as_bool())
-        .unwrap_or(!is_origin);
-    let persist_preset = doc
-        .get_path(&["persistence", "preset"])
-        .and_then(|v| v.as_str())
-        .unwrap_or(if is_origin { "minimal" } else { "workstation" });
-    let recovery = doc
-        .get_path(&["recovery", "enable"])
-        .and_then(|v| v.as_bool())
-        .unwrap_or(true);
-    let encryption = doc
-        .get_path(&["storage", "encryption"])
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
-
-    let encrypted_dns = dot != "off" && dns != "system";
-    let pillars = vec![
-        OriginPosturePillar {
-            label: "Ephemeral Root",
-            active: true,
-            detail: format!("tmpfs / · {} /persist preset", persist_preset),
-        },
-        OriginPosturePillar {
-            label: "Encrypted DNS",
-            active: encrypted_dns,
-            detail: format!("{} · DoT {} · DNSSEC {}", dns, dot, dnssec),
-        },
-        OriginPosturePillar {
-            label: "Host Isolation",
-            active: firewall && apparmor,
-            detail: format!(
-                "Firewall {} · AppArmor {}",
-                if firewall { "on" } else { "off" },
-                if apparmor { "on" } else { "off" }
-            ),
-        },
-        OriginPosturePillar {
-            label: "Network Privacy",
-            active: mac_rand && nts,
-            detail: format!(
-                "MAC rand {} · NTS clock {}",
-                if mac_rand { "on" } else { "off" },
-                if nts { "on" } else { "off" }
-            ),
-        },
-        OriginPosturePillar {
-            label: "Quiet Runtime",
-            active: quiet_bg,
-            detail: if quiet_bg {
-                "Zero periodic polling timers".into()
-            } else {
-                "Autonomous strata-watch active".into()
-            },
-        },
-        OriginPosturePillar {
-            label: "Reversible Storage",
-            active: recovery,
-            detail: format!(
-                "Btrfs snapshots {} · LUKS2 {}",
-                if recovery { "on" } else { "off" },
-                if encryption { "on" } else { "off" }
-            ),
-        },
-    ];
-    let active_count = pillars.iter().filter(|p| p.active).count();
-    let total_count = pillars.len();
-    OriginPostureSummary {
-        edition,
-        pillars,
-        active_count,
-        total_count,
-    }
 }
 
 // ── Packages ────────────────────────────────────────────────────────────────
@@ -961,8 +811,7 @@ pub struct PersistenceStatus {
 
 pub fn get_persistence_status(cfg: &AppConfig, doc: &JsonValue) -> PersistenceStatus {
     let preset = doc
-        .get_path(&["persistence", "preset"])
-        .and_then(|v| v.as_str())
+        .str_at(&["persistence", "preset"])
         .unwrap_or("workstation")
         .to_string();
     PersistenceStatus {
@@ -1236,7 +1085,7 @@ pub fn list_features(doc: &JsonValue) -> Vec<FeatureStatus> {
         .iter()
         .map(|&feat| {
             let default_enabled = feature_default_for_profile(feat, profile);
-            let explicit = doc.get_path(&["features", feat]).and_then(|v| v.as_bool());
+            let explicit = doc.bool_at(&["features", feat]);
             let enabled = explicit.unwrap_or(default_enabled);
             let is_override = explicit.is_some_and(|v| v != default_enabled);
             let (category, description, packages, services, persisted_paths, notes, requires_desktop) =
@@ -1403,21 +1252,12 @@ pub struct ProfileDetail {
     pub desktop_enabled: bool,
     pub power_policy: &'static str,
     pub default_audio: &'static str,
-    pub default_mac_rand: bool,
     pub default_thermald: bool,
     pub default_irqbalance: bool,
     pub default_nix_iso: bool,
     pub default_gaming: bool,
     pub default_tuning: bool,
     pub recommended_persistence: &'static str,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ProfileComparisonItem {
-    pub setting: &'static str,
-    pub current: String,
-    pub target: String,
-    pub changed: bool,
 }
 
 pub fn profile_detail_for(id: &str, active_id: &str) -> ProfileDetail {
@@ -1483,7 +1323,6 @@ pub fn profile_detail_for(id: &str, active_id: &str) -> ProfileDetail {
         } else {
             "balanced"
         },
-        default_mac_rand: id == "laptop" || id == "powersave",
         default_thermald: id == "laptop" || id == "powersave",
         default_irqbalance: id == "workstation" || id == "server",
         default_nix_iso: id != "server",
@@ -1501,96 +1340,6 @@ pub fn list_profiles(doc: &JsonValue) -> Vec<ProfileDetail> {
     profiles()
         .iter()
         .map(|&id| profile_detail_for(id, active))
-        .collect()
-}
-
-pub fn compare_profiles(doc: &JsonValue, target_profile: &str) -> Vec<ProfileComparisonItem> {
-    let current_id = doc
-        .get("profile")
-        .and_then(|v| v.as_str())
-        .unwrap_or("desktop");
-    let cur = profile_detail_for(current_id, current_id);
-    let tgt = profile_detail_for(target_profile, current_id);
-    let yn = |b: bool| if b { "Enabled" } else { "Disabled" }.to_string();
-
-    let rows = [
-        (
-            "Hardware Profile",
-            cur.title.to_string(),
-            tgt.title.to_string(),
-        ),
-        (
-            "Desktop Environment",
-            if cur.desktop_enabled {
-                "KDE Plasma 6 Wayland".into()
-            } else {
-                "Headless (No GUI)".into()
-            },
-            if tgt.desktop_enabled {
-                "KDE Plasma 6 Wayland".into()
-            } else {
-                "Headless (No GUI)".into()
-            },
-        ),
-        (
-            "sched_ext Scheduler",
-            cur.scheduler.to_string(),
-            tgt.scheduler.to_string(),
-        ),
-        (
-            "Performance Tuning",
-            yn(cur.default_tuning),
-            yn(tgt.default_tuning),
-        ),
-        (
-            "Power Profile",
-            cur.power_policy.to_string(),
-            tgt.power_policy.to_string(),
-        ),
-        (
-            "PipeWire Audio",
-            cur.default_audio.to_string(),
-            tgt.default_audio.to_string(),
-        ),
-        (
-            "Nix Daemon Isolation",
-            yn(cur.default_nix_iso),
-            yn(tgt.default_nix_iso),
-        ),
-        (
-            "Wi-Fi MAC Randomization",
-            yn(cur.default_mac_rand),
-            yn(tgt.default_mac_rand),
-        ),
-        (
-            "Intel Thermald",
-            yn(cur.default_thermald),
-            yn(tgt.default_thermald),
-        ),
-        (
-            "IRQ Balance",
-            yn(cur.default_irqbalance),
-            yn(tgt.default_irqbalance),
-        ),
-        (
-            "Default Gaming Feature",
-            yn(cur.default_gaming),
-            yn(tgt.default_gaming),
-        ),
-        (
-            "Recommended Persistence",
-            cur.recommended_persistence.to_string(),
-            tgt.recommended_persistence.to_string(),
-        ),
-    ];
-
-    rows.into_iter()
-        .map(|(setting, current, target)| ProfileComparisonItem {
-            changed: current != target,
-            setting,
-            current,
-            target,
-        })
         .collect()
 }
 
@@ -1866,43 +1615,24 @@ pub struct SecurityPolicySpec {
 
 pub fn get_security_status(doc: &JsonValue) -> SecurityStatus {
     let hardening = doc
-        .get_path(&["security", "hardening"])
-        .and_then(|v| v.as_str())
+        .str_at(&["security", "hardening"])
         .unwrap_or("standard")
         .to_string();
-    let firewall = doc
-        .get_path(&["security", "firewall"])
-        .and_then(|v| v.as_bool())
-        .unwrap_or(true);
+    let firewall = doc.bool_at(&["security", "firewall"]).unwrap_or(true);
     let allowed_tcp_ports = doc.get_string_list(&["security", "allowedTcpPorts"]);
     let allowed_udp_ports = doc.get_string_list(&["security", "allowedUdpPorts"]);
     let apparmor = doc
-        .get_path(&["security", "apparmor"])
-        .and_then(|v| v.as_bool())
+        .bool_at(&["security", "apparmor"])
         .unwrap_or(hardening == "strict");
-    let usb_guard = doc
-        .get_path(&["security", "usbGuard"])
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
-    let fido2 = doc
-        .get_path(&["security", "fido2"])
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
+    let usb_guard = doc.bool_at(&["security", "usbGuard"]).unwrap_or(false);
+    let fido2 = doc.bool_at(&["security", "fido2"]).unwrap_or(false);
     let auditd = doc
-        .get_path(&["security", "auditd"])
-        .and_then(|v| v.as_bool())
+        .bool_at(&["security", "auditd"])
         .unwrap_or(hardening == "strict");
-    let ssh_enable = doc
-        .get_path(&["security", "ssh", "enable"])
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
-    let ssh_port = doc
-        .get_path(&["security", "ssh", "port"])
-        .and_then(|v| v.as_i64())
-        .unwrap_or(22);
+    let ssh_enable = doc.bool_at(&["security", "ssh", "enable"]).unwrap_or(false);
+    let ssh_port = doc.i64_at(&["security", "ssh", "port"]).unwrap_or(22);
     let password_authentication = doc
-        .get_path(&["security", "ssh", "passwordAuthentication"])
-        .and_then(|v| v.as_bool())
+        .bool_at(&["security", "ssh", "passwordAuthentication"])
         .unwrap_or(true);
     let authorized_keys = doc.get_string_list(&["security", "ssh", "authorizedKeys"]);
     SecurityStatus {
@@ -2134,8 +1864,7 @@ pub fn list_monitors(doc: &JsonValue) -> Vec<MonitorConfig> {
 }
 
 pub fn get_desktop_motion_profile(doc: &JsonValue) -> String {
-    doc.get_path(&["desktop", "profile"])
-        .and_then(|v| v.as_str())
+    doc.str_at(&["desktop", "profile"])
         .unwrap_or("standard")
         .to_string()
 }
@@ -2275,21 +2004,15 @@ pub fn get_desktop_prefs(doc: &JsonValue) -> DesktopDisplayPrefs {
     DesktopDisplayPrefs {
         motion_profile: get_desktop_motion_profile(doc),
         audio_profile: doc
-            .get_path(&["desktop", "audioProfile"])
-            .and_then(|v| v.as_str())
+            .str_at(&["desktop", "audioProfile"])
             .unwrap_or(default_audio)
             .to_string(),
-        kde_connect: doc
-            .get_path(&["desktop", "kdeConnect"])
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false),
+        kde_connect: doc.bool_at(&["desktop", "kdeConnect"]).unwrap_or(false),
         night_light_enable: doc
-            .get_path(&["desktop", "nightLight", "enable"])
-            .and_then(|v| v.as_bool())
+            .bool_at(&["desktop", "nightLight", "enable"])
             .unwrap_or(false),
         night_light_temperature: doc
-            .get_path(&["desktop", "nightLight", "temperature"])
-            .and_then(|v| v.as_i64())
+            .i64_at(&["desktop", "nightLight", "temperature"])
             .unwrap_or(3500),
     }
 }
@@ -2364,30 +2087,18 @@ pub struct RecoveryPolicy {
 
 pub fn get_recovery_policy(doc: &JsonValue) -> RecoveryPolicy {
     RecoveryPolicy {
-        enable: doc
-            .get_path(&["recovery", "enable"])
-            .and_then(|v| v.as_bool())
-            .unwrap_or(true),
+        enable: doc.bool_at(&["recovery", "enable"]).unwrap_or(true),
         schedule: doc
-            .get_path(&["recovery", "schedule"])
-            .and_then(|v| v.as_str())
+            .str_at(&["recovery", "schedule"])
             .unwrap_or("daily")
             .to_string(),
-        retention: doc
-            .get_path(&["recovery", "retention"])
-            .and_then(|v| v.as_i64())
-            .unwrap_or(14),
-        min_free_percent: doc
-            .get_path(&["recovery", "minFreePercent"])
-            .and_then(|v| v.as_i64())
-            .unwrap_or(10),
+        retention: doc.i64_at(&["recovery", "retention"]).unwrap_or(14),
+        min_free_percent: doc.i64_at(&["recovery", "minFreePercent"]).unwrap_or(10),
         pre_rebuild_snapshot: doc
-            .get_path(&["recovery", "preRebuildSnapshot"])
-            .and_then(|v| v.as_bool())
+            .bool_at(&["recovery", "preRebuildSnapshot"])
             .unwrap_or(true),
         boot_health_check: doc
-            .get_path(&["recovery", "bootHealthCheck"])
-            .and_then(|v| v.as_bool())
+            .bool_at(&["recovery", "bootHealthCheck"])
             .unwrap_or(true),
     }
 }
@@ -2446,386 +2157,6 @@ pub fn update_recovery_policy(
             doc.set_path(
                 &["recovery", "bootHealthCheck"],
                 JsonValue::Bool(policy.boot_health_check),
-            );
-            Ok(())
-        },
-    )
-}
-
-// ── Autonomous Intelligence & Self-Healing Policy ───────────────────────────
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct IntelligencePolicy {
-    pub self_heal_enable: bool,
-    pub self_heal_mode: String,
-    pub interval_secs: i64,
-    pub cooldown_secs: i64,
-    pub max_retries_per_hour: i64,
-    pub storage_intelligence: bool,
-    pub security_integrity_monitor: bool,
-    pub performance_adaptive: bool,
-    pub thermal_guard_c: i64,
-    pub network_watchdog: bool,
-}
-
-pub fn get_intelligence_policy(doc: &JsonValue) -> IntelligencePolicy {
-    let profile = doc
-        .get("profile")
-        .and_then(|v| v.as_str())
-        .unwrap_or("desktop");
-    IntelligencePolicy {
-        self_heal_enable: doc
-            .get_path(&["selfHeal", "enable"])
-            .and_then(|v| v.as_bool())
-            .unwrap_or(true),
-        self_heal_mode: doc
-            .get_path(&["selfHeal", "mode"])
-            .and_then(|v| v.as_str())
-            .unwrap_or("safe")
-            .to_string(),
-        interval_secs: doc
-            .get_path(&["selfHeal", "intervalSecs"])
-            .and_then(|v| v.as_i64())
-            .unwrap_or(60),
-        cooldown_secs: doc
-            .get_path(&["selfHeal", "cooldownSecs"])
-            .and_then(|v| v.as_i64())
-            .unwrap_or(300),
-        max_retries_per_hour: doc
-            .get_path(&["selfHeal", "maxRetriesPerHour"])
-            .and_then(|v| v.as_i64())
-            .unwrap_or(3),
-        storage_intelligence: doc
-            .get_path(&["storage", "intelligence"])
-            .and_then(|v| v.as_bool())
-            .unwrap_or(true),
-        security_integrity_monitor: doc
-            .get_path(&["security", "integrityMonitor"])
-            .and_then(|v| v.as_bool())
-            .unwrap_or(true),
-        performance_adaptive: doc
-            .get_path(&["performance", "adaptive"])
-            .and_then(|v| v.as_bool())
-            .unwrap_or(profile == "laptop" || profile == "workstation"),
-        thermal_guard_c: doc
-            .get_path(&["performance", "thermalGuardC"])
-            .and_then(|v| v.as_i64())
-            .unwrap_or(85),
-        network_watchdog: doc
-            .get_path(&["network", "watchdog"])
-            .and_then(|v| v.as_bool())
-            .unwrap_or(true),
-    }
-}
-
-pub fn update_intelligence_policy(
-    cfg: &AppConfig,
-    policy: &IntelligencePolicy,
-) -> Result<SaveOutcome, StateError> {
-    let modes = crate::contract::self_heal_modes();
-    if !modes.contains(&policy.self_heal_mode.as_str()) {
-        return Err(StateError::InvalidInput(format!(
-            "invalid selfHeal.mode '{}' (expected: {})",
-            policy.self_heal_mode,
-            modes.join(", ")
-        )));
-    }
-    if !(30..=3600).contains(&policy.interval_secs) {
-        return Err(StateError::InvalidInput(
-            "selfHeal.intervalSecs must be between 30 and 3600".into(),
-        ));
-    }
-    if !(60..=3600).contains(&policy.cooldown_secs) {
-        return Err(StateError::InvalidInput(
-            "selfHeal.cooldownSecs must be between 60 and 3600".into(),
-        ));
-    }
-    if !(1..=10).contains(&policy.max_retries_per_hour) {
-        return Err(StateError::InvalidInput(
-            "selfHeal.maxRetriesPerHour must be between 1 and 10".into(),
-        ));
-    }
-    if !(65..=100).contains(&policy.thermal_guard_c) {
-        return Err(StateError::InvalidInput(
-            "performance.thermalGuardC must be between 65 and 100".into(),
-        ));
-    }
-    mutate_manifest(
-        cfg,
-        &format!(
-            "Updated autonomous intelligence & self-heal policy (enable={}, mode={}, interval={}s, adaptive={}, guard={}C)",
-            policy.self_heal_enable,
-            policy.self_heal_mode,
-            policy.interval_secs,
-            policy.performance_adaptive,
-            policy.thermal_guard_c
-        ),
-        |doc| {
-            doc.set_path(&["selfHeal", "enable"], JsonValue::Bool(policy.self_heal_enable));
-            doc.set_path(
-                &["selfHeal", "mode"],
-                JsonValue::String(policy.self_heal_mode.clone()),
-            );
-            doc.set_path(
-                &["selfHeal", "intervalSecs"],
-                JsonValue::Number(policy.interval_secs as f64),
-            );
-            doc.set_path(
-                &["selfHeal", "cooldownSecs"],
-                JsonValue::Number(policy.cooldown_secs as f64),
-            );
-            doc.set_path(
-                &["selfHeal", "maxRetriesPerHour"],
-                JsonValue::Number(policy.max_retries_per_hour as f64),
-            );
-            doc.set_path(
-                &["storage", "intelligence"],
-                JsonValue::Bool(policy.storage_intelligence),
-            );
-            doc.set_path(
-                &["security", "integrityMonitor"],
-                JsonValue::Bool(policy.security_integrity_monitor),
-            );
-            doc.set_path(
-                &["performance", "adaptive"],
-                JsonValue::Bool(policy.performance_adaptive),
-            );
-            doc.set_path(
-                &["performance", "thermalGuardC"],
-                JsonValue::Number(policy.thermal_guard_c as f64),
-            );
-            doc.set_path(
-                &["network", "watchdog"],
-                JsonValue::Bool(policy.network_watchdog),
-            );
-            Ok(())
-        },
-    )
-}
-
-pub fn get_orchestration_policy(doc: &JsonValue) -> crate::autonomy::OrchestrationPolicy {
-    crate::autonomy::OrchestrationPolicy {
-        enable: doc
-            .get_path(&["orchestration", "enable"])
-            .and_then(|v| v.as_bool())
-            .unwrap_or(true),
-        background_cpu_weight: doc
-            .get_path(&["orchestration", "backgroundCpuWeight"])
-            .and_then(|v| v.as_i64())
-            .unwrap_or(25),
-        background_io_weight: doc
-            .get_path(&["orchestration", "backgroundIoWeight"])
-            .and_then(|v| v.as_i64())
-            .unwrap_or(25),
-        background_memory_high_pct: doc
-            .get_path(&["orchestration", "backgroundMemoryHighPct"])
-            .and_then(|v| v.as_i64())
-            .unwrap_or(40),
-        interactive_memory_low_pct: doc
-            .get_path(&["orchestration", "interactiveMemoryLowPct"])
-            .and_then(|v| v.as_i64())
-            .unwrap_or(20),
-        defer_maintenance_on_battery: doc
-            .get_path(&["orchestration", "deferMaintenanceOnBattery"])
-            .and_then(|v| v.as_bool())
-            .unwrap_or(true),
-        defer_maintenance_psi_limit: doc
-            .get_path(&["orchestration", "deferMaintenancePsiLimit"])
-            .and_then(|v| v.as_i64())
-            .unwrap_or(15),
-        runtime_process_audit: doc
-            .get_path(&["security", "runtimeAudit"])
-            .and_then(|v| v.as_bool())
-            .unwrap_or(true),
-    }
-}
-
-pub fn update_orchestration_policy(
-    cfg: &AppConfig,
-    pol: &crate::autonomy::OrchestrationPolicy,
-) -> Result<SaveOutcome, StateError> {
-    if !(10..=100).contains(&pol.background_cpu_weight)
-        || !(10..=100).contains(&pol.background_io_weight)
-    {
-        return Err(StateError::InvalidInput(
-            "orchestration background CPU/IO weights must be between 10 and 100".into(),
-        ));
-    }
-    if !(15..=80).contains(&pol.background_memory_high_pct) {
-        return Err(StateError::InvalidInput(
-            "orchestration.backgroundMemoryHighPct must be between 15 and 80".into(),
-        ));
-    }
-    if !(5..=50).contains(&pol.interactive_memory_low_pct) {
-        return Err(StateError::InvalidInput(
-            "orchestration.interactiveMemoryLowPct must be between 5 and 50".into(),
-        ));
-    }
-    if !(5..=60).contains(&pol.defer_maintenance_psi_limit) {
-        return Err(StateError::InvalidInput(
-            "orchestration.deferMaintenancePsiLimit must be between 5 and 60".into(),
-        ));
-    }
-    mutate_manifest(
-        cfg,
-        &format!(
-            "Updated cgroup v2 orchestration & runtime audit policy (enable={}, bgCpu={}, bgMemHigh={}%, psiGate={}%, runtimeAudit={})",
-            pol.enable,
-            pol.background_cpu_weight,
-            pol.background_memory_high_pct,
-            pol.defer_maintenance_psi_limit,
-            pol.runtime_process_audit
-        ),
-        |doc| {
-            doc.set_path(&["orchestration", "enable"], JsonValue::Bool(pol.enable));
-            doc.set_path(
-                &["orchestration", "backgroundCpuWeight"],
-                JsonValue::Number(pol.background_cpu_weight as f64),
-            );
-            doc.set_path(
-                &["orchestration", "backgroundIoWeight"],
-                JsonValue::Number(pol.background_io_weight as f64),
-            );
-            doc.set_path(
-                &["orchestration", "backgroundMemoryHighPct"],
-                JsonValue::Number(pol.background_memory_high_pct as f64),
-            );
-            doc.set_path(
-                &["orchestration", "interactiveMemoryLowPct"],
-                JsonValue::Number(pol.interactive_memory_low_pct as f64),
-            );
-            doc.set_path(
-                &["orchestration", "deferMaintenanceOnBattery"],
-                JsonValue::Bool(pol.defer_maintenance_on_battery),
-            );
-            doc.set_path(
-                &["orchestration", "deferMaintenancePsiLimit"],
-                JsonValue::Number(pol.defer_maintenance_psi_limit as f64),
-            );
-            doc.set_path(
-                &["security", "runtimeAudit"],
-                JsonValue::Bool(pol.runtime_process_audit),
-            );
-            Ok(())
-        },
-    )
-}
-
-pub fn get_resilience_policy(doc: &JsonValue) -> crate::resilience::ResiliencePolicy {
-    crate::resilience::ResiliencePolicy {
-        enable: doc
-            .get_path(&["resilience", "enable"])
-            .and_then(|v| v.as_bool())
-            .unwrap_or(true),
-        config_drift_check: doc
-            .get_path(&["resilience", "configDriftCheck"])
-            .and_then(|v| v.as_bool())
-            .unwrap_or(true),
-        incident_correlation: doc
-            .get_path(&["resilience", "incidentCorrelation"])
-            .and_then(|v| v.as_bool())
-            .unwrap_or(true),
-        hardware_trends: doc
-            .get_path(&["resilience", "hardwareTrends"])
-            .and_then(|v| v.as_bool())
-            .unwrap_or(true),
-        post_activation_verify: doc
-            .get_path(&["resilience", "postActivationVerify"])
-            .and_then(|v| v.as_bool())
-            .unwrap_or(true),
-        max_rpo_hours: doc
-            .get_path(&["resilience", "maxRpoHours"])
-            .and_then(|v| v.as_i64())
-            .unwrap_or(36),
-        min_verified_snapshots: doc
-            .get_path(&["resilience", "minVerifiedSnapshots"])
-            .and_then(|v| v.as_i64())
-            .unwrap_or(1),
-        network_flap_threshold: doc
-            .get_path(&["resilience", "networkFlapThreshold"])
-            .and_then(|v| v.as_i64())
-            .unwrap_or(3),
-        off_host_target: doc
-            .get_path(&["resilience", "offHostTarget"])
-            .and_then(|v| v.as_str())
-            .filter(|s| !s.trim().is_empty())
-            .map(str::to_string),
-    }
-}
-
-pub fn update_resilience_policy(
-    cfg: &AppConfig,
-    pol: &crate::resilience::ResiliencePolicy,
-) -> Result<SaveOutcome, StateError> {
-    if !(1..=720).contains(&pol.max_rpo_hours) {
-        return Err(StateError::InvalidInput(
-            "resilience.maxRpoHours must be between 1 and 720".into(),
-        ));
-    }
-    if !(1..=30).contains(&pol.min_verified_snapshots) {
-        return Err(StateError::InvalidInput(
-            "resilience.minVerifiedSnapshots must be between 1 and 30".into(),
-        ));
-    }
-    if !(2..=20).contains(&pol.network_flap_threshold) {
-        return Err(StateError::InvalidInput(
-            "resilience.networkFlapThreshold must be between 2 and 20".into(),
-        ));
-    }
-    if let Some(ref target) = pol.off_host_target {
-        if !target.trim().is_empty() && !crate::resilience::is_valid_off_host_target(target) {
-            return Err(StateError::InvalidInput(
-                "resilience.offHostTarget must be a valid ssh://, btrfs://, s3://, or /mnt/ target without unsafe characters"
-                    .into(),
-            ));
-        }
-    }
-    mutate_manifest(
-        cfg,
-        &format!(
-            "Updated predictive resilience policy (enable={}, drift={}, incidents={}, rpo={}h, postVerify={})",
-            pol.enable,
-            pol.config_drift_check,
-            pol.incident_correlation,
-            pol.max_rpo_hours,
-            pol.post_activation_verify
-        ),
-        |doc| {
-            doc.set_path(&["resilience", "enable"], JsonValue::Bool(pol.enable));
-            doc.set_path(
-                &["resilience", "configDriftCheck"],
-                JsonValue::Bool(pol.config_drift_check),
-            );
-            doc.set_path(
-                &["resilience", "incidentCorrelation"],
-                JsonValue::Bool(pol.incident_correlation),
-            );
-            doc.set_path(
-                &["resilience", "hardwareTrends"],
-                JsonValue::Bool(pol.hardware_trends),
-            );
-            doc.set_path(
-                &["resilience", "postActivationVerify"],
-                JsonValue::Bool(pol.post_activation_verify),
-            );
-            doc.set_path(
-                &["resilience", "maxRpoHours"],
-                JsonValue::Number(pol.max_rpo_hours as f64),
-            );
-            doc.set_path(
-                &["resilience", "minVerifiedSnapshots"],
-                JsonValue::Number(pol.min_verified_snapshots as f64),
-            );
-            doc.set_path(
-                &["resilience", "networkFlapThreshold"],
-                JsonValue::Number(pol.network_flap_threshold as f64),
-            );
-            doc.set_path(
-                &["resilience", "offHostTarget"],
-                match &pol.off_host_target {
-                    Some(t) if !t.trim().is_empty() => JsonValue::String(t.trim().to_string()),
-                    _ => JsonValue::Null,
-                },
             );
             Ok(())
         },
@@ -2905,21 +2236,11 @@ pub fn extract_setup_spec(doc: &JsonValue) -> SystemSetupSpec {
         .unwrap_or("desktop")
         .to_string();
     let gaming_feat = doc
-        .get_path(&["features", "gaming"])
-        .and_then(|v| v.as_bool())
+        .bool_at(&["features", "gaming"])
         .unwrap_or(profile == "gaming");
-    let printing_feat = doc
-        .get_path(&["features", "printing"])
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
-    let scanning_feat = doc
-        .get_path(&["features", "scanning"])
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
-    let hardening = doc
-        .get_path(&["security", "hardening"])
-        .and_then(|v| v.as_str())
-        .unwrap_or("standard");
+    let printing_feat = doc.bool_at(&["features", "printing"]).unwrap_or(false);
+    let scanning_feat = doc.bool_at(&["features", "scanning"]).unwrap_or(false);
+    let hardening = doc.str_at(&["security", "hardening"]).unwrap_or("standard");
     SystemSetupSpec {
         hostname: doc
             .get("hostname")
@@ -2942,167 +2263,100 @@ pub fn extract_setup_spec(doc: &JsonValue) -> SystemSetupSpec {
             .unwrap_or("en_US.UTF-8")
             .to_string(),
         keyboard_layout: doc
-            .get_path(&["keyboard", "layout"])
-            .and_then(|v| v.as_str())
+            .str_at(&["keyboard", "layout"])
             .unwrap_or("us")
             .to_string(),
         keyboard_variant: doc
-            .get_path(&["keyboard", "variant"])
-            .and_then(|v| v.as_str())
+            .str_at(&["keyboard", "variant"])
             .unwrap_or("")
             .to_string(),
         keyboard_options: doc
-            .get_path(&["keyboard", "options"])
-            .and_then(|v| v.as_str())
+            .str_at(&["keyboard", "options"])
             .unwrap_or("")
             .to_string(),
         profile: profile.clone(),
         palette: doc
-            .get_path(&["theme", "palette"])
-            .and_then(|v| v.as_str())
+            .str_at(&["theme", "palette"])
             .unwrap_or("obsidian-cyan")
             .to_string(),
         disk: doc
-            .get_path(&["storage", "disk"])
-            .and_then(|v| v.as_str())
+            .str_at(&["storage", "disk"])
             .unwrap_or("/dev/vda")
             .to_string(),
-        encryption: doc
-            .get_path(&["storage", "encryption"])
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false),
-        smartd: doc
-            .get_path(&["storage", "smartd"])
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false),
-        tpm2_unlock: doc
-            .get_path(&["storage", "tpm2Unlock"])
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false),
+        encryption: doc.bool_at(&["storage", "encryption"]).unwrap_or(false),
+        smartd: doc.bool_at(&["storage", "smartd"]).unwrap_or(false),
+        tpm2_unlock: doc.bool_at(&["storage", "tpm2Unlock"]).unwrap_or(false),
         tmpfs_root_size: doc
-            .get_path(&["storage", "tmpfsRootSize"])
-            .and_then(|v| v.as_str())
+            .str_at(&["storage", "tmpfsRootSize"])
             .unwrap_or("25%")
             .to_string(),
         tmpfs_tmp_size: doc
-            .get_path(&["storage", "tmpfsTmpSize"])
-            .and_then(|v| v.as_str())
+            .str_at(&["storage", "tmpfsTmpSize"])
             .unwrap_or("25%")
             .to_string(),
-        zram_percent: doc
-            .get_path(&["storage", "zramPercent"])
-            .and_then(|v| v.as_i64())
-            .unwrap_or(100),
-        zram_max_gib: doc
-            .get_path(&["storage", "zramMaxGiB"])
-            .and_then(|v| v.as_i64())
-            .unwrap_or(8),
+        zram_percent: doc.i64_at(&["storage", "zramPercent"]).unwrap_or(100),
+        zram_max_gib: doc.i64_at(&["storage", "zramMaxGiB"]).unwrap_or(8),
         btrfs_auto_balance: doc
-            .get_path(&["storage", "btrfsAutoBalance"])
-            .and_then(|v| v.as_bool())
+            .bool_at(&["storage", "btrfsAutoBalance"])
             .unwrap_or(true),
         kernel: doc
-            .get_path(&["hardware", "kernel"])
-            .and_then(|v| v.as_str())
+            .str_at(&["hardware", "kernel"])
             .unwrap_or("latest")
             .to_string(),
         virtualization: doc
-            .get_path(&["hardware", "virtualization"])
-            .and_then(|v| v.as_str())
+            .str_at(&["hardware", "virtualization"])
             .unwrap_or("none")
             .to_string(),
-        fwupd: doc
-            .get_path(&["hardware", "fwupd"])
-            .and_then(|v| v.as_bool())
-            .unwrap_or(true),
+        fwupd: doc.bool_at(&["hardware", "fwupd"]).unwrap_or(true),
         thunderbolt: doc
-            .get_path(&["hardware", "thunderbolt"])
-            .and_then(|v| v.as_bool())
+            .bool_at(&["hardware", "thunderbolt"])
             .unwrap_or(profile == "laptop" || profile == "workstation"),
         sensors: doc
-            .get_path(&["hardware", "sensors"])
-            .and_then(|v| v.as_bool())
+            .bool_at(&["hardware", "sensors"])
             .unwrap_or(profile == "laptop"),
-        battery_charge_limit: doc
-            .get_path(&["hardware", "batteryChargeLimit"])
-            .and_then(|v| v.as_i64()),
-        nvidia_open: doc
-            .get_path(&["hardware", "nvidiaOpen"])
-            .and_then(|v| v.as_bool())
-            .unwrap_or(true),
+        battery_charge_limit: doc.i64_at(&["hardware", "batteryChargeLimit"]),
+        nvidia_open: doc.bool_at(&["hardware", "nvidiaOpen"]).unwrap_or(true),
         gpus: doc.get_string_list(&["hardware", "gpu"]),
         prime_intel: opt_str(&["hardware", "prime", "intelBusId"]),
         prime_amd: opt_str(&["hardware", "prime", "amdgpuBusId"]),
         prime_nvidia: opt_str(&["hardware", "prime", "nvidiaBusId"]),
         dns: doc
-            .get_path(&["network", "dns"])
-            .and_then(|v| v.as_str())
+            .str_at(&["network", "dns"])
             .unwrap_or("system")
             .to_string(),
         dns_over_tls: doc
-            .get_path(&["network", "dnsOverTls"])
-            .and_then(|v| v.as_str())
+            .str_at(&["network", "dnsOverTls"])
             .unwrap_or("opportunistic")
             .to_string(),
         dnssec: doc
-            .get_path(&["network", "dnssec"])
-            .and_then(|v| v.as_str())
+            .str_at(&["network", "dnssec"])
             .unwrap_or("allow-downgrade")
             .to_string(),
         mdns: doc
-            .get_path(&["network", "mdns"])
-            .and_then(|v| v.as_bool())
+            .bool_at(&["network", "mdns"])
             .unwrap_or(printing_feat || scanning_feat),
         mac_randomization: doc
-            .get_path(&["network", "macRandomization"])
-            .and_then(|v| v.as_bool())
-            .unwrap_or(profile == "laptop" || profile == "powersave"),
-        tailscale: doc
-            .get_path(&["network", "tailscale"])
-            .and_then(|v| v.as_bool())
+            .bool_at(&["network", "macRandomization"])
             .unwrap_or(false),
+        tailscale: doc.bool_at(&["network", "tailscale"]).unwrap_or(false),
         nts: doc
-            .get_path(&["network", "nts"])
-            .and_then(|v| v.as_bool())
+            .bool_at(&["network", "nts"])
             .unwrap_or(hardening == "strict"),
-        tcp_bbr: doc
-            .get_path(&["network", "tcpBbr"])
-            .and_then(|v| v.as_bool())
-            .unwrap_or(true),
-        tcp_mtu_probing: doc
-            .get_path(&["network", "tcpMtuProbing"])
-            .and_then(|v| v.as_bool())
-            .unwrap_or(true),
-        sqm_enable: doc
-            .get_path(&["network", "sqm", "enable"])
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false),
-        sqm_upload_mbit: doc
-            .get_path(&["network", "sqm", "uploadMbit"])
-            .and_then(|v| v.as_i64())
-            .unwrap_or(50),
-        sqm_download_mbit: doc
-            .get_path(&["network", "sqm", "downloadMbit"])
-            .and_then(|v| v.as_i64())
-            .unwrap_or(0),
+        tcp_bbr: doc.bool_at(&["network", "tcpBbr"]).unwrap_or(true),
+        tcp_mtu_probing: doc.bool_at(&["network", "tcpMtuProbing"]).unwrap_or(true),
+        sqm_enable: doc.bool_at(&["network", "sqm", "enable"]).unwrap_or(false),
+        sqm_upload_mbit: doc.i64_at(&["network", "sqm", "uploadMbit"]).unwrap_or(50),
+        sqm_download_mbit: doc.i64_at(&["network", "sqm", "downloadMbit"]).unwrap_or(0),
         sqm_rtt: doc
-            .get_path(&["network", "sqm", "rtt"])
-            .and_then(|v| v.as_str())
+            .str_at(&["network", "sqm", "rtt"])
             .unwrap_or("50ms")
             .to_string(),
-        qos_enable: doc
-            .get_path(&["network", "qos", "enable"])
-            .and_then(|v| v.as_bool())
-            .unwrap_or(true),
+        qos_enable: doc.bool_at(&["network", "qos", "enable"]).unwrap_or(true),
         qos_dscp: doc
-            .get_path(&["network", "qos", "dscp"])
-            .and_then(|v| v.as_str())
+            .str_at(&["network", "qos", "dscp"])
             .unwrap_or("ef")
             .to_string(),
-        qos_priority: doc
-            .get_path(&["network", "qos", "priority"])
-            .and_then(|v| v.as_i64())
-            .unwrap_or(6),
+        qos_priority: doc.i64_at(&["network", "qos", "priority"]).unwrap_or(6),
         qos_udp_ports: {
             if doc.get_path(&["network", "qos", "udpPorts"]).is_some() {
                 doc.get_string_list(&["network", "qos", "udpPorts"])
@@ -3115,37 +2369,29 @@ pub fn extract_setup_spec(doc: &JsonValue) -> SystemSetupSpec {
             }
         },
         perf_tuning: doc
-            .get_path(&["performance", "tuning"])
-            .and_then(|v| v.as_bool())
+            .bool_at(&["performance", "tuning"])
             .unwrap_or(profile != "powersave"),
         perf_scheduler: doc
-            .get_path(&["performance", "scheduler"])
-            .and_then(|v| v.as_str())
+            .str_at(&["performance", "scheduler"])
             .unwrap_or("auto")
             .to_string(),
         shader_cache_max_gib: doc
-            .get_path(&["performance", "shaderCacheMaxGiB"])
-            .and_then(|v| v.as_i64())
+            .i64_at(&["performance", "shaderCacheMaxGiB"])
             .unwrap_or(4),
         nix_daemon_isolation: doc
-            .get_path(&["performance", "nixDaemonIsolation"])
-            .and_then(|v| v.as_bool())
+            .bool_at(&["performance", "nixDaemonIsolation"])
             .unwrap_or(profile != "server"),
         gamemode: doc
-            .get_path(&["performance", "gamemode"])
-            .and_then(|v| v.as_bool())
+            .bool_at(&["performance", "gamemode"])
             .unwrap_or(gaming_feat || profile == "gaming"),
         thermald: doc
-            .get_path(&["performance", "thermald"])
-            .and_then(|v| v.as_bool())
+            .bool_at(&["performance", "thermald"])
             .unwrap_or(profile == "laptop" || profile == "powersave"),
         irqbalance: doc
-            .get_path(&["performance", "irqbalance"])
-            .and_then(|v| v.as_bool())
+            .bool_at(&["performance", "irqbalance"])
             .unwrap_or(profile == "workstation" || profile == "server"),
         oomd_memory_pressure_limit: doc
-            .get_path(&["performance", "oomdMemoryPressureLimit"])
-            .and_then(|v| v.as_i64())
+            .i64_at(&["performance", "oomdMemoryPressureLimit"])
             .unwrap_or(80),
     }
 }
@@ -3672,6 +2918,48 @@ mod tests {
     }
 
     #[test]
+    fn test_orchestration_policy_schema_and_state_roundtrip() {
+        let (dir, cfg) = test_cfg("maintenance-limits");
+        let mut legacy = default_manifest_template();
+        let limits = JsonValue::parse(
+            r#"{
+            "enable": true,
+            "backgroundCpuWeight": 20,
+            "backgroundIoWeight": 15,
+            "backgroundMemoryHighPct": 35,
+            "interactiveMemoryLowPct": 25
+        }"#,
+        )
+        .unwrap();
+        legacy.set("orchestration", limits.clone());
+        legacy.set_path(
+            &["orchestration", "deferMaintenancePsiLimit"],
+            JsonValue::Number(20.0),
+        );
+        legacy.set_path(&["security", "runtimeAudit"], JsonValue::Bool(false));
+        legacy.set_path(&["selfHeal", "enable"], JsonValue::Bool(true));
+        let source = dir.join("legacy.json");
+        fs::write(&source, legacy.to_string_pretty()).unwrap();
+        import_manifest_from_file(&cfg, &source).unwrap();
+
+        let loaded = load_manifest(&cfg.manifest_path.value).unwrap();
+        assert!(validate_manifest(&loaded).is_ok());
+        assert_eq!(loaded.get("orchestration"), Some(&limits));
+        assert!(loaded.get("selfHeal").is_none());
+        assert!(loaded.get_path(&["security", "runtimeAudit"]).is_none());
+
+        let mut invalid = loaded.clone();
+        invalid.set_path(
+            &["orchestration", "backgroundMemoryHighPct"],
+            JsonValue::Number(95.0),
+        );
+        assert!(validate_manifest(&invalid).is_err());
+        assert!(save_manifest_atomic(&cfg, &invalid, "Invalid limit").is_err());
+        assert_eq!(load_manifest(&cfg.manifest_path.value).unwrap(), loaded);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn test_packages_persist_features_profiles_ssh_monitors() {
         let (dir, cfg) = test_cfg("domains");
 
@@ -4001,34 +3289,6 @@ mod tests {
             rec
         );
 
-        // Intelligence & self-heal policy round-trip + invalid bounds
-        let intel = IntelligencePolicy {
-            self_heal_enable: true,
-            self_heal_mode: "aggressive".into(),
-            interval_secs: 45,
-            cooldown_secs: 180,
-            max_retries_per_hour: 4,
-            storage_intelligence: true,
-            security_integrity_monitor: true,
-            performance_adaptive: true,
-            thermal_guard_c: 82,
-            network_watchdog: true,
-        };
-        update_intelligence_policy(&cfg, &intel).unwrap();
-        assert_eq!(
-            get_intelligence_policy(&load_manifest(&cfg.manifest_path.value).unwrap()),
-            intel
-        );
-        assert!(matches!(
-            update_intelligence_policy(
-                &cfg,
-                &IntelligencePolicy {
-                    self_heal_mode: "invalid".into(),
-                    ..intel
-                }
-            ),
-            Err(StateError::InvalidInput(_))
-        ));
         assert!(matches!(
             update_recovery_policy(
                 &cfg,
@@ -4226,19 +3486,8 @@ mod tests {
     }
 
     #[test]
-    fn test_profile_comparison_bundles_extra_users_and_manifest_export() {
+    fn test_profile_bundles_extra_users_and_manifest_export() {
         let (dir, mut cfg) = test_cfg("profiles-users");
-        let doc = load_manifest(&cfg.manifest_path.value).unwrap();
-
-        // Profile comparison & feature overrides
-        let cmp = compare_profiles(&doc, "server");
-        assert!(cmp
-            .iter()
-            .any(|c| c.setting == "Desktop Environment" && c.changed));
-        assert!(cmp
-            .iter()
-            .any(|c| c.setting == "sched_ext Scheduler" && c.changed));
-
         set_feature(&cfg, "containers", true).unwrap();
         let fl = list_features(&load_manifest(&cfg.manifest_path.value).unwrap());
         let cont = fl.iter().find(|f| f.name == "containers").unwrap();
@@ -4295,40 +3544,32 @@ mod tests {
     }
 
     #[test]
-    fn test_origin_edition_posture_and_switch() {
+    fn test_edition_switch_preserves_network_settings() {
         let (dir, cfg) = test_cfg("origin-state");
 
         initialize_origin_manifest(&cfg).unwrap();
         let origin_doc = load_manifest(&cfg.manifest_path.value).unwrap();
         assert_eq!(get_edition(&origin_doc), "origin");
-        let posture = evaluate_origin_posture(&origin_doc);
-        assert_eq!(posture.edition, "origin");
-        assert_eq!(posture.active_count, posture.total_count);
-        assert_eq!(posture.total_count, 6);
+        assert_eq!(origin_doc.str_at(&["network", "dns"]), Some("system"));
+        mutate_manifest(&cfg, "Custom DNS", |doc| {
+            doc.set_path(&["network", "dns"], JsonValue::String("mullvad".into()));
+            Ok(())
+        })
+        .unwrap();
 
         // Switch to standard with recommended defaults
         set_edition(&cfg, "standard", true).unwrap();
         let std_doc = load_manifest(&cfg.manifest_path.value).unwrap();
         assert_eq!(get_edition(&std_doc), "standard");
-        assert_eq!(
-            std_doc
-                .get_path(&["selfHeal", "enable"])
-                .and_then(|v| v.as_bool()),
-            Some(true)
-        );
 
-        // Switch back to origin and verify all 6 safeguards restore
+        assert!(std_doc.get("selfHeal").is_none());
+
         set_edition(&cfg, "origin", true).unwrap();
         let restored = load_manifest(&cfg.manifest_path.value).unwrap();
         assert_eq!(get_edition(&restored), "origin");
-        let restored_posture = evaluate_origin_posture(&restored);
-        assert_eq!(restored_posture.active_count, restored_posture.total_count);
-        assert_eq!(
-            restored
-                .get_path(&["network", "dns"])
-                .and_then(|v| v.as_str()),
-            Some("quad9")
-        );
+        assert_eq!(restored.str_at(&["network", "dns"]), Some("mullvad"));
+        assert_eq!(restored.str_at(&["persistence", "preset"]), Some("minimal"));
+        assert_eq!(restored.bool_at(&["security", "apparmor"]), Some(true));
 
         // Invalid edition rejected cleanly
         assert!(matches!(

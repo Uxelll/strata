@@ -2,7 +2,6 @@
 members = [
     "crates/strata-core",
     "crates/strata-priv-helper",
-    "crates/strata-watch",
     "crates/strata-desktop",
 ]
 resolver = "2"

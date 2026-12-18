@@ -1,5 +1,5 @@
 {
-  description = "StrataOS Origin — Focused, Stateless, Reproducible, Privacy-First Linux Distribution";
+  description = "StrataOS Origin — A lightweight, reproducible Linux desktop with built-in rollbacks";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";

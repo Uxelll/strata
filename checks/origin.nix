@@ -1,7 +1,5 @@
 # StrataOS Origin Edition Verification Check:
-# Verifies Origin identity, privacy-first defaults, quiet runtime posture,
-# zero-telemetry browser/desktop hygiene, manifest.origin.json validity,
-# headless server purity, and full user override sovereignty.
+# Verify edition identity, network defaults, desktop services and explicit overrides.
 { lib, strataLib, pkgs }:
 
 let
@@ -23,8 +21,16 @@ let
       storage.encryption = true;
       theme.palette = "origin-linen";
       network.dns = "mullvad";
+      network.dnsOverTls = "strict";
+      network.dnssec = "strict";
+      network.macRandomization = true;
+      network.nts = true;
       features.flatpak = true;
+      # Old manifests must not reactivate retired services.
       selfHeal.enable = true;
+      resilience.enable = true;
+      security.runtimeAudit = true;
+      orchestration.deferMaintenancePsiLimit = 12;
     };
   }).config;
 
@@ -46,12 +52,14 @@ let
     map (a: a.message) (builtins.filter (a: !a.assertion) cfg.assertions);
 
   originActivated = builtins.fromJSON originDesktopCfg.environment.etc."strata/activated-manifest.json".text;
-  originPosture = builtins.fromJSON originDesktopCfg.environment.etc."strata/origin-posture.json".text;
-  firefoxPolicies = builtins.fromJSON originDesktopCfg.environment.etc."firefox/policies/policies.json".text;
   pkgNames = cfg: map (p: p.pname or (p.name or "")) cfg.environment.systemPackages;
   mountWants = cfg: map (m: m.where) cfg.systemd.mounts;
 
   assertions = [
+    (!(originOverrideCfg.strata.security ? runtimeAudit))
+    (!(originOverrideCfg.strata.orchestration ? deferMaintenancePsiLimit))
+    (!(originOverrideCfg.systemd.timers ? strata-watch))
+    (!(originOverrideCfg.systemd.services ? strata-post-activation-verify))
     # 0. All Origin evaluation targets pass all contract assertions cleanly
     (failedAssertions originDesktopCfg == [ ])
     (failedAssertions originOverrideCfg == [ ])
@@ -64,13 +72,7 @@ let
     (originDesktopCfg.system.nixos.distroId == "strata-origin")
     (originDesktopCfg.environment.etc."strata/edition".text == "origin\n")
     (originActivated.edition == "origin")
-    (originPosture.edition == "origin")
-    (originPosture.ephemeralRoot == true)
-    (originPosture.encryptedDns == true)
-    (originPosture.authenticatedTime == true)
-    (originPosture.mandatoryAccessControl == true)
-    (originPosture.quietBackground == true)
-    (originPosture.persistencePreset == "minimal")
+    (!(originDesktopCfg.environment.etc ? "strata/origin-posture.json"))
 
     # 2. Signature Origin palette & ephemeral persistence purity
     (originDesktopCfg.strata.theme.palette == "origin-stone")
@@ -80,51 +82,42 @@ let
     (originDesktopCfg.services.flatpak.enable == false)
     (originDesktopCfg.strata.desktop.kdeConnect == false)
 
-    # 3. Privacy-first networking: Quad9 + strict DoT + strict DNSSEC + MAC rand + Chrony NTS
-    (originDesktopCfg.strata.network.dns == "quad9")
-    (originDesktopCfg.strata.network.dnsOverTls == "strict")
-    (originDesktopCfg.strata.network.dnssec == "strict")
+    # 3. Use the same resolver defaults in both editions.
+    (originActivated.network.dns == "system")
+    (originManifestCfg.strata.network.dns == "system")
     (originDesktopCfg.services.resolved.enable == true)
-    (originDesktopCfg.services.resolved.settings.Resolve.DNSOverTLS == "yes")
-    (originDesktopCfg.services.resolved.settings.Resolve.DNSSEC == "yes")
-    (originDesktopCfg.networking.networkmanager.wifi.scanRandMacAddress == true)
-    (originDesktopCfg.networking.networkmanager.wifi.macAddress == "random")
-    (originDesktopCfg.services.chrony.enable == true)
-    (originDesktopCfg.services.chrony.enableNTS == true)
-    (originDesktopCfg.services.timesyncd.enable == false)
-    (originDesktopCfg.services.avahi.enable == false)
+    (originDesktopCfg.services.resolved.settings.Resolve.DNSOverTLS == "opportunistic")
+    (originDesktopCfg.services.resolved.settings.Resolve.DNSSEC == "allow-downgrade")
+    (!originDesktopCfg.strata.network.macRandomization)
+    (!originDesktopCfg.strata.network.nts)
 
     # 4. Focused security & quiet runtime (zero periodic strata-watch polling, passive cgroups + snapshots active)
     (originDesktopCfg.security.apparmor.enable == true)
     (originDesktopCfg.networking.firewall.enable == true)
     (originDesktopCfg.services.openssh.enable == false)
-    (originDesktopCfg.strata.selfHeal.enable == false)
     (!(originDesktopCfg.systemd.timers ? strata-watch))
     (!(originDesktopCfg.systemd.services ? strata-watch))
-    (originDesktopCfg.strata.resilience.enable == false)
     (!(originDesktopCfg.systemd.services ? strata-post-activation-verify))
     (originDesktopCfg.strata.orchestration.enable == true)
     (originDesktopCfg.systemd.slices ? strata-background)
     (originDesktopCfg.strata.recovery.enable == true)
     (originDesktopCfg.systemd.timers ? strata-persist-snapshot)
 
-    # 5. Zero-telemetry Firefox & KDE Plasma desktop hygiene
-    (firefoxPolicies.policies.DisableTelemetry == true)
-    (firefoxPolicies.policies.DisablePocket == true)
-    (firefoxPolicies.policies.DisableFirefoxStudies == true)
-    (firefoxPolicies.policies.HttpsOnlyMode == "force_enabled")
-    (firefoxPolicies.policies.DNSOverHTTPS.Enabled == false)
-    (lib.hasInfix "FeedbackLevel=0" originDesktopCfg.environment.etc."xdg/PlasmaUserFeedback".text)
+    # 5. Leave browser and desktop preferences to the user.
+    (!(originDesktopCfg.environment.etc ? "firefox/policies/policies.json"))
+    (!(originDesktopCfg.environment.etc ? "xdg/PlasmaUserFeedback"))
 
     # 6. Full user override sovereignty over Origin defaults
     (originOverrideCfg.strata.edition == "origin")
     (originOverrideCfg.strata.theme.palette == "origin-linen")
     (lib.hasInfix "gtk-application-prefer-dark-theme=0" originOverrideCfg.environment.etc."xdg/gtk-3.0/settings.ini".text)
     (originOverrideCfg.strata.network.dns == "mullvad")
+    (originOverrideCfg.services.resolved.settings.Resolve.DNSOverTLS == "yes")
+    (originOverrideCfg.services.resolved.settings.Resolve.DNSSEC == "yes")
+    (originOverrideCfg.networking.networkmanager.wifi.macAddress == "random")
+    (originOverrideCfg.services.chrony.enableNTS == true)
     (originOverrideCfg.strata.features.flatpak == true)
     (originOverrideCfg.services.flatpak.enable == true)
-    (originOverrideCfg.strata.selfHeal.enable == true)
-    (originOverrideCfg.systemd.timers ? strata-watch)
 
     # 7. Headless Origin server purity (no GUI or browser policies)
     (originServerCfg.strata.desktop.enable == false)
@@ -140,5 +133,5 @@ let
 in
 assert lib.all (x: x) assertions;
 pkgs.runCommandLocal "check-strata-origin" { } ''
-  echo "PASS: StrataOS Origin identity, privacy-first defaults, quiet runtime, browser hygiene, and override sovereignty verified." > "$out"
+  echo "PASS: Origin identity, defaults and overrides verified." > "$out"
 ''

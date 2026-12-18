@@ -4,7 +4,7 @@
 use crate::contract::{
     audio_profiles, dns_modes, dns_over_tls_modes, dnssec_modes, editions, features, gpu_vendors,
     hardening_levels, kernels, palettes, persistence_presets, preseed_allowed_keys, profiles,
-    recovery_schedules, reserved_usernames, schedulers, self_heal_modes, virt_types,
+    recovery_schedules, reserved_usernames, schedulers, virt_types,
 };
 use crate::json::JsonValue;
 use std::collections::BTreeSet;
@@ -14,19 +14,8 @@ pub const DESKTOP_MOTION_PROFILES: &[&str] = &["standard", "reduced-motion"];
 pub const VRR_MODES: &[&str] = &["automatic", "always", "never"];
 pub const ROTATIONS: &[&str] = &["normal", "left", "right", "inverted"];
 
-pub(crate) fn has_strict_dns_conflict(
-    edition: Option<&str>,
-    dns: Option<&str>,
-    dns_over_tls: Option<&str>,
-) -> bool {
-    // Match the effective defaults in modules/options.nix and modules/origin.nix.
-    let (default_dns, default_dns_over_tls) = if edition == Some("origin") {
-        ("quad9", "strict")
-    } else {
-        ("system", "opportunistic")
-    };
-    dns.unwrap_or(default_dns) == "system"
-        && dns_over_tls.unwrap_or(default_dns_over_tls) == "strict"
+pub(crate) fn has_strict_dns_conflict(dns: Option<&str>, dns_over_tls: Option<&str>) -> bool {
+    dns.unwrap_or("system") == "system" && dns_over_tls == Some("strict")
 }
 
 pub fn is_valid_hostname(s: &str) -> bool {
@@ -376,22 +365,8 @@ pub fn validate_manifest(doc: &JsonValue) -> Result<(), Vec<String>> {
         "storage.btrfsAutoBalance",
         &mut errors,
     );
-    check_bool(
-        doc,
-        &["storage", "intelligence"],
-        "storage.intelligence",
-        &mut errors,
-    );
-    let enc_on = doc
-        .get_path(&["storage", "encryption"])
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
-    if doc
-        .get_path(&["storage", "tpm2Unlock"])
-        .and_then(|v| v.as_bool())
-        == Some(true)
-        && !enc_on
-    {
+    let enc_on = doc.bool_at(&["storage", "encryption"]).unwrap_or(false);
+    if doc.bool_at(&["storage", "tpm2Unlock"]) == Some(true) && !enc_on {
         errors.push("storage.tpm2Unlock requires storage.encryption = true".into());
     }
 
@@ -590,18 +565,6 @@ pub fn validate_manifest(doc: &JsonValue) -> Result<(), Vec<String>> {
     );
     check_bool(doc, &["security", "fido2"], "security.fido2", &mut errors);
     check_bool(doc, &["security", "auditd"], "security.auditd", &mut errors);
-    check_bool(
-        doc,
-        &["security", "integrityMonitor"],
-        "security.integrityMonitor",
-        &mut errors,
-    );
-    check_bool(
-        doc,
-        &["security", "runtimeAudit"],
-        "security.runtimeAudit",
-        &mut errors,
-    );
 
     let mut extra_user_ssh_keys = 0usize;
     if let Some(users_val) = doc.get("extraUsers") {
@@ -788,8 +751,8 @@ pub fn validate_manifest(doc: &JsonValue) -> Result<(), Vec<String>> {
         &mut errors,
     );
     if has_strict_dns_conflict(
-        doc.get("edition").and_then(JsonValue::as_str),
-        doc.get_path(&["network", "dns"]).and_then(JsonValue::as_str),
+        doc.get_path(&["network", "dns"])
+            .and_then(JsonValue::as_str),
         doc.get_path(&["network", "dnsOverTls"])
             .and_then(JsonValue::as_str),
     ) {
@@ -812,12 +775,6 @@ pub fn validate_manifest(doc: &JsonValue) -> Result<(), Vec<String>> {
         &mut errors,
     );
     check_bool(doc, &["network", "nts"], "network.nts", &mut errors);
-    check_bool(
-        doc,
-        &["network", "watchdog"],
-        "network.watchdog",
-        &mut errors,
-    );
     if let Some(up) = doc.get_path(&["network", "sqm", "uploadMbit"]) {
         match up.as_i64() {
             Some(v) if v >= 1 => {}
@@ -836,10 +793,7 @@ pub fn validate_manifest(doc: &JsonValue) -> Result<(), Vec<String>> {
             _ => errors.push("network.sqm.rtt must match '<integer>(us|ms|s)'".into()),
         }
     }
-    let qos_enabled = doc
-        .get_path(&["network", "qos", "enable"])
-        .and_then(|v| v.as_bool())
-        .unwrap_or(true);
+    let qos_enabled = doc.bool_at(&["network", "qos", "enable"]).unwrap_or(true);
     if let Some(dscp) = doc.get_path(&["network", "qos", "dscp"]) {
         match dscp.as_str() {
             Some(s) if DSCP_MODES.contains(&s) => {}
@@ -921,20 +875,6 @@ pub fn validate_manifest(doc: &JsonValue) -> Result<(), Vec<String>> {
         "performance.oomdMemoryPressureLimit",
         &mut errors,
     );
-    check_bool(
-        doc,
-        &["performance", "adaptive"],
-        "performance.adaptive",
-        &mut errors,
-    );
-    check_int_range(
-        doc,
-        &["performance", "thermalGuardC"],
-        65,
-        100,
-        "performance.thermalGuardC",
-        &mut errors,
-    );
 
     if let Some(rec) = doc.get("recovery") {
         if rec.as_object().is_none() {
@@ -974,45 +914,6 @@ pub fn validate_manifest(doc: &JsonValue) -> Result<(), Vec<String>> {
                 doc,
                 &["recovery", "bootHealthCheck"],
                 "recovery.bootHealthCheck",
-                &mut errors,
-            );
-        }
-    }
-
-    if let Some(sh) = doc.get("selfHeal") {
-        if sh.as_object().is_none() {
-            errors.push("selfHeal must be an object".into());
-        } else {
-            check_bool(doc, &["selfHeal", "enable"], "selfHeal.enable", &mut errors);
-            check_enum(
-                doc,
-                &["selfHeal", "mode"],
-                self_heal_modes(),
-                "selfHeal.mode",
-                &mut errors,
-            );
-            check_int_range(
-                doc,
-                &["selfHeal", "intervalSecs"],
-                30,
-                3600,
-                "selfHeal.intervalSecs",
-                &mut errors,
-            );
-            check_int_range(
-                doc,
-                &["selfHeal", "cooldownSecs"],
-                60,
-                3600,
-                "selfHeal.cooldownSecs",
-                &mut errors,
-            );
-            check_int_range(
-                doc,
-                &["selfHeal", "maxRetriesPerHour"],
-                1,
-                10,
-                "selfHeal.maxRetriesPerHour",
                 &mut errors,
             );
         }
@@ -1060,92 +961,6 @@ pub fn validate_manifest(doc: &JsonValue) -> Result<(), Vec<String>> {
                 "orchestration.interactiveMemoryLowPct",
                 &mut errors,
             );
-            check_bool(
-                doc,
-                &["orchestration", "deferMaintenanceOnBattery"],
-                "orchestration.deferMaintenanceOnBattery",
-                &mut errors,
-            );
-            check_int_range(
-                doc,
-                &["orchestration", "deferMaintenancePsiLimit"],
-                5,
-                60,
-                "orchestration.deferMaintenancePsiLimit",
-                &mut errors,
-            );
-        }
-    }
-
-    if let Some(res) = doc.get("resilience") {
-        if res.as_object().is_none() {
-            errors.push("resilience must be an object".into());
-        } else {
-            check_bool(
-                doc,
-                &["resilience", "enable"],
-                "resilience.enable",
-                &mut errors,
-            );
-            check_bool(
-                doc,
-                &["resilience", "configDriftCheck"],
-                "resilience.configDriftCheck",
-                &mut errors,
-            );
-            check_bool(
-                doc,
-                &["resilience", "incidentCorrelation"],
-                "resilience.incidentCorrelation",
-                &mut errors,
-            );
-            check_bool(
-                doc,
-                &["resilience", "hardwareTrends"],
-                "resilience.hardwareTrends",
-                &mut errors,
-            );
-            check_bool(
-                doc,
-                &["resilience", "postActivationVerify"],
-                "resilience.postActivationVerify",
-                &mut errors,
-            );
-            check_int_range(
-                doc,
-                &["resilience", "maxRpoHours"],
-                1,
-                720,
-                "resilience.maxRpoHours",
-                &mut errors,
-            );
-            check_int_range(
-                doc,
-                &["resilience", "minVerifiedSnapshots"],
-                1,
-                30,
-                "resilience.minVerifiedSnapshots",
-                &mut errors,
-            );
-            check_int_range(
-                doc,
-                &["resilience", "networkFlapThreshold"],
-                2,
-                20,
-                "resilience.networkFlapThreshold",
-                &mut errors,
-            );
-            if let Some(t) = doc.get_path(&["resilience", "offHostTarget"]) {
-                if !t.is_null() {
-                    match t.as_str() {
-                        Some(s) if crate::resilience::is_valid_off_host_target(s) => {}
-                        _ => errors.push(
-                            "resilience.offHostTarget must be null or a valid ssh://, btrfs://, s3://, /mnt/, /media/, or /run/media/ target without whitespace or shell metacharacters"
-                                .into(),
-                        ),
-                    }
-                }
-            }
         }
     }
 
@@ -1283,6 +1098,18 @@ pub fn validate_preseed(doc: &JsonValue) -> Result<(), Vec<String>> {
 /// Ensures required Schema v2 defaults are populated on a manifest object.
 pub fn normalize_to_v2(doc: &JsonValue) -> JsonValue {
     let mut out = doc.clone();
+    for (&section, keys) in &crate::contract::contract().retired_fields {
+        let target = if section.is_empty() {
+            &mut out
+        } else if let Some(value) = out.get_mut(section) {
+            value
+        } else {
+            continue;
+        };
+        for key in keys {
+            target.remove(key);
+        }
+    }
     out.set("schemaVersion", JsonValue::Number(2.0));
 
     for (key, def) in [
@@ -1329,6 +1156,11 @@ mod tests {
             r#"{"edition":"origin","storage":{"disk":"/dev/vda"},"network":{"dns":"system"}}"#,
         )
         .unwrap();
+        assert_eq!(validate_preseed(&doc), Ok(()));
+        doc.set_path(
+            &["network", "dnsOverTls"],
+            JsonValue::String("strict".into()),
+        );
         let errors = validate_preseed(&doc).unwrap_err();
         assert!(errors.iter().any(|e| e.contains("dnsOverTls = 'strict'")));
 
@@ -1342,7 +1174,10 @@ mod tests {
             "network",
             JsonValue::parse(r#"{"dnsOverTls":"strict"}"#).unwrap(),
         );
-        assert_eq!(validate_preseed(&doc), Ok(()));
+        assert!(validate_preseed(&doc)
+            .unwrap_err()
+            .iter()
+            .any(|e| e.contains("dnsOverTls = 'strict'")));
         doc.set("edition", JsonValue::String("standard".into()));
         let errors = validate_preseed(&doc).unwrap_err();
         assert!(errors.iter().any(|e| e.contains("dnsOverTls = 'strict'")));
@@ -1566,8 +1401,7 @@ mod tests {
               "features": { "virtualization": true, "scanning": true, "nixLd": true },
               "network": { "dns": "cloudflare", "dnsOverTls": "strict", "dnssec": "strict", "mdns": true, "macRandomization": true, "tailscale": true, "nts": true },
               "performance": { "nixDaemonIsolation": true, "gamemode": true, "thermald": true, "irqbalance": false, "oomdMemoryPressureLimit": 75 },
-              "recovery": { "enable": true, "schedule": "hourly", "retention": 24, "minFreePercent": 15, "preRebuildSnapshot": true, "bootHealthCheck": true },
-              "selfHeal": { "enable": true, "mode": "safe", "intervalSecs": 60, "cooldownSecs": 300, "maxRetriesPerHour": 3 }
+              "recovery": { "enable": true, "schedule": "hourly", "retention": 24, "minFreePercent": 15, "preRebuildSnapshot": true, "bootHealthCheck": true }
             }"#,
         )
         .unwrap();
@@ -1585,9 +1419,8 @@ mod tests {
               "security": { "allowedTcpPorts": ["080"], "allowedUdpPorts": ["500-100"], "auditd": "strict", "ssh": { "port": 70000 } },
               "features": { "virtualization": "yes" },
               "network": { "dns": "system", "dnsOverTls": "strict", "dnssec": "bogus", "nts": 1 },
-              "performance": { "oomdMemoryPressureLimit": 40, "adaptive": "auto", "thermalGuardC": 120 },
-              "recovery": { "schedule": "yearly", "retention": 120, "minFreePercent": 80, "preRebuildSnapshot": "always", "bootHealthCheck": 0 },
-              "selfHeal": { "enable": "yes", "mode": "reckless", "intervalSecs": 5, "cooldownSecs": 10, "maxRetriesPerHour": 50 }
+              "performance": { "oomdMemoryPressureLimit": 40 },
+              "recovery": { "schedule": "yearly", "retention": 120, "minFreePercent": 80, "preRebuildSnapshot": "always", "bootHealthCheck": 0 }
             }"#,
         )
         .unwrap();
@@ -1606,8 +1439,6 @@ mod tests {
         assert!(errs.iter().any(|e| e.contains("network.dnssec")));
         assert!(errs.iter().any(|e| e.contains("network.nts")));
         assert!(errs.iter().any(|e| e.contains("oomdMemoryPressureLimit")));
-        assert!(errs.iter().any(|e| e.contains("performance.adaptive")));
-        assert!(errs.iter().any(|e| e.contains("performance.thermalGuardC")));
         assert!(errs.iter().any(|e| e.contains("recovery.schedule")));
         assert!(errs.iter().any(|e| e.contains("recovery.retention")));
         assert!(errs.iter().any(|e| e.contains("recovery.minFreePercent")));
@@ -1615,11 +1446,5 @@ mod tests {
             .iter()
             .any(|e| e.contains("recovery.preRebuildSnapshot")));
         assert!(errs.iter().any(|e| e.contains("recovery.bootHealthCheck")));
-        assert!(errs.iter().any(|e| e.contains("selfHeal.mode")));
-        assert!(errs.iter().any(|e| e.contains("selfHeal.intervalSecs")));
-        assert!(errs.iter().any(|e| e.contains("selfHeal.cooldownSecs")));
-        assert!(errs
-            .iter()
-            .any(|e| e.contains("selfHeal.maxRetriesPerHour")));
     }
 }

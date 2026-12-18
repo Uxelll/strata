@@ -1,19 +1,15 @@
 //! Confirmation Action Dispatch, Command Palette Filtering & Overlay Controls for `StrataApp`.
 
-use crate::history::clear_history;
 use crate::installer::{execute_install_with_elevation, execute_repair_with_elevation};
 use crate::lifecycle::{cancel_closure_preview, clean_system, rebuild_direct, rollback_generation};
-use crate::nix_profiles::{
-    profile_remove_package, profile_rollback, profile_upgrade_packages, profile_wipe_history,
-};
 use crate::snapshot::{prune_snapshots, restore_snapshot_path};
 use crate::state::{
-    clear_monitors, clear_packages, remove_extra_user, remove_packages, reset_feature_overrides,
+    clear_packages, remove_extra_user, remove_packages, reset_feature_overrides,
     restore_manifest_from_backup, set_profile, update_security_spec,
 };
 use gpui::{prelude::*, Context, Window};
 
-use super::state::{ConfirmAction, ModalState, WorkerMsg, NAV_ITEMS};
+use super::state::{ConfirmAction, ModalState, NAV_ITEMS};
 use super::text_input::{TextInput, TextInputEvent};
 use super::StrataApp;
 
@@ -46,52 +42,17 @@ impl StrataApp {
             ConfirmAction::RestoreManifestBackup => {
                 self.run_save(None, move || restore_manifest_from_backup(&cfg), cx);
             }
-            ConfirmAction::ClearHistory => {
-                let _ = clear_history();
-                if let Some(ref mut sh) = self.cached_shell {
-                    sh.history.clear();
-                }
-                self.set_status(true, "Cleared Control Center operation history.", cx);
-            }
             ConfirmAction::DirectRebuild { boot_only } => {
-                self.spawn_worker(
+                self.run_with_progress(
                     "Running nixos-rebuild...",
-                    move |tx| {
-                        let res = rebuild_direct(&cfg, boot_only, &mut |ev| {
-                            let _ = tx.send(WorkerMsg::Progress(ev));
-                        });
-                        let _ = tx.send(match res {
-                            Ok(m) => WorkerMsg::Finished {
-                                ok: true,
-                                summary: m,
-                            },
-                            Err(e) => WorkerMsg::Finished {
-                                ok: false,
-                                summary: e,
-                            },
-                        });
-                    },
+                    move |progress| rebuild_direct(&cfg, boot_only, progress),
                     cx,
                 );
             }
             ConfirmAction::RollbackSystem { generation } => {
-                self.spawn_worker(
+                self.run_with_progress(
                     "Rolling back system generation...",
-                    move |tx| {
-                        let res = rollback_generation(&cfg, generation, &mut |ev| {
-                            let _ = tx.send(WorkerMsg::Progress(ev));
-                        });
-                        let _ = tx.send(match res {
-                            Ok(m) => WorkerMsg::Finished {
-                                ok: true,
-                                summary: m,
-                            },
-                            Err(e) => WorkerMsg::Finished {
-                                ok: false,
-                                summary: e,
-                            },
-                        });
-                    },
+                    move |progress| rollback_generation(&cfg, generation, progress),
                     cx,
                 );
             }
@@ -106,23 +67,9 @@ impl StrataApp {
                 } else {
                     crate::lifecycle::CleanRetention::KeepSince(since)
                 };
-                self.spawn_worker(
+                self.run_with_progress(
                     "Pruning generations & Nix store...",
-                    move |tx| {
-                        let res = clean_system(&cfg, ret, optimise, &mut |ev| {
-                            let _ = tx.send(WorkerMsg::Progress(ev));
-                        });
-                        let _ = tx.send(match res {
-                            Ok(m) => WorkerMsg::Finished {
-                                ok: true,
-                                summary: m,
-                            },
-                            Err(e) => WorkerMsg::Finished {
-                                ok: false,
-                                summary: e,
-                            },
-                        });
-                    },
+                    move |progress| clean_system(&cfg, ret, optimise, progress),
                     cx,
                 );
             }
@@ -135,111 +82,11 @@ impl StrataApp {
             ConfirmAction::ClearAllPackages => {
                 self.run_save(None, move || clear_packages(&cfg), cx);
             }
-            ConfirmAction::UpgradeAllProfilePackages { name, path } => {
-                self.spawn_worker(
-                    &format!("Upgrading packages in Nix profile '{}'...", name),
-                    move |tx| {
-                        let res = profile_upgrade_packages(&cfg, &path, None, &mut |ev| {
-                            let _ = tx.send(WorkerMsg::Progress(ev));
-                        });
-                        let _ = tx.send(match res {
-                            Ok(m) => WorkerMsg::Finished {
-                                ok: true,
-                                summary: m,
-                            },
-                            Err(e) => WorkerMsg::Finished {
-                                ok: false,
-                                summary: e,
-                            },
-                        });
-                    },
-                    cx,
-                );
-            }
-            ConfirmAction::RemoveProfilePackage {
-                name: _,
-                path,
-                element,
-            } => {
-                self.spawn_worker(
-                    &format!("Removing '{}' from Nix profile...", element),
-                    move |tx| {
-                        let res = profile_remove_package(&cfg, &path, &element, &mut |ev| {
-                            let _ = tx.send(WorkerMsg::Progress(ev));
-                        });
-                        let _ = tx.send(match res {
-                            Ok(m) => WorkerMsg::Finished {
-                                ok: true,
-                                summary: m,
-                            },
-                            Err(e) => WorkerMsg::Finished {
-                                ok: false,
-                                summary: e,
-                            },
-                        });
-                    },
-                    cx,
-                );
-            }
-            ConfirmAction::RollbackNixProfile {
-                name,
-                path,
-                generation,
-            } => {
-                self.spawn_worker(
-                    &format!("Rolling back Nix profile '{}'...", name),
-                    move |tx| {
-                        let res = profile_rollback(&cfg, &path, generation, &mut |ev| {
-                            let _ = tx.send(WorkerMsg::Progress(ev));
-                        });
-                        let _ = tx.send(match res {
-                            Ok(m) => WorkerMsg::Finished {
-                                ok: true,
-                                summary: m,
-                            },
-                            Err(e) => WorkerMsg::Finished {
-                                ok: false,
-                                summary: e,
-                            },
-                        });
-                    },
-                    cx,
-                );
-            }
-            ConfirmAction::WipeProfileHistory {
-                name,
-                path,
-                older_than,
-            } => {
-                self.spawn_worker(
-                    &format!("Pruning history for '{}'...", name),
-                    move |tx| {
-                        let res =
-                            profile_wipe_history(&cfg, &path, older_than.as_deref(), &mut |ev| {
-                                let _ = tx.send(WorkerMsg::Progress(ev));
-                            });
-                        let _ = tx.send(match res {
-                            Ok(m) => WorkerMsg::Finished {
-                                ok: true,
-                                summary: m,
-                            },
-                            Err(e) => WorkerMsg::Finished {
-                                ok: false,
-                                summary: e,
-                            },
-                        });
-                    },
-                    cx,
-                );
-            }
             ConfirmAction::SwitchToServerProfile => {
                 self.run_save(None, move || set_profile(&cfg, "server"), cx);
             }
             ConfirmAction::ResetFeatureOverrides => {
                 self.run_save(None, move || reset_feature_overrides(&cfg), cx);
-            }
-            ConfirmAction::ClearMonitors => {
-                self.run_save(None, move || clear_monitors(&cfg), cx);
             }
             ConfirmAction::SaveSecurityPolicy { spec } => {
                 self.run_save(None, move || update_security_spec(&cfg, &spec), cx);
@@ -267,52 +114,19 @@ impl StrataApp {
             }
             ConfirmAction::RepairTarget { target_root } => {
                 self.prepare_installer_job("Repairing Existing Target...");
-                self.spawn_worker(
+                self.run_with_progress(
                     "Repairing target installation...",
-                    move |tx| {
-                        let res = execute_repair_with_elevation(&cfg, &target_root, &mut |ev| {
-                            let _ = tx.send(WorkerMsg::Progress(ev));
-                        });
-                        let _ = tx.send(match res {
-                            Ok(m) => WorkerMsg::Finished {
-                                ok: true,
-                                summary: m,
-                            },
-                            Err(e) => WorkerMsg::Finished {
-                                ok: false,
-                                summary: e,
-                            },
-                        });
-                    },
+                    move |progress| execute_repair_with_elevation(&cfg, &target_root, progress),
                     cx,
                 );
             }
             ConfirmAction::ExecuteInstall { wiz } => {
                 self.prepare_installer_job(&format!("Installing StrataOS onto {}...", wiz.disk));
-                self.spawn_worker(
+                self.run_with_progress(
                     "Installing StrataOS 2.0...",
-                    move |tx| {
-                        let res = match wiz.to_preseed_doc() {
-                            Ok(doc) => execute_install_with_elevation(
-                                &cfg,
-                                &doc,
-                                &wiz.target_root,
-                                &mut |ev| {
-                                    let _ = tx.send(WorkerMsg::Progress(ev));
-                                },
-                            ),
-                            Err(errs) => Err(errs.join("\n")),
-                        };
-                        let _ = tx.send(match res {
-                            Ok(m) => WorkerMsg::Finished {
-                                ok: true,
-                                summary: m,
-                            },
-                            Err(e) => WorkerMsg::Finished {
-                                ok: false,
-                                summary: e,
-                            },
-                        });
+                    move |progress| {
+                        let doc = wiz.to_preseed_doc().map_err(|errs| errs.join("\n"))?;
+                        execute_install_with_elevation(&cfg, &doc, &wiz.target_root, progress)
                     },
                     cx,
                 );
@@ -379,7 +193,6 @@ impl StrataApp {
             ),
             ("Run Health Audit", "Diagnostics & Drift", "act:health"),
             ("Build & Preview Closure", "System Lifecycle", "act:rebuild"),
-            ("Refresh Nix Profiles", "Nix Profiles", "act:nix_profiles"),
             (
                 "Hardware Preflight Scan",
                 "System Installer",
@@ -453,10 +266,6 @@ impl StrataApp {
                 self.trigger_async_diagnostics(false, false, false, None, cx);
             }
             "act:rebuild" => self.switch_to_page("lifecycle", cx),
-            "act:nix_profiles" => {
-                self.switch_to_page("nix_profiles", cx);
-                self.trigger_async_nix_profiles(None, cx);
-            }
             "act:preflight" => {
                 self.switch_to_page("installer", cx);
                 self.trigger_async_preflight(None, cx);
