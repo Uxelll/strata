@@ -359,7 +359,6 @@ impl StrataApp {
                             ("Profiles & Features", "profiles"),
                             ("Persistence", "persistence"),
                             ("Themes", "themes"),
-                            ("Installer", "installer"),
                         ]
                         .into_iter()
                         .map(|(lbl, target)| {

@@ -81,6 +81,11 @@ let
     (originDesktopCfg.strata.features.flatpak == false)
     (originDesktopCfg.services.flatpak.enable == false)
     (originDesktopCfg.strata.desktop.kdeConnect == false)
+    (!originDesktopCfg.programs.kde-pim.enable)
+    (lib.intersectLists [
+      "kmail" "kontact" "merkuro" "akonadiconsole" "discover" "qrca"
+      "mpv" "imv" "fzf" "playerctl" "wget" "btop" "fastfetch" "ripgrep" "fd" "tree" "neovim"
+    ] (pkgNames originDesktopCfg) == [ ])
 
     # 3. Use the same resolver defaults in both editions.
     (originActivated.network.dns == "system")

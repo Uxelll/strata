@@ -193,11 +193,6 @@ impl StrataApp {
             ),
             ("Run Health Audit", "Diagnostics & Drift", "act:health"),
             ("Build & Preview Closure", "System Lifecycle", "act:rebuild"),
-            (
-                "Hardware Preflight Scan",
-                "System Installer",
-                "act:preflight",
-            ),
         ] {
             if q.is_empty()
                 || title.to_ascii_lowercase().contains(&q)
@@ -266,10 +261,6 @@ impl StrataApp {
                 self.trigger_async_diagnostics(false, false, false, None, cx);
             }
             "act:rebuild" => self.switch_to_page("lifecycle", cx),
-            "act:preflight" => {
-                self.switch_to_page("installer", cx);
-                self.trigger_async_preflight(None, cx);
-            }
             page => self.switch_to_page(page, cx),
         }
     }

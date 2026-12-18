@@ -185,6 +185,7 @@ DESKTOP
 [Desktop Entry]
 Type=Application
 Name=Install StrataOS Origin
+TryExec=/etc/strata/live-installer
 GenericName=System Installer
 Comment=Native GPUI Guided & Preseed Installer for StrataOS Origin
 Exec=env STRATA_INSTALLER_MODE=1 STRATA_EDITION=origin strata-desktop

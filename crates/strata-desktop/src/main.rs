@@ -58,7 +58,7 @@ fn main() {
     } else {
         env::var("STRATA_PAGE")
             .ok()
-            .filter(|s| !s.trim().is_empty())
+            .filter(|s| !s.trim().is_empty() && s != "installer")
             .unwrap_or_else(|| "overview".to_string())
     };
 

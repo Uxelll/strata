@@ -265,6 +265,15 @@ pub(crate) fn canonicalize_manifest_for_diff(doc: &JsonValue) -> JsonValue {
         .and_then(|v| v.as_str())
         .unwrap_or("standard");
     let mut base = default_manifest_template();
+    // Mirror modules/origin.nix before merging explicit manifest values.
+    let is_origin = normalized.get("edition").and_then(JsonValue::as_str) == Some("origin");
+    if is_origin {
+        base.set_path(&["features", "flatpak"], JsonValue::Bool(false));
+        base.set_path(
+            &["persistence", "preset"],
+            JsonValue::String("minimal".into()),
+        );
+    }
     base.set_path(
         &["features", "gaming"],
         JsonValue::Bool(profile == "gaming"),
@@ -290,7 +299,7 @@ pub(crate) fn canonicalize_manifest_for_diff(doc: &JsonValue) -> JsonValue {
     );
     base.set_path(
         &["security", "apparmor"],
-        JsonValue::Bool(hardening == "strict"),
+        JsonValue::Bool(is_origin || hardening == "strict"),
     );
     base.set_path(
         &["security", "auditd"],
@@ -2018,6 +2027,33 @@ mod tests {
         assert_eq!(canonicalize_manifest_for_diff(&old), baseline);
         old.set("hostname", JsonValue::String("changed-host".into()));
         assert_ne!(canonicalize_manifest_for_diff(&old), baseline);
+    }
+
+    #[test]
+    fn origin_diff_respects_defaults_and_explicit_overrides() {
+        let sparse = JsonValue::parse(r#"{"edition":"origin"}"#).unwrap();
+        let mut active = sparse.clone();
+        active.set_path(&["features", "flatpak"], JsonValue::Bool(false));
+        active.set_path(&["security", "apparmor"], JsonValue::Bool(true));
+        active.set_path(
+            &["persistence", "preset"],
+            JsonValue::String("minimal".into()),
+        );
+        let active = canonicalize_manifest_for_diff(&active);
+        assert!(json_semantically_eq(
+            &active,
+            &canonicalize_manifest_for_diff(&sparse)
+        ));
+
+        let mut explicit = sparse;
+        explicit.set_path(&["features", "flatpak"], JsonValue::Bool(true));
+        explicit.set_path(&["security", "apparmor"], JsonValue::Bool(false));
+        explicit.set_path(
+            &["persistence", "preset"],
+            JsonValue::String("workstation".into()),
+        );
+        let changes = diff_canonical_docs(&active, &canonicalize_manifest_for_diff(&explicit));
+        assert_eq!(changes.len(), 3);
     }
 
     #[test]

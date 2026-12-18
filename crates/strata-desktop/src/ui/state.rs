@@ -95,13 +95,6 @@ pub const NAV_ITEMS: &[NavItem] = &[
         icon_glyph: "⚙",
         keywords: "setup raw json manifest studio runtime env hardware network sqm qos performance scheduler shader cache gamemode",
     },
-    NavItem {
-        id: "installer",
-        title: "System Installer",
-        group: "STORAGE & PROVISIONING",
-        icon_glyph: "⬇",
-        keywords: "install livecd disko luks format partition preseed repair",
-    },
 ];
 
 pub const NAV_GROUPS: &[&str] = &[

@@ -340,18 +340,20 @@ in
     environment.systemPackages = with pkgs; [
       git
       curl
-      wget
-      btop
-      fastfetch
-      ripgrep
-      fd
-      tree
       unzip
       zip
       file
       pciutils
       usbutils
       lm_sensors
+    ]
+    ++ lib.optionals (cfg.edition != "origin") [
+      wget
+      btop
+      fastfetch
+      ripgrep
+      fd
+      tree
       neovim
     ]
     ++ lib.optional (cfg.features.scanning && cfg.desktop.enable) pkgs.kdePackages.skanpage

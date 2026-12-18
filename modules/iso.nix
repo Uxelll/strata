@@ -35,6 +35,8 @@ in
   ];
 
   environment.etc."strata/flake".source = self;
+  # Only live media provide the executable required by the installer desktop entry.
+  environment.etc."strata/live-installer".source = "${strataPkgs.strata-desktop}/bin/strata-desktop";
   environment.etc."strata/edition".text = "${edition}\n";
 
   environment.pathsToLink = [

@@ -21,7 +21,9 @@ impl StrataApp {
             .map(|s| s.status.edition == "origin")
             .unwrap_or(true);
 
-        let page_title = if self.focused_mode && !self.installer_mode {
+        let page_title = if self.installer_mode {
+            "System Installer"
+        } else if self.focused_mode {
             origin_pillar_for_page(&self.active_page)
                 .map(|p| p.title)
                 .or_else(|| {
@@ -312,7 +314,6 @@ impl StrataApp {
         });
         let nav_content: AnyElement = if self.focused_mode {
             let active_pillar_id = origin_pillar_for_page(&self.active_page).map(|p| p.id);
-            let installer_active = self.active_page == "installer";
             div()
                 .id("sidebar-scroll")
                 .flex_1()
@@ -410,61 +411,6 @@ impl StrataApp {
                         )
                         .children(pillar_badge.map(|(txt, tone)| badge(txt, tone, &t)))
                 }))
-                .child(div().w_full().h(px(1.0)).my(px(6.0)).bg(t.hairline))
-                .child(
-                    div()
-                        .id("pillar-installer")
-                        .w_full()
-                        .px(px(10.0))
-                        .py(px(6.5))
-                        .rounded(px(6.0))
-                        .cursor_pointer()
-                        .bg(if installer_active {
-                            t.primary_soft
-                        } else {
-                            t.sidebar_bg
-                        })
-                        .border_1()
-                        .border_color(if installer_active {
-                            t.primary_border
-                        } else {
-                            t.sidebar_bg
-                        })
-                        .hover({
-                            let hw = t.hover_wash;
-                            move |s| if installer_active { s } else { s.bg(hw) }
-                        })
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.switch_to_page("installer", cx);
-                        }))
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(9.0))
-                        .child(
-                            div()
-                                .w(px(15.0))
-                                .flex_shrink_0()
-                                .text_size(px(12.0))
-                                .text_color(if installer_active {
-                                    t.primary
-                                } else {
-                                    t.fg_muted
-                                })
-                                .child("⬇"),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(12.0))
-                                .font_weight(gpui::FontWeight::MEDIUM)
-                                .text_color(if installer_active {
-                                    t.primary
-                                } else {
-                                    t.fg_muted
-                                })
-                                .child("System Installer"),
-                        ),
-                )
                 .into_any_element()
         } else {
             div()

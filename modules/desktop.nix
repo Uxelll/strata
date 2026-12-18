@@ -53,6 +53,7 @@ in
       requires = [ "systemd-tmpfiles-setup.service" ];
     };
 
+    programs.kde-pim.enable = lib.mkIf (cfg.edition == "origin") false;
     environment.plasma6.excludePackages = with pkgs.kdePackages; [
       plasma-browser-integration
       konsole
@@ -64,6 +65,9 @@ in
       khelpcenter
       baloo-widgets
       krdp
+    ] ++ lib.optionals (cfg.edition == "origin") [
+      discover
+      qrca
     ];
 
     # Prevent background file indexing spikes on desktop/laptop storage.
@@ -154,16 +158,17 @@ in
     # ── Curated Everyday Desktop Suite ──────────────────────────────────────
     environment.systemPackages = with pkgs; [
       kitty
-      mpv
-      imv
       firefox
       pipewire.jack
-      fzf
       wl-clipboard
-      playerctl
       kdePackages.dolphin
       kdePackages.ark
       kdePackages.spectacle
+    ] ++ lib.optionals (cfg.edition != "origin") [
+      mpv
+      imv
+      fzf
+      playerctl
     ];
 
     # ── Declarative Monitor Topology & Capability-Checked VRR Service ───────
