@@ -19,7 +19,8 @@ pub use crate::hardware::{
 use crate::json::JsonValue;
 use crate::lock::{can_passwordless_sudo, has_pkexec, is_root, write_private_file_atomic};
 use crate::schema::{
-    is_valid_hostname, is_valid_timezone, is_valid_username, normalize_to_v2, validate_preseed,
+    has_strict_dns_conflict, is_valid_hostname, is_valid_timezone, is_valid_username,
+    normalize_to_v2, validate_preseed,
 };
 pub use disks::*;
 pub use ipc::*;
@@ -208,6 +209,8 @@ impl InstallerWizardState {
         }
         if !dns_modes().contains(&self.dns_mode.as_str()) {
             errs.push(format!("Invalid DNS mode '{}'.", self.dns_mode));
+        } else if has_strict_dns_conflict(Some(&self.edition), Some(&self.dns_mode), None) {
+            errs.push("Origin uses strict DNS over TLS. In Account & Region, set DNS Resolver to quad9, cloudflare, or mullvad.".into());
         }
         if !is_valid_timezone(self.timezone.trim()) {
             errs.push(
@@ -713,6 +716,33 @@ mod tests {
         let error = require_uefi(false).unwrap_err();
         assert!(error.contains("Reboot"));
         assert!(error.contains("no drive has been erased"));
+    }
+
+    #[test]
+    fn test_wizard_blocks_system_dns_with_origin_defaults() {
+        let cfg =
+            AppConfig::resolve_with_env(&ConfigOverrides::default(), &BTreeMap::new()).unwrap();
+        let mut wiz = InstallerWizardState::new_detected(&cfg);
+        wiz.disk = "/dev/vda".into();
+        wiz.encryption = false;
+        wiz.password_hash = "test-hash".into();
+        wiz.timezone = "UTC".into();
+        wiz.edition = "origin".into();
+        wiz.dns_mode = "system".into();
+
+        let errors = wiz.validate("", false).unwrap_err();
+        assert!(errors
+            .iter()
+            .any(|e| e.contains("set DNS Resolver to quad9")));
+
+        wiz.dns_mode = "quad9".into();
+        assert_eq!(wiz.validate("", false), Ok(()));
+        assert_eq!(validate_preseed(&wiz.to_preseed_doc().unwrap()), Ok(()));
+
+        wiz.edition = "standard".into();
+        wiz.dns_mode = "system".into();
+        assert_eq!(wiz.validate("", false), Ok(()));
+        assert_eq!(validate_preseed(&wiz.to_preseed_doc().unwrap()), Ok(()));
     }
 
     #[test]

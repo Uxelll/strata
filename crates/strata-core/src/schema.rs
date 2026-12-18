@@ -14,6 +14,21 @@ pub const DESKTOP_MOTION_PROFILES: &[&str] = &["standard", "reduced-motion"];
 pub const VRR_MODES: &[&str] = &["automatic", "always", "never"];
 pub const ROTATIONS: &[&str] = &["normal", "left", "right", "inverted"];
 
+pub(crate) fn has_strict_dns_conflict(
+    edition: Option<&str>,
+    dns: Option<&str>,
+    dns_over_tls: Option<&str>,
+) -> bool {
+    // Match the effective defaults in modules/options.nix and modules/origin.nix.
+    let (default_dns, default_dns_over_tls) = if edition == Some("origin") {
+        ("quad9", "strict")
+    } else {
+        ("system", "opportunistic")
+    };
+    dns.unwrap_or(default_dns) == "system"
+        && dns_over_tls.unwrap_or(default_dns_over_tls) == "strict"
+}
+
 pub fn is_valid_hostname(s: &str) -> bool {
     if s.is_empty() || s.len() > 63 {
         return false;
@@ -772,16 +787,12 @@ pub fn validate_manifest(doc: &JsonValue) -> Result<(), Vec<String>> {
         "network.dnssec",
         &mut errors,
     );
-    let dns_val = doc
-        .get_path(&["network", "dns"])
-        .and_then(|v| v.as_str())
-        .unwrap_or("system");
-    if doc
-        .get_path(&["network", "dnsOverTls"])
-        .and_then(|v| v.as_str())
-        == Some("strict")
-        && dns_val == "system"
-    {
+    if has_strict_dns_conflict(
+        doc.get("edition").and_then(JsonValue::as_str),
+        doc.get_path(&["network", "dns"]).and_then(JsonValue::as_str),
+        doc.get_path(&["network", "dnsOverTls"])
+            .and_then(JsonValue::as_str),
+    ) {
         errors.push(
             "network.dnsOverTls = 'strict' requires a DoT-capable network.dns provider (cloudflare, quad9, or mullvad), not 'system'"
                 .into(),
@@ -1310,6 +1321,31 @@ mod tests {
         let raw = include_str!(env!("STRATA_MANIFEST_EXAMPLE_JSON"));
         let val = JsonValue::parse(raw).expect("example manifest parses");
         assert_eq!(validate_manifest(&val), Ok(()));
+    }
+
+    #[test]
+    fn test_preseed_dns_validation_uses_effective_edition_defaults() {
+        let mut doc = JsonValue::parse(
+            r#"{"edition":"origin","storage":{"disk":"/dev/vda"},"network":{"dns":"system"}}"#,
+        )
+        .unwrap();
+        let errors = validate_preseed(&doc).unwrap_err();
+        assert!(errors.iter().any(|e| e.contains("dnsOverTls = 'strict'")));
+
+        doc.set_path(
+            &["network", "dnsOverTls"],
+            JsonValue::String("opportunistic".into()),
+        );
+        assert_eq!(validate_preseed(&doc), Ok(()));
+
+        doc.set(
+            "network",
+            JsonValue::parse(r#"{"dnsOverTls":"strict"}"#).unwrap(),
+        );
+        assert_eq!(validate_preseed(&doc), Ok(()));
+        doc.set("edition", JsonValue::String("standard".into()));
+        let errors = validate_preseed(&doc).unwrap_err();
+        assert!(errors.iter().any(|e| e.contains("dnsOverTls = 'strict'")));
     }
 
     #[test]

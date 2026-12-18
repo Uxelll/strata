@@ -971,15 +971,18 @@ pub fn is_transient_network_failure(recent_lines: &[String]) -> bool {
 fn format_install_diagnosis(stage: &str, recent_lines: &[String], target_root: &Path) -> String {
     let joined = recent_lines.join("\n");
     let mut msg = format!("Installation failed during {}.\n", stage);
-    if joined.contains("machine-id") || joined.contains("IndexError: list index out of range") {
+    if joined.contains("strata.network.dnsOverTls = 'strict' requires a DoT-capable DNS provider") {
+        msg.push_str(&format!(
+            "\nStrict DNS over TLS requires a compatible DNS provider.\nWhile the target is mounted, set network.dns to 'quad9', 'cloudflare', or 'mullvad' in '{}', then use 'Repair Existing Target'.",
+            target_root.join("persist/etc/nixos/manifest.json").display()
+        ));
+    } else if joined.contains("machine-id") || joined.contains("IndexError: list index out of range")
+    {
         msg.push_str(&format!(
             "\nCause: systemd-boot encountered an empty /etc/machine-id inside target root.\nFix: Use 'Repair Existing Target' against '{}' to regenerate machine-id and finish bootloader setup.",
             target_root.display()
         ));
-    } else if joined.contains("Failed to install bootloader")
-        || joined.contains("bootctl")
-        || joined.contains("efi")
-    {
+    } else if joined.contains("Failed to install bootloader") || joined.contains("bootctl") {
         msg.push_str(&format!(
             "\nCause: EFI bootloader installation failed (verify UEFI boot mode and /boot mount).\nFix: Boot the live environment in UEFI mode, verify {}/boot is mounted, and use 'Repair Existing Target'.",
             target_root.display()
@@ -1846,6 +1849,28 @@ pub fn apply_nix_resource_args(
 mod tests {
     use super::*;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn test_install_diagnosis_distinguishes_dns_assertion_from_bootloader_failure() {
+        let target = Path::new("/mnt");
+        let trace = "… while evaluating definitions from '/nix/store/source/nixos/modules/system/activation/top-level.nix':";
+        let lines = [
+            trace.into(),
+            "error: Failed assertions:".into(),
+            "- strata.network.dnsOverTls = 'strict' requires a DoT-capable DNS provider (cloudflare, quad9, or mullvad), not 'system'.".into(),
+        ];
+        let diagnosis = format_install_diagnosis("nixos-install", &lines, target);
+        assert!(diagnosis.contains("set network.dns to 'quad9'"));
+        assert!(diagnosis.contains("/mnt/persist/etc/nixos/manifest.json"));
+        assert!(!diagnosis.contains("EFI bootloader installation failed"));
+
+        let diagnosis = format_install_diagnosis("nixos-install", &[trace.into()], target);
+        assert!(!diagnosis.contains("EFI bootloader installation failed"));
+
+        let lines = ["Failed to install bootloader".into()];
+        let diagnosis = format_install_diagnosis("nixos-install", &lines, target);
+        assert!(diagnosis.contains("EFI bootloader installation failed"));
+    }
 
     #[test]
     fn test_parse_install_milestone_tracks_real_nixos_install_stages() {
