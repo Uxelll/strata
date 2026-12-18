@@ -1,0 +1,11 @@
+# Protect universal guardrails, verification scripts, and CI gates
+/AGENTS.md                       @vanguard
+/RELIABILITY.md                  @vanguard
+/scripts/verify.sh               @vanguard
+/.githooks/                      @vanguard
+/.github/workflows/              @vanguard
+
+# Protect selected coding agent configs & hooks
+/.codex/                         @vanguard
+/CLAUDE.md                       @vanguard
+/.claude/                        @vanguard

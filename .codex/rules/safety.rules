@@ -1,0 +1,59 @@
+# --- Hard blocks (irreversible / destructive) ---
+
+prefix_rule(
+    pattern = ["git", "reset", "--hard"],
+    decision = "forbidden",
+    justification = "Hard reset discards uncommitted work irreversibly.",
+    match = ["git reset --hard HEAD", "git reset --hard origin/main"],
+    not_match = ["git reset --soft HEAD~1"],
+)
+
+prefix_rule(
+    pattern = ["git", "clean", ["-f", "-fd", "-fdx", "-fx", "-df", "-dfx"]],
+    decision = "forbidden",
+    justification = "git clean -f permanently deletes untracked files.",
+    match = ["git clean -fd", "git clean -fdx"],
+    not_match = ["git clean -n"],
+)
+
+prefix_rule(
+    pattern = ["git", "push", ["--force", "-f", "--force-with-lease"]],
+    decision = "forbidden",
+    justification = "Force-pushing rewrites remote history.",
+    match = ["git push --force origin main", "git push -f"],
+    not_match = ["git push origin feature-branch"],
+)
+
+prefix_rule(
+    pattern = ["rm", ["-rf", "-fr"], ["/", "~", "."]],
+    decision = "forbidden",
+    justification = "Recursive deletion of root, home, or workspace root is forbidden.",
+    match = ["rm -rf /", "rm -rf ."],
+    not_match = ["rm -rf dist"],
+)
+
+# --- Pause and ask (shared state or discarding local edits) ---
+
+prefix_rule(
+    pattern = ["git", ["commit", "push"]],
+    decision = "prompt",
+    justification = "Confirm before creating commits or pushing to a remote.",
+    match = ["git commit -m test", "git push origin main"],
+    not_match = ["git status"],
+)
+
+prefix_rule(
+    pattern = ["git", "checkout", "--"],
+    decision = "prompt",
+    justification = "Discards unstaged changes in tracked files.",
+    match = ["git checkout -- README.md"],
+    not_match = ["git checkout -b fix/typo"],
+)
+
+prefix_rule(
+    pattern = ["git", "restore"],
+    decision = "prompt",
+    justification = "Discards local modifications.",
+    match = ["git restore src/app.ts"],
+    not_match = ["git status"],
+)
