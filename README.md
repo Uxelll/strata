@@ -97,7 +97,25 @@ Use Packages for declarative software changes. Existing user profiles remain on 
 
 ## Quick Start
 
-### 1. Installing StrataOS from a Fresh NixOS LiveCD (Single Command)
+### 1. Installing StrataOS
+
+**Fast path: prepare an Origin USB once.** On an x86-64 Linux build machine,
+from a clean checkout without personal configuration or secrets, run:
+
+```bash
+nix --extra-experimental-features 'nix-command flakes' build .#origin-iso
+ls -lh result/iso/*.iso
+```
+
+Write the ISO as a disk image to a spare USB drive (this erases the drive).
+Boot it in UEFI mode and open **Install StrataOS** from the application
+menu. The GUI is already built. The larger image includes the pinned Nix inputs
+and the packages used by `manifest.origin.json`. Nix reuses matching store
+paths while building your actual configuration. Keep networking available for
+hardware-specific packages, custom selections and missing build dependencies.
+Writing the system to disk and installing the bootloader still take time.
+
+**Alternative: stock NixOS LiveCD** (builds the installer on first use).
 
 Boot any stock **NixOS Graphical LiveCD** (GNOME or Plasma) and run **one command** as your regular live user (no `sudo` prefix, no `--extra-experimental-features` flags, and no manual multi-package builds required):
 
