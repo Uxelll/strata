@@ -27,7 +27,9 @@ or booting them. The ISO profile evaluates the image definition only.
 Use **Actions → Strata → Run workflow** and uncheck **Build and upload the
 Origin image after testing** to run the extended suite without image packaging.
 Manual and version-tag runs exercise the graphical workflows and boot the
-stateless QEMU guest twice. Failed graphical runs retain screenshots for one
+stateless QEMU guest twice. The graphical tests run as an unprivileged user
+inside a separate guest so Bubblewrap can isolate the display without changing
+the hosted runner's security settings. Failed runs retain screenshots for one
 day. Only version-tag pushes can publish, after all checks pass.
 
 Reproduce the additional checks on Linux from the repository root:
@@ -36,7 +38,7 @@ Reproduce the additional checks on Linux from the repository root:
 nix shell --no-update-lock-file .#nixosConfigurations.strata-origin-iso.pkgs.actionlint -c actionlint
 bash tests/package-inputs.sh
 bash tests/launcher.sh "$(nix build --no-link --print-out-paths .#strata-desktop)"
-nix develop .#ui -c scripts/verify.sh test-ui
+nix build --no-link -L .#vm-test-ui
 nix build --no-link -L .#vm-test-stateless
 ```
 

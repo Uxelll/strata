@@ -28,6 +28,13 @@
         import ./nix/packages.nix { inherit pkgs diskoPkg; };
 
       defaultSystem = "x86_64-linux";
+      uiFor = pkgs: {
+        packages = with pkgs; [
+          bubblewrap xvfb-run xdotool tesseract imagemagick mesa dejavu_fonts python3
+        ];
+        STRATA_TEST_FONTS = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; };
+        STRATA_TEST_ICD = "${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.${pkgs.stdenv.hostPlatform.parsed.cpu.name}.json";
+      };
       defaultManifestPath =
         if builtins.pathExists ./manifest.json
         then ./manifest.json
@@ -265,6 +272,11 @@
           vm-test-stateless = import ./tests/vm-stateless.nix {
             inherit pkgs strataModule;
           };
+          vm-test-ui = import ./tests/vm-ui.nix {
+            inherit pkgs;
+            ui = uiFor pkgs;
+            desktop = strataPackages.strata-desktop;
+          };
         } // nixpkgs.lib.optionalAttrs (system == defaultSystem) {
           iso = self.nixosConfigurations.strata-iso.config.system.build.isoImage;
           origin-iso = self.nixosConfigurations.strata-origin-iso.config.system.build.isoImage;
@@ -323,18 +335,12 @@
       devShells = forAllSystems (system:
         let
           pkgs = pkgsFor system;
-          uiTools = with pkgs; [
-            bubblewrap xvfb-run xdotool tesseract imagemagick mesa dejavu_fonts python3
-          ];
-          uiEnv = {
-            STRATA_TEST_FONTS = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; };
-            STRATA_TEST_ICD = "${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.${pkgs.stdenv.hostPlatform.parsed.cpu.name}.json";
-          };
+          ui = uiFor pkgs;
         in
         {
-          ui = pkgs.mkShellNoCC (uiEnv // { packages = uiTools; });
-          default = pkgs.mkShell (uiEnv // {
-            packages = uiTools ++ (with pkgs; [
+          default = pkgs.mkShell {
+            inherit (ui) STRATA_TEST_FONTS STRATA_TEST_ICD;
+            packages = ui.packages ++ (with pkgs; [
               rustc
               rust-analyzer
               gdb
@@ -386,7 +392,7 @@
             STRATA_CURL = "${pkgs.curl}/bin/curl";
             STRATA_MANIFEST_EXAMPLE_JSON = "${./manifest.example.json}";
             STRATA_MANIFEST_ORIGIN_JSON = "${./manifest.origin.json}";
-          });
+          };
         }
       );
     };
