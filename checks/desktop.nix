@@ -97,6 +97,27 @@ let
     (lib.hasInfix "gtk-application-prefer-dark-theme=0" deskCfg.environment.etc."xdg/gtk-3.0/settings.ini".text)
     (lib.hasInfix "gtk-enable-animations=0" deskCfg.environment.etc."xdg/gtk-3.0/settings.ini".text)
 
+    # 3a. Plasma uses Breeze; GNOME uses Adwaita, which is the only cursor theme
+    # installed by the GNOME module. Referring to breeze_cursors under GNOME
+    # leaves Mutter without a cursor theme and renders a square placeholder.
+    (lib.hasInfix "gtk-cursor-theme-name=breeze_cursors" deskCfg.environment.etc."xdg/gtk-3.0/settings.ini".text)
+    (lib.hasInfix "gtk-cursor-theme-name=Adwaita" gnomeCfg.environment.etc."xdg/gtk-3.0/settings.ini".text)
+    (lib.hasInfix "gtk-icon-theme-name=Adwaita" gnomeCfg.environment.etc."xdg/gtk-3.0/settings.ini".text)
+    (lib.any
+      (db: (db.settings."org/gnome/desktop/interface".cursor-theme or null) == "Adwaita")
+      gnomeCfg.programs.dconf.profiles.user.databases)
+
+    # 3b. Kitty ships batteries-included defaults that follow the motion profile.
+    (lib.hasInfix "shell_integration enabled" deskCfg.environment.etc."xdg/kitty/kitty.conf".text)
+    (lib.hasInfix "tab_bar_style    powerline" deskCfg.environment.etc."xdg/kitty/kitty.conf".text)
+    (lib.hasInfix "notify_on_cmd_finish unfocused" deskCfg.environment.etc."xdg/kitty/kitty.conf".text)
+    (lib.hasInfix "scrollback_pager_history_size 64" deskCfg.environment.etc."xdg/kitty/kitty.conf".text)
+    (lib.hasInfix "cursor_trail     0" deskCfg.environment.etc."xdg/kitty/kitty.conf".text)
+    (lib.hasInfix "visual_bell_duration 0.0" deskCfg.environment.etc."xdg/kitty/kitty.conf".text)
+    (lib.hasInfix "cursor_trail     300" gnomeCfg.environment.etc."xdg/kitty/kitty.conf".text)
+    (lib.hasInfix "visual_bell_duration 0.12" gnomeCfg.environment.etc."xdg/kitty/kitty.conf".text)
+    (lib.hasInfix "url_color #" deskCfg.environment.etc."xdg/kitty/current-theme.conf".text)
+
     # 4. PipeWire pro-audio, BT codecs, KDE Connect, virtualization, scanning, nix-ld & shader cache pruner
     (deskCfg.services.pipewire.enable == true)
     (deskCfg.services.pulseaudio.enable == false)

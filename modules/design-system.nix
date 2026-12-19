@@ -10,31 +10,90 @@ let
   activeTheme = assets.themes.${activeId};
   activeAssets = assets.byTheme.${activeId};
   isLight = activeTheme.mode == "light";
+  isPlasma = cfg.desktop.environment == "plasma";
+
+  # Breeze GTK/icon/cursor themes ship with the Plasma 6 module. GNOME profiles
+  # only include Adwaita, so referring to Breeze there leaves Mutter with no
+  # cursor theme (it renders a square placeholder) and GTK with missing icons.
+  gtkThemeName = if isPlasma then (if isLight then "Breeze" else "Breeze-Dark") else "Adwaita";
+  gtkIconThemeName = if isPlasma then (if isLight then "breeze" else "breeze-dark") else "Adwaita";
+  gtkCursorThemeName = if isPlasma then "breeze_cursors" else "Adwaita";
 
   strataThemesPack = assets.mkThemesPack pkgs;
 
   gtkSettingsIni = ''
     [Settings]
     gtk-application-prefer-dark-theme=${if isLight then "0" else "1"}
-    gtk-theme-name=${if isLight then "Breeze" else "Breeze-Dark"}
-    gtk-icon-theme-name=${if isLight then "breeze" else "breeze-dark"}
-    gtk-cursor-theme-name=breeze_cursors
+    gtk-theme-name=${gtkThemeName}
+    gtk-icon-theme-name=${gtkIconThemeName}
+    gtk-cursor-theme-name=${gtkCursorThemeName}
     gtk-cursor-theme-size=24
     gtk-font-name=Inter, 10
     gtk-enable-animations=${if cfg.desktop.profile == "reduced-motion" then "0" else "1"}
   '';
 
+  # Batteries-included terminal defaults: tabs, splits, shell integration,
+  # scrollback pager, hints, notifications and safe clipboard/paste behavior
+  # all work out of the box. Motion follows the desktop reduced-motion profile.
   kittyBaseConf = ''
+    # Typography & cursor
     font_family      JetBrainsMono Nerd Font
     bold_font        auto
     italic_font      auto
     bold_italic_font auto
     font_size        11.0
+    disable_ligatures never
     cursor_shape     beam
+    cursor_shape_unfocused hollow
+    cursor_trail     ${if cfg.desktop.profile == "reduced-motion" then "0" else "300"}
+
+    # Windows, splits & scrollback
+    enabled_layouts  splits,stack,tall,grid
+    placement_strategy center
     window_padding_width 10
+    window_border_width 1pt
+    draw_minimal_borders yes
     confirm_os_window_close 0
+    scrollback_lines 50000
+    scrollback_pager_history_size 64
+
+    # Tabs & tab bar
+    tab_bar_edge     bottom
+    tab_bar_style    powerline
+    tab_powerline_style slanted
+    tab_bar_align    left
+    tab_bar_min_tabs 1
+    tab_bar_margin_width 6
+    tab_bar_show_new_tab_button yes
+    active_tab_font_style bold
+    inactive_tab_font_style normal
+    tab_title_template "{index}: {fmt.fg.red}{bell_symbol}{activity_symbol}{secure_input_symbol}{fmt.fg.tab}{tab.last_focused_progress_percent}{title}"
+    tab_switch_strategy previous
+
+    # Shell integration, notifications & bell
+    shell_integration enabled
+    notify_on_cmd_finish unfocused
     enable_audio_bell no
-    scrollback_lines 10000
+    bell_on_tab yes
+    window_alert_on_bell yes
+    visual_bell_duration ${if cfg.desktop.profile == "reduced-motion" then "0.0" else "0.12"}
+
+    # Selection, clipboard, links & hints
+    strip_trailing_spaces smart
+    clipboard_control write-clipboard write-primary read-clipboard-ask read-primary-ask
+    paste_actions quote-urls-at-prompt,confirm
+    url_style curly
+    underline_hyperlinks hover
+    show_hyperlink_targets ctrl
+    detect_urls yes
+    open_url_with default
+
+    # New tabs/windows open in the active directory; copy last command output.
+    map kitty_mod+t new_tab_with_cwd
+    map kitty_mod+enter new_window_with_cwd
+    map kitty_mod+n new_os_window_with_cwd
+    map kitty_mod+alt+c copy_last_command_output
+
     include current-theme.conf
   '';
 
@@ -145,9 +204,9 @@ in
           settings = {
             "org/gnome/desktop/interface" = {
               color-scheme = if isLight then "prefer-light" else "prefer-dark";
-              gtk-theme = if isLight then "Breeze" else "Breeze-Dark";
-              icon-theme = if isLight then "breeze" else "breeze-dark";
-              cursor-theme = "breeze_cursors";
+              gtk-theme = gtkThemeName;
+              icon-theme = gtkIconThemeName;
+              cursor-theme = gtkCursorThemeName;
               font-name = "Inter 10";
               document-font-name = "Inter 10";
               monospace-font-name = "JetBrainsMono Nerd Font 10";
@@ -166,6 +225,7 @@ in
         Type = "oneshot";
         RemainAfterExit = true;
       };
+      path = [ pkgs.gnused ];
       script = ''
         set -eu
         THEME_ID="${activeId}"
@@ -188,6 +248,22 @@ in
         fi
 
         ${lib.concatMapStringsSep "\n        " (s: ''seed_if_missing "${s.target}" "${s.source}"'') userSeeds}
+
+        # Existing GNOME homes may still hold the Breeze names seeded before the
+        # GNOME branch switched to Adwaita. Rewrite only those old managed values
+        # so user-chosen themes remain untouched.
+        if [ "${cfg.desktop.environment}" = "gnome" ]; then
+          for target in "$HOME/.config/gtk-3.0/settings.ini" "$HOME/.config/gtk-4.0/settings.ini"; do
+            [ -f "$target" ] || continue
+            sed -i \
+              -e 's/^gtk-theme-name=Breeze$/gtk-theme-name=Adwaita/' \
+              -e 's/^gtk-theme-name=Breeze-Dark$/gtk-theme-name=Adwaita/' \
+              -e 's/^gtk-icon-theme-name=breeze-dark$/gtk-icon-theme-name=Adwaita/' \
+              -e 's/^gtk-icon-theme-name=breeze$/gtk-icon-theme-name=Adwaita/' \
+              -e 's/^gtk-cursor-theme-name=breeze_cursors$/gtk-cursor-theme-name=Adwaita/' \
+              "$target"
+          done
+        fi
       '';
     };
 

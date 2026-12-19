@@ -121,6 +121,8 @@ let
     selection_foreground ${c theme "base06"}
     active_border_color ${primary}
     inactive_border_color ${c theme "base01"}
+    bell_border_color ${primary}
+    url_color ${primary}
     active_tab_background ${primary}
     active_tab_foreground ${c theme "base00"}
     inactive_tab_background ${c theme "base01"}
