@@ -341,7 +341,6 @@ impl StrataApp {
         self.worker_title = title.to_string();
         self.worker_detail = title.to_string();
         self.worker_progress = Some(0.0);
-        self.console_visible = true;
         self.console_expanded = true;
         self.append_console_line(&format!("=== {} ===", title));
         cx.notify();

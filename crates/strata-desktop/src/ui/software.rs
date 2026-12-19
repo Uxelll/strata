@@ -1,5 +1,8 @@
 //! Storefront details and installation. Nix remains authoritative for package availability.
-use super::design_system::{btn, btn_click, panel, section_header, BtnVariant};
+use super::design_system::{
+    btn, btn_click, card, icon, row_text, rows_card, section_title, status_text, BadgeTone,
+    BtnVariant,
+};
 use super::StrataApp;
 use crate::config::AppConfig;
 use crate::packages::{
@@ -118,11 +121,9 @@ impl StoreApp {
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(10.))
-                .bg(t.primary_soft)
-                .text_color(t.primary)
-                .text_size(px(size * 0.4))
-                .child("◇")
+                .rounded(px(size * 0.24))
+                .bg(t.accent_soft)
+                .child(icon("package", size * 0.46, t.accent))
                 .into_any_element()
         }
     }
@@ -243,8 +244,8 @@ impl StrataApp {
             ) {
             btn(
                 "store-rebuild",
-                "Rebuild & Switch →",
-                BtnVariant::Primary,
+                "Review updates",
+                BtnVariant::Suggested,
                 false,
                 &t,
             )
@@ -253,7 +254,7 @@ impl StrataApp {
             btn_click(
                 "store-install",
                 label,
-                BtnVariant::Primary,
+                BtnVariant::Suggested,
                 builtin || restricted || declared.is_some() || self.packages.installing.is_some(),
                 &t,
                 cx.listener(move |this, _, _, cx| this.install_store_app(attr.clone(), cx)),
@@ -261,114 +262,250 @@ impl StrataApp {
         };
         let mut subtitle = app.hit.attr.clone();
         if !app.hit.version.is_empty() {
-            subtitle.push_str(&format!("  ·  v{}", app.hit.version));
+            subtitle.push_str(&format!(" · v{}", app.hit.version));
         }
         let hint = if builtin || declared == Some(PackageSyncState::Active) {
             None
         } else if declared.is_some() {
             Some(format!(
-                "{label}. Rebuild and switch to apply your configuration."
+                "{} is saved in your configuration. Rebuild and switch to apply it.",
+                app.name
             ))
         } else if restricted {
             Some("This package is marked broken or unfree in the pinned catalog.".to_owned())
         } else {
-            Some("Install saves this app to your configuration. Rebuild and switch to start using it.".to_owned())
+            Some("Installing saves this app to your configuration. Rebuild and switch to start using it.".to_owned())
         };
-        let header = panel(&t)
-            .child(
-                div()
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .gap(px(16.))
-                    .child(app.icon(80., &t))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap(px(4.))
-                            .child(div().text_size(px(25.)).child(app.name.clone()))
-                            .child(
-                                div()
-                                    .text_color(t.fg_muted)
-                                    .text_size(px(13.))
-                                    .child(subtitle),
-                            ),
-                    )
-                    .child(action.rounded_full()),
-            )
-            .when_some(hint, |d, text| {
-                d.child(div().text_size(px(13.)).text_color(t.fg_muted).child(text))
-            });
-        let gallery = div()
+
+        let back = btn("store-back", "Back to apps", BtnVariant::Flat, false, &t).on_click(
+            cx.listener(|this, _, _, cx| {
+                this.packages.detail = None;
+                cx.notify();
+            }),
+        );
+
+        let header = div()
             .w_full()
+            .min_w(px(0.0))
             .flex()
-            .gap(px(12.))
-            .children(app.screenshots.iter().map(|shot| {
+            .flex_row()
+            .flex_wrap()
+            .items_start()
+            .gap(px(18.0))
+            .child(app.icon(76.0, &t))
+            .child(
                 div()
                     .flex_1()
-                    .min_w_0()
-                    .rounded(px(12.))
-                    .overflow_hidden()
-                    .bg(t.panel_bg)
+                    .min_w(px(240.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.0))
                     .child(
-                        img(shot.clone())
-                            .w_full()
-                            .h(px(230.))
-                            .object_fit(ObjectFit::Contain),
+                        div()
+                            .text_size(px(24.0))
+                            .line_height(px(29.0))
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .text_color(t.fg)
+                            .child(app.name.clone()),
                     )
-            }));
-        div()
+                    .child(
+                        div()
+                            .text_size(px(12.0))
+                            .text_color(t.fg_muted)
+                            .child(subtitle),
+                    )
+                    .when(!app.description.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .mt(px(5.0))
+                                .max_w(px(560.0))
+                                .text_size(px(13.0))
+                                .line_height(px(19.0))
+                                .text_color(t.fg_secondary)
+                                .child(app.description.clone()),
+                        )
+                    })
+                    .child(
+                        div()
+                            .mt(px(9.0))
+                            .flex()
+                            .flex_row()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(action)
+                            .when(
+                                builtin || declared == Some(PackageSyncState::Active),
+                                |d| {
+                                    d.child(status_text(
+                                        "check-circle",
+                                        if builtin { "Built in" } else { "Declared" },
+                                        BadgeTone::Ok,
+                                        &t,
+                                    ))
+                                },
+                            ),
+                    ),
+            );
+
+        let mut body = div()
             .w_full()
+            .min_w(px(0.0))
             .flex()
             .flex_col()
-            .gap(px(16.))
-            .items_start()
-            .child(
-                btn(
-                    "store-back",
-                    "← Back to Software",
-                    BtnVariant::Secondary,
-                    false,
-                    &t,
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.packages.detail = None;
-                    cx.notify();
-                })),
-            )
+            .gap(px(20.0))
+            .child(back)
             .child(header)
-            .when(!app.screenshots.is_empty(), |d| {
-                d.child(section_header("Screenshots", None, None, &t))
-                    .child(gallery)
-            })
-            .when(app.screenshots.is_empty(), |d| {
+            .when_some(hint, |d, text| {
                 d.child(
                     div()
-                        .text_color(t.fg_muted)
-                        .text_size(px(13.))
-                        .child(if app.loading {
-                            "Loading screenshots…"
-                        } else {
-                            "No screenshots available."
-                        }),
+                        .w_full()
+                        .min_w(px(0.0))
+                        .px(px(13.0))
+                        .py(px(10.0))
+                        .rounded(px(10.0))
+                        .bg(t.accent_softer)
+                        .border_1()
+                        .border_color(t.accent_border)
+                        .text_size(px(12.0))
+                        .line_height(px(17.0))
+                        .text_color(t.fg_secondary)
+                        .child(text),
                 )
-            })
-            .child(section_header("About this app", None, None, &t))
-            .child(
+            });
+
+        if !app.screenshots.is_empty() {
+            body = body.child(
                 div()
                     .w_full()
-                    .text_size(px(15.))
-                    .line_height(px(23.))
-                    .child(if app.description.is_empty() {
-                        "No description available.".to_owned()
+                    .min_w(px(0.0))
+                    .flex()
+                    .flex_col()
+                    .child(section_title("Screenshots", None, None, &t))
+                    .child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .flex_row()
+                            .flex_wrap()
+                            .gap(px(12.0))
+                            .children(app.screenshots.iter().map(|shot| {
+                                div()
+                                    .flex_1()
+                                    .min_w(px(260.0))
+                                    .rounded(px(12.0))
+                                    .overflow_hidden()
+                                    .bg(t.card_bg)
+                                    .border_1()
+                                    .border_color(t.border)
+                                    .child(
+                                        img(shot.clone())
+                                            .w_full()
+                                            .h(px(220.0))
+                                            .object_fit(ObjectFit::Contain),
+                                    )
+                            })),
+                    ),
+            );
+        } else if app.loading {
+            body = body.child(
+                card(&t).child(
+                    row_text(
+                        "Loading screenshots…",
+                        "Images are fetched from the application catalog.",
+                        &t,
+                    ),
+                ),
+            );
+        }
+
+        let info_rows = vec![
+            div()
+                .w_full()
+                .min_w(px(0.0))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(10.0))
+                .px(px(14.0))
+                .py(px(11.0))
+                .child(icon("store", 16.0, t.fg_muted))
+                .child(row_text(
+                    "Package",
+                    "Nixpkgs attribute used by your configuration",
+                    &t,
+                ))
+                .child(
+                    div()
+                        .font_family("JetBrains Mono")
+                        .text_size(px(11.0))
+                        .text_color(t.fg_secondary)
+                        .child(app.hit.attr.clone()),
+                ),
+            div()
+                .w_full()
+                .min_w(px(0.0))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(10.0))
+                .px(px(14.0))
+                .py(px(11.0))
+                .child(icon("info", 16.0, t.fg_muted))
+                .child(row_text(
+                    "Version",
+                    "Resolved from the pinned catalog",
+                    &t,
+                ))
+                .child(
+                    div()
+                        .text_size(px(12.0))
+                        .text_color(t.fg_secondary)
+                        .child(if app.hit.version.is_empty() {
+                            "Not resolved yet".to_string()
+                        } else {
+                            format!("v{}", app.hit.version)
+                        }),
+                ),
+            div()
+                .w_full()
+                .min_w(px(0.0))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(10.0))
+                .px(px(14.0))
+                .py(px(11.0))
+                .child(icon("shield", 16.0, t.fg_muted))
+                .child(row_text(
+                    "Configuration",
+                    "Install verifies the exact package before saving",
+                    &t,
+                ))
+                .child(status_text(
+                    if restricted { "alert" } else { "check-circle" },
+                    label,
+                    if restricted {
+                        BadgeTone::Warn
+                    } else if declared.is_some() || builtin {
+                        BadgeTone::Ok
                     } else {
-                        app.description.clone()
-                    }),
-            )
-            .into_any_element()
+                        BadgeTone::Muted
+                    },
+                    &t,
+                )),
+        ];
+        body = body.child(
+            div()
+                .w_full()
+                .min_w(px(0.0))
+                .flex()
+                .flex_col()
+                .child(section_title("About this app", None, None, &t))
+                .child(rows_card(&t, info_rows)),
+        );
+
+        body.into_any_element()
     }
 }
 

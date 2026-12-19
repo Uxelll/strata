@@ -108,6 +108,26 @@ let
     @define-color error_fg_color ${c theme "base00"};
   '';
 
+  # GNOME keeps stock Adwaita surfaces and receives only the selected palette's
+  # accent and semantic colors. Do not override window, card, or header colors.
+  gnomeGtkCss = theme:
+    let
+      primary = theme.primary or (c theme "base0D");
+    in ''
+    /* StrataOS GNOME accent overrides: ${theme.scheme} (${theme.polarity}) */
+    @define-color accent_bg_color ${primary};
+    @define-color accent_fg_color ${c theme "base00"};
+    @define-color accent_color ${primary};
+    @define-color destructive_bg_color ${c theme "base08"};
+    @define-color destructive_fg_color ${c theme "base00"};
+    @define-color success_bg_color ${c theme "base0B"};
+    @define-color success_fg_color ${c theme "base00"};
+    @define-color warning_bg_color ${c theme "base0A"};
+    @define-color warning_fg_color ${c theme "base00"};
+    @define-color error_bg_color ${c theme "base08"};
+    @define-color error_fg_color ${c theme "base00"};
+  '';
+
   kittyConf = theme:
     let
       primary = theme.primary or (c theme "base0D");
@@ -289,6 +309,7 @@ let
   byTheme = lib.mapAttrs (name: theme: {
     kdeColors = kdeColorScheme theme;
     gtkCss = gtkCss theme;
+    gnomeGtkCss = gnomeGtkCss theme;
     kittyConf = kittyConf theme;
     btopTheme = btopTheme theme;
     nvimLua = nvimTheme name theme;
@@ -320,6 +341,7 @@ let
         cp ${pkgs.writeText "${id}.colors" t.kdeColors} "$out/share/color-schemes/${id}.colors"
         cp ${pkgs.writeText "${id}.colors" t.kdeColors} "$out/share/strata/themes/${id}/kde.colors"
         cp ${pkgs.writeText "${id}-gtk.css" t.gtkCss} "$out/share/strata/themes/${id}/gtk.css"
+        cp ${pkgs.writeText "${id}-gnome-gtk.css" t.gnomeGtkCss} "$out/share/strata/themes/${id}/gnome-gtk.css"
         cp ${pkgs.writeText "${id}-kitty.conf" t.kittyConf} "$out/share/strata/themes/${id}/kitty.conf"
         cp ${pkgs.writeText "${id}-btop.theme" t.btopTheme} "$out/share/strata/themes/${id}/btop.theme"
         cp ${pkgs.writeText "${id}-nvim.lua" t.nvimLua} "$out/share/strata/themes/${id}/nvim.lua"

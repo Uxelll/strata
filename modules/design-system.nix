@@ -18,6 +18,28 @@ let
   gtkThemeName = if isPlasma then (if isLight then "Breeze" else "Breeze-Dark") else "Adwaita";
   gtkIconThemeName = if isPlasma then (if isLight then "breeze" else "breeze-dark") else "Adwaita";
   gtkCursorThemeName = if isPlasma then "breeze_cursors" else "Adwaita";
+  # Plasma consumes full Base24 GTK CSS; GNOME keeps stock Adwaita surfaces and
+  # receives only accent and semantic color overrides.
+  gtkCssAsset = if isPlasma then "gtk.css" else "gnome-gtk.css";
+  activeGtkCss = if isPlasma then activeAssets.gtkCss else activeAssets.gnomeGtkCss;
+  uiFont = if isPlasma then "Inter" else "Adwaita Sans";
+  uiMonoFont = if isPlasma then "JetBrainsMono Nerd Font" else "Adwaita Mono";
+
+  gnomeAccent = {
+    "origin-stone" = "teal";
+    "origin-linen" = "blue";
+    "obsidian-cyan" = "teal";
+    "nordic-aurora" = "teal";
+    "carbon-violet" = "purple";
+    "evergreen-mist" = "green";
+    "titanium-amber" = "orange";
+    "alabaster-ink" = "blue";
+    "solar-parchment" = "purple";
+    "ember-rose" = "pink";
+    "midnight-tide" = "blue";
+    "sage-paper" = "green";
+    "apricot-clay" = "orange";
+  }.${activeId} or "blue";
 
   strataThemesPack = assets.mkThemesPack pkgs;
 
@@ -28,7 +50,7 @@ let
     gtk-icon-theme-name=${gtkIconThemeName}
     gtk-cursor-theme-name=${gtkCursorThemeName}
     gtk-cursor-theme-size=24
-    gtk-font-name=Inter, 10
+    gtk-font-name=${uiFont}, 11
     gtk-enable-animations=${if cfg.desktop.profile == "reduced-motion" then "0" else "1"}
   '';
 
@@ -153,9 +175,9 @@ let
     { target = ".config/kdeglobals"; source = "$THEME_DIR/kde.colors"; }
     { target = ".config/kwinrc"; source = "${pkgs.writeText "kwinrc-seed" kwinrcSeed}"; }
     { target = ".config/gtk-3.0/settings.ini"; source = "/etc/xdg/gtk-3.0/settings.ini"; }
-    { target = ".config/gtk-3.0/gtk.css"; source = "$THEME_DIR/gtk.css"; }
+    { target = ".config/gtk-3.0/gtk.css"; source = "$THEME_DIR/${gtkCssAsset}"; }
     { target = ".config/gtk-4.0/settings.ini"; source = "/etc/xdg/gtk-4.0/settings.ini"; }
-    { target = ".config/gtk-4.0/gtk.css"; source = "$THEME_DIR/gtk.css"; }
+    { target = ".config/gtk-4.0/gtk.css"; source = "$THEME_DIR/${gtkCssAsset}"; }
     { target = ".config/kitty/kitty.conf"; source = "/etc/xdg/kitty/kitty.conf"; }
     { target = ".config/kitty/current-theme.conf"; source = "$THEME_DIR/kitty.conf"; }
     { target = ".config/btop/themes/${activeId}.theme"; source = "$THEME_DIR/btop.theme"; }
@@ -186,9 +208,9 @@ in
       "xdg/strata/seeds.json".text = builtins.toJSON (map (s: { inherit (s) target; }) userSeeds);
 
       "xdg/gtk-3.0/settings.ini".text = gtkSettingsIni;
-      "xdg/gtk-3.0/gtk.css".text = activeAssets.gtkCss;
+      "xdg/gtk-3.0/gtk.css".text = activeGtkCss;
       "xdg/gtk-4.0/settings.ini".text = gtkSettingsIni;
-      "xdg/gtk-4.0/gtk.css".text = activeAssets.gtkCss;
+      "xdg/gtk-4.0/gtk.css".text = activeGtkCss;
 
       "xdg/kitty/kitty.conf".text = kittyBaseConf;
       "xdg/kitty/current-theme.conf".text = activeAssets.kittyConf;
@@ -204,12 +226,13 @@ in
           settings = {
             "org/gnome/desktop/interface" = {
               color-scheme = if isLight then "prefer-light" else "prefer-dark";
+              accent-color = gnomeAccent;
               gtk-theme = gtkThemeName;
               icon-theme = gtkIconThemeName;
               cursor-theme = gtkCursorThemeName;
-              font-name = "Inter 10";
-              document-font-name = "Inter 10";
-              monospace-font-name = "JetBrainsMono Nerd Font 10";
+              font-name = "${uiFont} 11";
+              document-font-name = "${uiFont} 11";
+              monospace-font-name = "${uiMonoFont} 11";
               enable-animations = cfg.desktop.profile != "reduced-motion";
             };
           };
@@ -267,6 +290,28 @@ in
             '')) (lib.cartesianProduct { dark = [ "0" "1" ]; motion = [ "0" "1" ]; })}; do
               if cmp -s "$legacy" "$target"; then
                 sed -i -E 's/^(gtk-(icon-|cursor-)?theme-name)=.*/\1=Adwaita/' "$target"
+                break
+              else
+                [ "$?" = 1 ] || exit 1
+              fi
+            done
+          done
+          touch "$marker"
+        fi
+
+        # Match the user's actual palette, which may differ from the system one.
+        marker="$HOME/.config/strata/gtk-accent-v1"
+        if [ "${cfg.desktop.environment}" = "gnome" ] && [ ! -e "$marker" ]; then
+          for target in "$HOME/.config/gtk-3.0/gtk.css" "$HOME/.config/gtk-4.0/gtk.css"; do
+            [ -f "$target" ] && [ ! -L "$target" ] || continue
+            for palette in ${strataThemesPack}/share/strata/themes/*/; do
+              if cmp -s "$palette/gtk.css" "$target"; then
+                tmp=$(mktemp "$target.XXXXXX")
+                trap 'rm -f "$tmp"' EXIT
+                cat "$palette/gnome-gtk.css" > "$tmp"
+                chmod --reference="$target" "$tmp"
+                mv -T "$tmp" "$target"
+                trap - EXIT
                 break
               else
                 [ "$?" = 1 ] || exit 1

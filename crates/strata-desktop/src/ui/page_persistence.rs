@@ -1,8 +1,8 @@
-//! Workspace 6: Selective Persistence (`persistence`).
+//! Selective persistence (`persistence`).
 
 use super::design_system::{
-    badge, btn, code_pill, empty_state, inset_box, list_row, page_header, panel, section_header,
-    separator, split_two_col, BadgeTone, BtnVariant,
+    btn, card, code_inline, notice, row, row_icon, row_text, rows_card,
+    section_title, segment, segmented_bar, status_text, BadgeTone, BtnVariant,
 };
 use super::StrataApp;
 use crate::contract::persistence_presets;
@@ -11,7 +11,7 @@ use crate::state::{
     add_persist_path, get_persistence_status, remove_persist_path, set_persistence_preset,
     PersistKind, PersistScope,
 };
-use gpui::{div, prelude::*, px, AnyElement, Context, Window};
+use gpui::{div, prelude::*, px, AnyElement, Context, Div, FontWeight, Window};
 use std::collections::HashSet;
 use std::fs;
 use std::path::PathBuf;
@@ -70,7 +70,7 @@ impl StrataApp {
             .and_then(|v| v.as_str())
             .unwrap_or("user")
             .to_string();
-        let mounted = &self.persist.mounted_paths;
+        let mounted = self.persist.mounted_paths.clone();
         let q = self
             .persist
             .search_input
@@ -79,193 +79,204 @@ impl StrataApp {
             .trim()
             .to_ascii_lowercase();
 
-        let zones = split_two_col(
-            div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .gap(px(6.0))
-                .p(px(14.0))
-                .rounded(px(8.0))
-                .bg(t.ok_bg)
-                .border_1()
-                .border_color(t.ok_border)
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(8.0))
-                        .child(badge("SURVIVES REBOOT", BadgeTone::Ok, &t))
-                        .child(code_pill("/persist (Btrfs)", &t)),
-                )
-                .child(div().text_size(px(12.0)).text_color(t.fg).child(
-                    "Declaratively bind-mounted directories & files plus Btrfs CoW snapshots. Protected across every reboot.",
-                ))
-                .into_any_element(),
-            div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .gap(px(6.0))
-                .p(px(14.0))
-                .rounded(px(8.0))
-                .bg(t.warn_bg)
-                .border_1()
-                .border_color(t.warn_border)
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(8.0))
-                        .child(badge("WIPED ON REBOOT", BadgeTone::Warn, &t))
-                        .child(code_pill("/ (tmpfs)", &t)),
-                )
-                .child(div().text_size(px(12.0)).text_color(t.fg).child(
-                    "Stateless root filesystem & untracked home files. Resets cleanly on reboot to eliminate configuration drift.",
-                ))
-                .into_any_element(),
-        );
+        let intro_text = div()
+            .w_full()
+            .min_w(px(0.0))
+            .px(px(4.0))
+            .text_size(px(13.0))
+            .line_height(px(19.0))
+            .text_color(t.fg_muted)
+            .child("Persistence keeps important files and application settings safe when the system is reset or updated. Paths listed here are copied to persistent storage.");
 
-        let preset_controls = div()
+        let zones = div()
+            .w_full()
+            .min_w(px(0.0))
             .flex()
             .flex_row()
             .flex_wrap()
-            .items_center()
-            .gap(px(8.0))
-            .children(persistence_presets().iter().map(|&p| {
+            .gap(px(12.0))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(260.0))
+                    .child(notice(
+                        BadgeTone::Ok,
+                        "Survives reboot",
+                        "Declarative bind-mounted directories and files, plus Btrfs snapshots, are kept across every restart.",
+                        Some(code_inline("/persist (Btrfs)", &t).into_any_element()),
+                        &t,
+                    )),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(260.0))
+                    .child(notice(
+                        BadgeTone::Warn,
+                        "Wiped on reboot",
+                        "The stateless root filesystem and untracked home files reset cleanly on every restart.",
+                        Some(code_inline("/ (tmpfs)", &t).into_any_element()),
+                        &t,
+                    )),
+            );
+
+        // Presets.
+        let preset_bar = {
+            let mut bar = segmented_bar(&t);
+            for &p in persistence_presets() {
                 let active = self.persist.preset == p;
                 let pv = p.to_string();
-                btn(
-                    format!("per-pre-{}", p),
-                    p,
-                    if active {
-                        BtnVariant::ChipActive
-                    } else {
-                        BtnVariant::ChipIdle
-                    },
-                    false,
-                    &t,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.persist.preset = pv.clone();
-                    cx.notify();
-                }))
-            }))
+                bar = bar.child(
+                    segment(format!("per-pre-{}", p), p, active, &t).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            this.persist.preset = pv.clone();
+                            cx.notify();
+                        },
+                    )),
+                );
+            }
+            bar
+        };
+        let apply_preset = btn(
+            "per-apply-pre",
+            "Apply preset",
+            BtnVariant::Suggested,
+            false,
+            &t,
+        )
+        .on_click(cx.listener(|this, _, _, cx| {
+            let cfg = this.cfg.clone();
+            let preset = this.persist.preset.clone();
+            this.run_save(None, move || set_persistence_preset(&cfg, &preset), cx);
+        }))
+        .into_any_element();
+        let preset_section = div()
+            .w_full()
+            .min_w(px(0.0))
+            .flex()
+            .flex_col()
+            .child(section_title(
+                "Quick setup",
+                Some("Custom paths are kept in addition to the selected preset"),
+                Some(apply_preset),
+                &t,
+            ))
             .child(
-                btn(
-                    "per-apply-pre",
-                    "Apply Preset",
-                    BtnVariant::Primary,
-                    false,
+                rows_card(
+                    &t,
+                    vec![row(&t)
+                        .items_start()
+                        .flex()
+                        .flex_col()
+                        .gap(px(8.0))
+                        .child(
+                            div()
+                                .w_full()
+                                .min_w(px(0.0))
+                                .flex()
+                                .flex_row()
+                                .flex_wrap()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(10.0))
+                                .child(row_text(
+                                    "Storage preset",
+                                    "Minimal keeps core identity and user folders; workstation adds Flatpak and fwupd; developer adds containers and virtualization.",
+                                    &t,
+                                ))
+                                .child(preset_bar),
+                        )],
+                ),
+            );
+
+        // Add a path.
+        let scope_bar = segmented_bar(&t)
+            .child(
+                segment(
+                    "per-scope-u",
+                    "User (~/)",
+                    !self.persist.scope_system,
                     &t,
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
-                    let cfg = this.cfg.clone();
-                    let preset = this.persist.preset.clone();
-                    this.run_save(None, move || set_persistence_preset(&cfg, &preset), cx);
+                    this.persist.scope_system = false;
+                    cx.notify();
                 })),
             )
-            .into_any_element();
-
-        let ctrl_panel = panel(&t)
-            .child(section_header(
-                "Choose a storage preset",
-                Some("Custom paths are kept in addition to the preset."),
-                Some(preset_controls),
-                &t,
-            ))
-            .child(div().text_size(px(12.0)).text_color(t.fg_muted).child(
-                "minimal: core identity & user folders  |  workstation: + Flatpak & fwupd  |  developer: + Podman, Docker & libvirt",
-            ))
-            .child(separator(&t))
-            .child(section_header(
-                "Keep another file or folder",
-                Some("Bind-mount an additional directory or file from /persist"),
-                Some(div().w(px(230.0)).child(self.persist.search_input.clone()).into_any_element()),
-                &t,
-            ))
+            .child(
+                segment(
+                    "per-scope-s",
+                    "System (/)",
+                    self.persist.scope_system,
+                    &t,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.persist.scope_system = true;
+                    cx.notify();
+                })),
+            );
+        let kind_bar = segmented_bar(&t)
+            .child(
+                segment(
+                    "per-kind-d",
+                    "Directory",
+                    !self.persist.kind_file,
+                    &t,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.persist.kind_file = false;
+                    cx.notify();
+                })),
+            )
+            .child(
+                segment(
+                    "per-kind-f",
+                    "File",
+                    self.persist.kind_file,
+                    &t,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.persist.kind_file = true;
+                    cx.notify();
+                })),
+            );
+        let add_form = div()
+            .w_full()
+            .min_w(px(0.0))
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .p(px(14.0))
             .child(
                 div()
                     .w_full()
+                    .min_w(px(0.0))
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(scope_bar)
+                    .child(kind_bar),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .min_w(px(0.0))
                     .flex()
                     .flex_row()
                     .flex_wrap()
                     .items_center()
                     .gap(px(8.0))
                     .child(
-                        btn(
-                            "per-scope-u",
-                            "User (~/)",
-                            if !self.persist.scope_system {
-                                BtnVariant::ChipActive
-                            } else {
-                                BtnVariant::ChipIdle
-                            },
-                            false,
-                            &t,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.persist.scope_system = false;
-                            cx.notify();
-                        })),
+                        div()
+                            .flex_1()
+                            .min_w(px(220.0))
+                            .child(self.persist.path_input.clone()),
                     )
                     .child(
-                        btn(
-                            "per-scope-s",
-                            "System (/)",
-                            if self.persist.scope_system {
-                                BtnVariant::ChipActive
-                            } else {
-                                BtnVariant::ChipIdle
-                            },
-                            false,
-                            &t,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.persist.scope_system = true;
-                            cx.notify();
-                        })),
-                    )
-                    .child(
-                        btn(
-                            "per-kind-d",
-                            "Directory",
-                            if !self.persist.kind_file {
-                                BtnVariant::ChipActive
-                            } else {
-                                BtnVariant::ChipIdle
-                            },
-                            false,
-                            &t,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.persist.kind_file = false;
-                            cx.notify();
-                        })),
-                    )
-                    .child(
-                        btn(
-                            "per-kind-f",
-                            "File",
-                            if self.persist.kind_file {
-                                BtnVariant::ChipActive
-                            } else {
-                                BtnVariant::ChipIdle
-                            },
-                            false,
-                            &t,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.persist.kind_file = true;
-                            cx.notify();
-                        })),
-                    )
-                    .child(div().flex_1().min_w(px(220.0)).child(self.persist.path_input.clone()))
-                    .child(
-                        btn("per-add-btn", "Add Rule", BtnVariant::Primary, false, &t).on_click(
-                            cx.listener(|this, _, _, cx| {
+                        btn("per-add-btn", "Add rule", BtnVariant::Suggested, false, &t)
+                            .on_click(cx.listener(|this, _, _, cx| {
                                 let cfg = this.cfg.clone();
                                 let scope = if this.persist.scope_system {
                                     PersistScope::System
@@ -284,191 +295,217 @@ impl StrataApp {
                                     move || add_persist_path(&cfg, scope, kind, &path),
                                     cx,
                                 );
-                            }),
-                        ),
+                            })),
                     ),
             );
 
-        let mk_group_card = |id_tag: &str,
-                             title: &str,
-                             scope: PersistScope,
-                             kind: PersistKind,
-                             items: Vec<String>,
-                             prefix: &str| {
+        let add_section = div()
+            .w_full()
+            .min_w(px(0.0))
+            .flex()
+            .flex_col()
+            .child(section_title(
+                "Keep another file or folder",
+                Some("Bind-mount an additional directory or file from /persist"),
+                Some(
+                    div()
+                        .w(px(230.0))
+                        .child(self.persist.search_input.clone())
+                        .into_any_element(),
+                ),
+                &t,
+            ))
+            .child(card(&t).child(add_form));
+        let _ = interactions_noop();
+
+        // Rule groups.
+        let mut rule_sections: Vec<Div> = Vec::new();
+        let groups = [
+            (
+                "ud",
+                "User directories (~/ → /persist)",
+                PersistScope::User,
+                PersistKind::Directory,
+                ps.user_directories,
+                "~/",
+            ),
+            (
+                "uf",
+                "User files (~/ → /persist)",
+                PersistScope::User,
+                PersistKind::File,
+                ps.user_files,
+                "~/",
+            ),
+            (
+                "sd",
+                "System directories (/ → /persist)",
+                PersistScope::System,
+                PersistKind::Directory,
+                ps.system_directories,
+                "",
+            ),
+            (
+                "sf",
+                "System files (/ → /persist)",
+                PersistScope::System,
+                PersistKind::File,
+                ps.system_files,
+                "",
+            ),
+        ];
+        for (tag, title, scope, kind, items, prefix) in groups {
             let filtered: Vec<String> = items
                 .into_iter()
                 .filter(|it| q.is_empty() || it.to_ascii_lowercase().contains(&q))
                 .collect();
             let count = filtered.len();
-            let body: AnyElement = if filtered.is_empty() {
-                empty_state(
-                    if q.is_empty() {
-                        "No Custom Rules"
-                    } else {
-                        "No Matching Rules"
-                    },
-                    if q.is_empty() {
-                        "Only base tier paths are active for this category."
-                    } else {
-                        "Clear the filter box above to view all rules."
-                    },
-                    &t,
-                )
-                .into_any_element()
+            let mut rows: Vec<Div> = Vec::new();
+            if filtered.is_empty() {
+                rows.push(
+                    row(&t)
+                        .child(row_icon(
+                            if q.is_empty() { "folder" } else { "search" },
+                            BadgeTone::Muted,
+                            &t,
+                        ))
+                        .child(row_text(
+                            if q.is_empty() {
+                                "No custom rules".to_string()
+                            } else {
+                                "No matching rules".to_string()
+                            },
+                            if q.is_empty() {
+                                "Only the built-in defaults are active in this category."
+                            } else {
+                                "Clear the filter above to view all rules."
+                            },
+                            &t,
+                        )),
+                );
             } else {
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.0))
-                    .children(filtered.into_iter().enumerate().map(|(ix, item)| {
-                        let target_mp = match scope {
-                            PersistScope::System => item.clone(),
-                            PersistScope::User => format!("/home/{}/{}", primary_user, item),
-                        };
-                        let is_mounted = mounted.contains(&target_mp);
-                        let item_rm = item.clone();
-                        list_row(&t)
+                for (ix, item) in filtered.into_iter().enumerate() {
+                    let target_mp = match scope {
+                        PersistScope::System => item.clone(),
+                        PersistScope::User => format!("/home/{}/{}", primary_user, item),
+                    };
+                    let is_mounted = mounted.contains(&target_mp);
+                    let item_rm = item.clone();
+                    rows.push(
+                        row(&t)
+                            .child(row_icon("folder", BadgeTone::Muted, &t))
                             .child(
                                 div()
                                     .flex_1()
                                     .min_w(px(180.0))
                                     .flex()
-                                    .flex_row()
-                                    .flex_wrap()
-                                    .items_center()
-                                    .gap(px(8.0))
-                                    .child(code_pill(format!("{}{}", prefix, item), &t))
-                                    .child(badge(
-                                        if is_mounted {
-                                            "MOUNTED"
-                                        } else {
-                                            "PENDING REBOOT"
-                                        },
-                                        if is_mounted {
-                                            BadgeTone::Ok
-                                        } else {
-                                            BadgeTone::Warn
-                                        },
-                                        &t,
-                                    )),
+                                    .flex_col()
+                                    .gap(px(3.0))
+                                    .child(
+                                        div()
+                                            .text_size(px(13.0))
+                                            .font_family("JetBrains Mono")
+                                            .text_color(t.fg)
+                                            .child(format!("{}{}", prefix, item)),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(11.5))
+                                            .text_color(t.fg_muted)
+                                            .child(match scope {
+                                                PersistScope::System => format!(
+                                                    "System · {}",
+                                                    if kind == PersistKind::File {
+                                                        "File"
+                                                    } else {
+                                                        "Folder"
+                                                    }
+                                                ),
+                                                PersistScope::User => format!(
+                                                    "Home folder · {}",
+                                                    if kind == PersistKind::File {
+                                                        "File"
+                                                    } else {
+                                                        "Folder"
+                                                    }
+                                                ),
+                                            }),
+                                    ),
                             )
+                            .child(if is_mounted {
+                                status_text("check-circle", "Mounted", BadgeTone::Ok, &t)
+                            } else {
+                                status_text("alert", "Pending reboot", BadgeTone::Warn, &t)
+                            })
                             .child(
                                 btn(
-                                    format!("per-rm-{}-{}", id_tag, ix),
+                                    format!("per-rm-{}-{}", tag, ix),
                                     "Remove",
-                                    BtnVariant::Danger,
+                                    BtnVariant::Flat,
                                     false,
                                     &t,
                                 )
-                                .on_click(cx.listener(
-                                    move |this, _, _, cx| {
-                                        let cfg = this.cfg.clone();
-                                        let it = item_rm.clone();
-                                        this.run_save(
-                                            None,
-                                            move || remove_persist_path(&cfg, scope, kind, &it),
-                                            cx,
-                                        );
-                                    },
-                                )),
-                            )
-                    }))
-                    .into_any_element()
-            };
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    let cfg = this.cfg.clone();
+                                    let it = item_rm.clone();
+                                    this.run_save(
+                                        None,
+                                        move || remove_persist_path(&cfg, scope, kind, &it),
+                                        cx,
+                                    );
+                                })),
+                            ),
+                    );
+                }
+            }
+            rule_sections.push(
+                div()
+                    .w_full()
+                    .min_w(px(0.0))
+                    .flex()
+                    .flex_col()
+                    .child(section_title(
+                        title,
+                        Some(&format!("{} rule(s)", count)),
+                        None,
+                        &t,
+                    ))
+                    .child(rows_card(&t, rows)),
+            );
+        }
 
-            panel(&t)
-                .child(section_header(
-                    title.to_string(),
-                    None,
-                    Some(code_pill(format!("{} rule(s)", count), &t).into_any_element()),
-                    &t,
-                ))
-                .child(body)
-        };
-
-        let user_col = div()
-            .w_full()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .gap(px(12.0))
-            .child(mk_group_card(
-                "ud",
-                "User Directories (~/ → /persist)",
-                PersistScope::User,
-                PersistKind::Directory,
-                ps.user_directories,
-                "~/",
-            ))
-            .child(mk_group_card(
-                "uf",
-                "User Files (~/ → /persist)",
-                PersistScope::User,
-                PersistKind::File,
-                ps.user_files,
-                "~/",
-            ));
-
-        let sys_col = div()
-            .w_full()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .gap(px(12.0))
-            .child(mk_group_card(
-                "sd",
-                "System Directories (/ → /persist)",
-                PersistScope::System,
-                PersistKind::Directory,
-                ps.system_directories,
-                "",
-            ))
-            .child(mk_group_card(
-                "sf",
-                "System Files (/ → /persist)",
-                PersistScope::System,
-                PersistKind::File,
-                ps.system_files,
-                "",
-            ));
-
+        // Built-in ledger.
         let ledger_path = std::env::var("STRATA_PERSISTENCE_JSON")
             .ok()
             .filter(|s| !s.trim().is_empty())
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("/etc/strata/persistence.json"));
-
-        let mut ledger_panel = panel(&t).child(section_header(
-            "Files saved automatically",
-            Some("System defaults from /etc/strata/persistence.json"),
-            Some(
-                btn(
-                    "per-toggle-builtins",
-                    if self.persist.show_builtins {
-                        "Hide Ledger"
-                    } else {
-                        "Inspect Ledger"
-                    },
-                    BtnVariant::Tonal,
-                    false,
-                    &t,
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.persist.show_builtins = !this.persist.show_builtins;
-                    cx.notify();
-                }))
-                .into_any_element(),
-            ),
+        let toggle_label = if self.persist.show_builtins {
+            "Hide"
+        } else {
+            "Show"
+        };
+        let ledger_button = btn(
+            "per-toggle-builtins",
+            toggle_label,
+            BtnVariant::Regular,
+            false,
             &t,
-        ));
+        )
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.persist.show_builtins = !this.persist.show_builtins;
+            cx.notify();
+        }))
+        .into_any_element();
 
+        let mut builtin_rows: Vec<Div> = Vec::new();
         if self.persist.show_builtins {
             if let Some(ledger) = self.persist.builtin_ledger.as_ref() {
                 for (title, key, prefix) in [
-                    ("Built-In System Directories", "systemDirectories", ""),
-                    ("Built-In System Files", "systemFiles", ""),
-                    ("Built-In User Directories", "userDirectories", "~/"),
-                    ("Built-In User Files", "userFiles", "~/"),
+                    ("Built-in system directories", "systemDirectories", ""),
+                    ("Built-in system files", "systemFiles", ""),
+                    ("Built-in user directories", "userDirectories", "~/"),
+                    ("Built-in user files", "userFiles", "~/"),
                 ] {
                     let items: Vec<String> = ledger
                         .get_string_list(&[key])
@@ -476,49 +513,90 @@ impl StrataApp {
                         .filter(|it| q.is_empty() || it.to_ascii_lowercase().contains(&q))
                         .collect();
                     if !items.is_empty() {
-                        ledger_panel = ledger_panel.child(
-                            inset_box(&t)
-                                .child(section_header(
-                                    title,
-                                    Some(&format!("{} path(s)", items.len())),
-                                    None,
-                                    &t,
-                                ))
+                        builtin_rows.push(
+                            row(&t)
+                                .items_start()
+                                .flex()
+                                .flex_col()
+                                .gap(px(6.0))
                                 .child(
-                                    div().flex().flex_row().flex_wrap().gap(px(6.0)).children(
-                                        items
-                                            .into_iter()
-                                            .map(|it| code_pill(format!("{}{}", prefix, it), &t)),
-                                    ),
+                                    div()
+                                        .text_size(px(12.0))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(t.fg_secondary)
+                                        .child(format!("{} · {} path(s)", title, items.len())),
+                                )
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .min_w(px(0.0))
+                                        .flex()
+                                        .flex_row()
+                                        .flex_wrap()
+                                        .gap(px(6.0))
+                                        .children(items.into_iter().map(|it| {
+                                            div()
+                                                .font_family("JetBrains Mono")
+                                                .text_size(px(11.0))
+                                                .text_color(t.fg_muted)
+                                                .child(format!("{}{}", prefix, it))
+                                        })),
                                 ),
                         );
                     }
                 }
             } else {
-                ledger_panel = ledger_panel.child(div().text_size(px(12.0)).text_color(t.fg_muted).child(
-                    format!(
-                        "Ledger {} not present on this host (available on booted StrataOS systems).",
-                        ledger_path.display()
-                    ),
-                ));
+                builtin_rows.push(
+                    row(&t).child(row_text(
+                        "Ledger not present on this host",
+                        format!(
+                            "{} is available on booted StrataOS systems.",
+                            ledger_path.display()
+                        ),
+                        &t,
+                    )),
+                );
             }
+            if builtin_rows.is_empty() {
+                builtin_rows.push(
+                    row(&t).child(row_text(
+                        "No built-in rules match",
+                        "Clear the filter above to view every system default.",
+                        &t,
+                    )),
+                );
+            }
+        }
+
+        let mut ledger_section = div()
+            .w_full()
+            .min_w(px(0.0))
+            .flex()
+            .flex_col()
+            .child(section_title(
+                "Files saved automatically",
+                Some("System defaults from /etc/strata/persistence.json"),
+                Some(ledger_button),
+                &t,
+            ));
+        if self.persist.show_builtins {
+            ledger_section = ledger_section.child(rows_card(&t, builtin_rows));
         }
 
         div()
             .w_full()
+            .min_w(px(0.0))
             .flex()
             .flex_col()
-            .gap(px(16.0))
-            .child(page_header(
-                "What survives a restart",
-                "StrataOS resets its temporary filesystem at startup. Save the files you need under /persist.",
-                None,
-                &t,
-            ))
+            .gap(px(20.0))
+            .child(intro_text)
             .child(zones)
-            .child(ctrl_panel)
-            .child(split_two_col(user_col.into_any_element(), sys_col.into_any_element()))
-            .child(ledger_panel)
+            .child(preset_section)
+            .child(add_section)
+            .children(rule_sections)
+            .child(ledger_section)
             .into_any_element()
     }
 }
+
+fn interactions_noop() {}
