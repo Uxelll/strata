@@ -66,12 +66,16 @@ class Console:
 
     def login(self, live, password, encrypted):
         deadline = time.monotonic() + 210
+        # A key during the ten-second GRUB countdown cancels automatic boot.
+        # Leave firmware and the unmodified default boot entry undisturbed.
+        time.sleep(25 if live else 10)
         unlocked = live or not encrypted
         while time.monotonic() < deadline:
             self.check()
             time.sleep(4)
             if not unlocked:
-                if any(word in self.screen() for word in ("passphrase", "unlock", "password")):
+                screen = self.screen()
+                if any(word in screen for word in ("passphrase", "unlock", "password", "cryptstrata")):
                     self.enter(password)
                     unlocked = True
                 continue
@@ -80,14 +84,14 @@ class Console:
             screen = self.screen()
             if live and "nixos@" in screen:
                 break
-            if "login:" in screen:
+            if "login:" in screen or "login :" in screen:
                 self.enter("nixos" if live else "user")
                 time.sleep(2)
                 if not live:
                     self.enter(password)
                 break
         else:
-            raise RuntimeError("no guest console login prompt")
+            raise RuntimeError("no guest console login prompt: " + screen[-600:].replace(password, "[redacted]"))
         time.sleep(3)
         self.enter("sudo bash /dev/vdb")
         if not live:
@@ -99,7 +103,7 @@ def boot(directory, phase, iso, encrypted, target_id, password):
     start = time.monotonic()
     live = phase == "install"
     print(f"Starting {phase}, encrypted={encrypted}", flush=True)
-    script = f"phase={phase}\nencrypted={encrypted}\ntarget_id={target_id}\n"
+    script = f"phase={phase}\nencrypted={json.dumps(encrypted)}\ntarget_id={target_id}\n"
     if live:
         script += f"password={password}\n"
     with (directory / "fixture").open("wb") as disk:
@@ -133,7 +137,7 @@ def boot(directory, phase, iso, encrypted, target_id, password):
                 console.check()
                 time.sleep(1)
             else:
-                raise RuntimeError("guest script did not start")
+                raise RuntimeError("guest script did not start: " + console.screen()[-500:].replace(password, "[redacted]"))
             deadline = time.monotonic() + (2100 if live else 180)
             while proc.poll() is None:
                 status = serial.read_text(errors="replace")
@@ -173,4 +177,4 @@ if __name__ == "__main__":
         target_id = "strata-" + secrets.token_hex(6)
         password = secrets.token_hex(12)
         for phase in ("install", "first", "second"):
-            boot(directory, phase, iso, str(args.mode == "luks").lower(), target_id, password)
+            boot(directory, phase, iso, args.mode == "luks", target_id, password)

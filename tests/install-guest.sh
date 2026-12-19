@@ -15,7 +15,10 @@ if [[ $phase == install ]]; then
   test -x /etc/strata/live-installer
   test "$(hostname)" = strata-origin-live
   test "$(lsblk -rn -o TYPE /dev/vda)" = disk
-  test -z "$(blkid -p /dev/vda || true)"
+  # blkid exits 2 only when it cannot identify any signature.
+  status=0
+  blkid -p /dev/vda || status=$?
+  test "$status" = 2
   systemctl stop display-manager.service
   flake=/etc/strata/flake
   umask 077
@@ -41,11 +44,14 @@ else
   test ! -e /etc/strata/live-installer
   test "$(findmnt -no FSTYPE /)" = tmpfs
   test "$(findmnt -no FSTYPE /persist)" = btrfs
-  types=$(lsblk -rn -o TYPE /dev/vda)
+  source=$(findmnt -no SOURCE /persist)
+  source=${source%%\[*}
   if [[ $encrypted == true ]]; then
-    grep -qx crypt <<< "$types"
+    test "$(blkid -s TYPE -o value /dev/vda2)" = crypto_LUKS
+    test "$source" -ef /dev/mapper/cryptstrata
   else
-    [[ $types != *crypt* ]]
+    test "$(blkid -s TYPE -o value /dev/vda2)" = btrfs
+    test "$source" -ef /dev/vda2
   fi
   timeout 60 bash -c 'until ip -4 route show default | grep -q "^default"; do sleep 1; done'
   if [[ $phase == first ]]; then
