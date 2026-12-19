@@ -799,27 +799,25 @@ fn evaluate_expanded_subsystem_checks(
     persist_root: &Path,
     checks: &mut Vec<CheckItem>,
 ) {
-    if persist_root.exists() {
+    if let Some(m) = crate::hardware::read_mount_usage(persist_root) {
         let min_free = doc
             .get_path(&["recovery", "minFreePercent"])
             .and_then(|v| v.as_i64())
             .unwrap_or(10) as u8;
-        if let Some(m) = crate::hardware::read_mount_usage(persist_root) {
-            let free_pct = 100u8.saturating_sub(m.used_percent);
-            checks.push(CheckItem {
-                category: "storage",
-                name: "persist_free_space".into(),
-                status: if free_pct < min_free { "warn" } else { "ok" },
-                detail: format!(
-                    "{} has {}% free capacity ({:.1} / {:.1} GiB used, snapshot floor {}%)",
-                    persist_root.display(),
-                    free_pct,
-                    m.used_gib,
-                    m.total_gib,
-                    min_free
-                ),
-            });
-        }
+        let free_pct = 100u8.saturating_sub(m.used_percent);
+        checks.push(CheckItem {
+            category: "storage",
+            name: "persist_free_space".into(),
+            status: if free_pct < min_free { "warn" } else { "ok" },
+            detail: format!(
+                "{} has {}% free capacity ({:.1} / {:.1} GiB used, snapshot floor {}%)",
+                persist_root.display(),
+                free_pct,
+                m.used_gib,
+                m.total_gib,
+                min_free
+            ),
+        });
     }
 
     if doc
