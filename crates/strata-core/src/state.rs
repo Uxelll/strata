@@ -322,24 +322,11 @@ pub fn atomic_write_manifest_file(target: &Path, content: &[u8]) -> io::Result<O
         .and_then(|s| s.to_str())
         .unwrap_or("manifest.json");
     let tmp = target.with_file_name(format!(".{}.{}.{}.tmp", fname, std::process::id(), nanos));
-    let write_res = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o644)
-        .open(&tmp)
-        .and_then(|mut f| {
-            f.write_all(content)?;
-            let _ = f.set_permissions(fs::Permissions::from_mode(0o644));
-            f.sync_all()
-        });
-    if let Err(e) = write_res {
-        let _ = fs::remove_file(&tmp);
-        return Err(e);
-    }
-    if let Err(e) = fs::rename(&tmp, target) {
-        let _ = fs::remove_file(&tmp);
-        return Err(e);
-    }
+    crate::lock::publish_staged(&tmp, target, 0o644, |f| {
+        f.write_all(content)?;
+        let _ = f.set_permissions(fs::Permissions::from_mode(0o644));
+        Ok(())
+    })?;
 
     Ok(backup_path)
 }

@@ -449,9 +449,6 @@ pub fn parse_df_mib_usage(mount_point: &str, df_output: &str) -> Option<MountUsa
 
 /// Zero-subprocess filesystem capacity check via architecture-portable `rustix::fs::statvfs`.
 pub fn read_mount_usage(path: &Path) -> Option<MountUsage> {
-    if !path.exists() {
-        return None;
-    }
     let st = rustix::fs::statvfs(path).ok()?;
     let frag = if st.f_frsize > 0 {
         st.f_frsize
