@@ -173,9 +173,9 @@ POLICY
       cat > "$out/share/applications/strata-desktop.desktop" <<'DESKTOP'
 [Desktop Entry]
 Type=Application
-Name=StrataOS Origin
-GenericName=System Control Center
-Comment=Manage StrataOS Origin declarative state, performance, themes, snapshots, and system generations
+Name=Control Center
+GenericName=Manage StrataOS
+Comment=Manage apps, appearance, persistence, security, snapshots, and updates
 Exec=strata-desktop
 Icon=strata-desktop
 Terminal=false
@@ -186,10 +186,10 @@ DESKTOP
       cat > "$out/share/applications/strata-installer.desktop" <<'DESKTOP'
 [Desktop Entry]
 Type=Application
-Name=Install StrataOS Origin
+Name=Install StrataOS
 TryExec=/etc/strata/live-installer
 GenericName=System Installer
-Comment=Native GPUI Guided & Preseed Installer for StrataOS Origin
+Comment=Guided installation for StrataOS Origin
 Exec=env STRATA_INSTALLER_MODE=1 STRATA_EDITION=origin strata-desktop
 Icon=strata-installer
 Terminal=false
@@ -199,22 +199,21 @@ DESKTOP
 
       cat > "$out/share/icons/hicolor/scalable/apps/strata-desktop.svg" <<'SVG'
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
-  <rect width="128" height="128" rx="26" fill="#0c0e11"/>
-  <rect x="2" y="2" width="124" height="124" rx="24" fill="none" stroke="#2a313c" stroke-width="2"/>
-  <rect x="22" y="30" width="84" height="14" rx="4" fill="#67b7d1"/>
-  <rect x="22" y="57" width="84" height="14" rx="4" fill="#9ca5b3" fill-opacity="0.88"/>
-  <rect x="22" y="84" width="54" height="14" rx="4" fill="#e6e9ee" fill-opacity="0.95"/>
-  <circle cx="96" cy="91" r="7" fill="#67b7d1"/>
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="#242426"/>
+  <rect x="4.5" y="4.5" width="119" height="119" rx="27.5" fill="none" stroke="#3a3a3f" stroke-width="2"/>
+  <rect x="28" y="34" width="72" height="12" rx="4" fill="#67b7d1"/>
+  <rect x="28" y="58" width="52" height="12" rx="4" fill="#67b7d1"/>
+  <rect x="28" y="82" width="32" height="12" rx="4" fill="#67b7d1"/>
 </svg>
 SVG
 
       cat > "$out/share/icons/hicolor/scalable/apps/strata-installer.svg" <<'SVG'
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
-  <rect width="128" height="128" rx="26" fill="#0c0e11"/>
-  <rect x="2" y="2" width="124" height="124" rx="24" fill="none" stroke="#2a313c" stroke-width="2"/>
-  <rect x="24" y="26" width="80" height="12" rx="4" fill="#67b7d1"/>
-  <rect x="24" y="46" width="80" height="12" rx="4" fill="#9ca5b3" fill-opacity="0.85"/>
-  <path d="M64 68v32m0 0l-14-14m14 14l14-14" stroke="#e6e9ee" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="#242426"/>
+  <rect x="4.5" y="4.5" width="119" height="119" rx="27.5" fill="none" stroke="#3a3a3f" stroke-width="2"/>
+  <rect x="28" y="30" width="72" height="10" rx="4" fill="#67b7d1"/>
+  <rect x="28" y="48" width="52" height="10" rx="4" fill="#67b7d1"/>
+  <path d="M64 68v28m0 0l-13-13m13 13l13-13" stroke="#67b7d1" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
 </svg>
 SVG
     '';

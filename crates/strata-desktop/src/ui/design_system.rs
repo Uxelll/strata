@@ -1,14 +1,19 @@
-//! StrataOS GPUI Design System — Shared controls and responsive layouts.
+//! GNOME HIG–inspired presentation kit for the GPUI Control Center.
 //!
-//! Centralizes typography, spacing, border radiuses, surfaces, dual-polarity theme
-//! tokens, badges, cards, switches, checkboxes, number steppers, dropdowns, tabs,
-//! progress bars, empty/loading/error states, and modal overlays.
-//!
-//! All flex containers enforce `min_w_0()` and overflow guards so text wraps cleanly
-//! inside cards and never bleeds past container or window boundaries at any resolution.
+//! All screens compose their layout from these semantic primitives: neutral
+//! Adwaita-style surfaces, accent-colored actions, boxed preference groups,
+//! quiet status labels, dialogs, and symbolic icons embedded in the binary.
 
-use crate::theme::{DesignTokens, R_LG, R_MD, R_SM, SP_LG, SP_MD, SP_SM, SP_XS};
-use gpui::{div, prelude::*, px, AnyElement, App, Div, ElementId, SharedString, Stateful, Window};
+use crate::theme::{DesignTokens, ThemeMeta};
+use gpui::{
+    div, prelude::*, px, AnyElement, App, Div, ElementId, Hsla, IntoElement, SharedString,
+    Stateful, Svg, Window,
+};
+
+pub const RADIUS_SM: f32 = 7.0;
+pub const RADIUS_MD: f32 = 10.0;
+pub const RADIUS_LG: f32 = 12.0;
+pub const RADIUS_DIALOG: f32 = 15.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BadgeTone {
@@ -22,23 +27,66 @@ pub enum BadgeTone {
 impl BadgeTone {
     pub fn from_status(s: &str) -> Self {
         match s {
-            "ok" | "active" => Self::Ok,
+            "ok" | "active" | "passed" => Self::Ok,
             "warn" | "warning" => Self::Warn,
-            "fail" | "err" | "error" => Self::Err,
+            "fail" | "err" | "error" | "failed" => Self::Err,
             "info" | "primary" => Self::Info,
             _ => Self::Muted,
         }
     }
 }
 
+pub fn tone_colors(tone: BadgeTone, t: &DesignTokens) -> (Hsla, Hsla, Hsla) {
+    match tone {
+        BadgeTone::Ok => (t.success, t.success_soft, hex_alpha_hsla(t.success, 0.32)),
+        BadgeTone::Warn => (t.warning, t.warning_soft, hex_alpha_hsla(t.warning, 0.32)),
+        BadgeTone::Err => (t.error, t.error_soft, hex_alpha_hsla(t.error, 0.34)),
+        BadgeTone::Info => (t.accent, t.accent_soft, t.accent_border),
+        BadgeTone::Muted => (t.fg_muted, t.card_alt_bg, t.border),
+    }
+}
+
+fn hex_alpha_hsla(color: Hsla, alpha: f32) -> Hsla {
+    gpui::hsla(color.h, color.s, color.l, alpha)
+}
+
+pub fn icon(name: &str, size: f32, color: Hsla) -> Svg {
+    gpui::svg()
+        .path(SharedString::from(format!("icons/{}.svg", name)))
+        .size(px(size))
+        .text_color(color)
+}
+
+pub fn icon_btn_icon(
+    id: impl Into<SharedString>,
+    icon_name: &str,
+    t: &DesignTokens,
+) -> Stateful<Div> {
+    let tint = t.fg_secondary;
+    let hover = t.hover;
+    let active = t.active;
+    div()
+        .id(ElementId::Name(id.into()))
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .justify_center()
+        .size(px(34.0))
+        .rounded(px(999.0))
+        .cursor_pointer()
+        .text_color(tint)
+        .hover(move |s| s.bg(hover).text_color(tint))
+        .active(move |s| s.bg(active))
+        .child(icon(icon_name, 17.0, tint))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BtnVariant {
-    Primary,
-    Tonal,
+    Suggested,
+    Regular,
+    Flat,
     Danger,
-    Secondary,
-    ChipActive,
-    ChipIdle,
+    DangerSolid,
 }
 
 pub fn btn(
@@ -48,49 +96,54 @@ pub fn btn(
     disabled: bool,
     t: &DesignTokens,
 ) -> Stateful<Div> {
-    let (bg, fg, border, hover_bg) = match variant {
-        BtnVariant::Primary => (t.primary, t.fg_on_primary, t.primary, t.primary_solid_hover),
-        BtnVariant::Tonal => (t.primary_soft, t.primary, t.primary_border, t.primary_hover),
-        BtnVariant::Danger => (t.err_bg, t.err_fg, t.err_border, t.err_hover),
-        BtnVariant::Secondary => (t.surface_alt, t.fg, t.hairline_strong, t.hover_wash),
-        BtnVariant::ChipActive => (t.primary, t.fg_on_primary, t.primary, t.primary_solid_hover),
-        BtnVariant::ChipIdle => (t.panel_bg, t.fg, t.hairline_strong, t.hover_wash),
+    let (bg, fg, border) = match variant {
+        BtnVariant::Suggested => (t.accent, t.accent_fg, t.accent),
+        BtnVariant::Danger => (t.error_soft, t.error, hex_alpha_hsla(t.error, 0.25)),
+        BtnVariant::DangerSolid => (t.error, t.accent_fg, t.error),
+        BtnVariant::Regular => (t.card_bg, t.fg, t.border_strong),
+        BtnVariant::Flat => (
+            gpui::hsla(0.0, 0.0, 0.0, 0.0),
+            t.fg_secondary,
+            gpui::hsla(0.0, 0.0, 0.0, 0.0),
+        ),
     };
-
-    let is_chip = matches!(variant, BtnVariant::ChipActive | BtnVariant::ChipIdle);
+    let hover_bg = match variant {
+        BtnVariant::Suggested => t.accent_hover,
+        BtnVariant::Danger => hex_alpha_hsla(t.error, 0.24),
+        BtnVariant::DangerSolid => t.error,
+        BtnVariant::Regular | BtnVariant::Flat => t.hover,
+    };
+    let weight = match variant {
+        BtnVariant::Suggested | BtnVariant::DangerSolid => gpui::FontWeight::BOLD,
+        _ => gpui::FontWeight::SEMIBOLD,
+    };
     let mut d = div()
         .id(ElementId::Name(id.into()))
         .flex()
         .flex_shrink_0()
         .items_center()
         .justify_center()
+        .gap(px(6.0))
         .whitespace_nowrap()
-        .px(px(if is_chip { 13.0 } else { 16.0 }))
-        .py(px(if is_chip { 6.0 } else { 8.0 }))
-        .min_h(px(if is_chip { 32.0 } else { 38.0 }))
-        .rounded(px(if is_chip { 999.0 } else { R_MD }))
+        .px(px(14.0))
+        .py(px(7.0))
+        .min_h(px(34.0))
+        .rounded(px(RADIUS_SM))
         .bg(bg)
         .border_1()
         .border_color(border)
-        .text_color(if disabled { t.fg_muted } else { fg })
-        .text_size(px(if is_chip { 12.5 } else { 13.5 }))
-        .font_weight(if matches!(variant, BtnVariant::Primary) {
-            gpui::FontWeight::BOLD
-        } else {
-            gpui::FontWeight::SEMIBOLD
-        })
+        .text_color(fg)
+        .text_size(px(12.5))
+        .font_weight(weight)
         .child(label.into());
-
     if disabled {
-        d = d.bg(t.surface_alt).border_color(t.hairline).opacity(0.78);
+        d = d.opacity(0.48);
     } else {
         d = d.cursor_pointer().hover(move |s| s.bg(hover_bg));
     }
     d
 }
 
-/// Interactive button that only attaches its click handler when `!disabled`,
-/// ensuring disabled buttons can never accidentally trigger actions.
 pub fn btn_click<F>(
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
@@ -110,263 +163,166 @@ where
     }
 }
 
-pub fn icon_btn(
+pub fn segmented_bar(t: &DesignTokens) -> Div {
+    div()
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .gap(px(2.0))
+        .p(px(3.0))
+        .rounded(px(RADIUS_MD))
+        .bg(t.card_alt_bg)
+        .border_1()
+        .border_color(t.border)
+}
+
+pub fn segment(
     id: impl Into<SharedString>,
-    glyph: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    active: bool,
     t: &DesignTokens,
 ) -> Stateful<Div> {
+    let fg = if active { t.fg } else { t.fg_muted };
+    let hover = t.hover;
     div()
         .id(ElementId::Name(id.into()))
         .flex()
         .flex_shrink_0()
         .items_center()
         .justify_center()
-        .size(px(34.0))
-        .rounded(px(R_MD))
-        .border_1()
-        .border_color(t.hairline)
-        .bg(t.inset_bg)
-        .text_color(t.fg)
-        .text_size(px(13.0))
-        .cursor_pointer()
-        .hover({
-            let hw = t.hover_wash;
-            let hs = t.hairline_strong;
-            move |s| s.bg(hw).border_color(hs)
+        .px(px(13.0))
+        .py(px(5.0))
+        .min_h(px(28.0))
+        .rounded(px(RADIUS_SM))
+        .bg(if active {
+            t.card_bg
+        } else {
+            gpui::hsla(0.0, 0.0, 0.0, 0.0)
         })
-        .child(glyph.into())
-}
-
-pub fn panel(t: &DesignTokens) -> Div {
-    div()
-        .w_full()
-        .min_w_0()
-        .flex_shrink_0()
-        .flex()
-        .flex_col()
-        .gap(px(SP_MD))
-        .p(px(SP_LG))
-        .rounded(px(R_LG))
-        .bg(t.panel_bg)
-        .border_1()
-        .border_color(t.hairline)
-}
-
-pub fn panel_active(t: &DesignTokens) -> Div {
-    div()
-        .w_full()
-        .min_w_0()
-        .flex_shrink_0()
-        .flex()
-        .flex_col()
-        .gap(px(SP_MD))
-        .p(px(SP_LG))
-        .rounded(px(R_LG))
-        .bg(t.panel_bg)
-        .border_1()
-        .border_color(t.primary)
-}
-
-pub fn inset_box(t: &DesignTokens) -> Div {
-    div()
-        .w_full()
-        .min_w_0()
-        .flex_shrink_0()
-        .flex()
-        .flex_col()
-        .gap(px(6.0))
-        .px(px(SP_MD))
-        .py(px(10.0))
-        .rounded(px(R_MD))
-        .bg(t.inset_bg)
-        .border_1()
-        .border_color(t.hairline)
-}
-
-pub fn list_row(t: &DesignTokens) -> Div {
-    div()
-        .w_full()
-        .min_w_0()
-        .flex_shrink_0()
-        .flex()
-        .flex_row()
-        .flex_wrap()
-        .items_center()
-        .justify_between()
-        .gap(px(10.0))
-        .py(px(12.0))
-        .border_b_1()
-        .border_color(t.hairline)
-}
-
-pub fn callout(
-    tone: BadgeTone,
-    title: impl Into<SharedString>,
-    body: impl Into<SharedString>,
-    right_slot: Option<AnyElement>,
-    t: &DesignTokens,
-) -> Div {
-    let (bg, border, fg) = match tone {
-        BadgeTone::Ok => (t.ok_bg, t.ok_border, t.ok_fg),
-        BadgeTone::Warn => (t.warn_bg, t.warn_border, t.warn_fg),
-        BadgeTone::Err => (t.err_bg, t.err_border, t.err_fg),
-        BadgeTone::Info => (t.primary_soft, t.primary_border, t.primary),
-        BadgeTone::Muted => (t.inset_bg, t.hairline_strong, t.fg_muted),
-    };
-
-    div()
-        .w_full()
-        .min_w_0()
-        .flex_shrink_0()
-        .flex()
-        .flex_col()
-        .gap(px(SP_XS))
-        .px(px(SP_MD))
-        .py(px(11.0))
-        .rounded(px(R_LG))
-        .bg(bg)
-        .border_1()
-        .border_color(border)
-        .child(
-            div()
-                .w_full()
-                .min_w_0()
-                .flex()
-                .flex_row()
-                .flex_wrap()
-                .items_center()
-                .justify_between()
-                .gap(px(SP_SM))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(180.0))
-                        .text_size(px(14.0))
-                        .font_weight(gpui::FontWeight::BOLD)
-                        .text_color(fg)
-                        .child(title.into()),
-                )
-                .children(right_slot),
-        )
-        .child(
-            div()
-                .w_full()
-                .min_w_0()
-                .text_size(px(13.0))
-                .line_height(px(21.0))
-                .text_color(t.fg)
-                .child(body.into()),
-        )
-}
-
-pub fn badge(label: impl Into<SharedString>, tone: BadgeTone, t: &DesignTokens) -> Div {
-    let (bg, fg, border) = match tone {
-        BadgeTone::Ok => (t.ok_bg, t.ok_fg, t.ok_border),
-        BadgeTone::Warn => (t.warn_bg, t.warn_fg, t.warn_border),
-        BadgeTone::Err => (t.err_bg, t.err_fg, t.err_border),
-        BadgeTone::Info => (t.primary_soft, t.primary, t.primary_border),
-        BadgeTone::Muted => (t.surface_alt, t.fg_muted, t.hairline),
-    };
-    div()
-        .flex()
-        .flex_shrink_0()
-        .items_center()
-        .whitespace_nowrap()
-        .px(px(8.0))
-        .py(px(2.0))
-        .rounded(px(999.0))
-        .bg(bg)
-        .border_1()
-        .border_color(border)
         .text_color(fg)
-        .text_size(px(11.0))
-        .line_height(px(14.0))
-        .font_weight(gpui::FontWeight::BOLD)
+        .text_size(px(12.0))
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .cursor_pointer()
+        .when(active, |d| d.shadow_xs())
+        .hover(move |s| s.text_color(t.fg).bg(if active { t.card_bg } else { hover }))
         .child(label.into())
 }
 
-pub fn code_pill(text: impl Into<SharedString>, t: &DesignTokens) -> Div {
+/// Boxed preference-group surface used for lists and grouped rows.
+pub fn card(t: &DesignTokens) -> Div {
     div()
+        .w_full()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .rounded(px(RADIUS_LG))
+        .bg(t.card_bg)
+        .border_1()
+        .border_color(t.border)
+        .overflow_hidden()
+        .shadow_xs()
+}
+
+pub fn rows_card<E: IntoElement>(t: &DesignTokens, rows: Vec<E>) -> Div {
+    card(t).children(rows.into_iter().enumerate().map(|(ix, row)| {
+        div()
+            .w_full()
+            .min_w(px(0.0))
+            .child(row)
+            .when(ix > 0, |d| d.border_t_1().border_color(t.border))
+    }))
+}
+
+pub fn row(t: &DesignTokens) -> Div {
+    let _ = t;
+    div()
+        .w_full()
+        .min_w_0()
+        .flex_shrink_0()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(12.0))
+        .px(px(14.0))
+        .py(px(10.0))
+        .min_h(px(52.0))
+}
+
+pub fn clickable_row(id: impl Into<SharedString>, t: &DesignTokens) -> Stateful<Div> {
+    let hover = t.hover;
+    row(t)
+        .id(ElementId::Name(id.into()))
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover))
+}
+
+pub fn row_icon(icon_name: &str, tone: BadgeTone, t: &DesignTokens) -> Div {
+    let (fg, bg, _) = tone_colors(tone, t);
+    div()
+        .size(px(34.0))
         .flex()
         .flex_shrink_0()
         .items_center()
-        .whitespace_nowrap()
-        .px(px(8.0))
-        .py(px(2.5))
-        .rounded(px(R_SM))
-        .bg(t.surface_alt)
-        .border_1()
-        .border_color(t.hairline)
-        .text_color(t.fg)
-        .font_family("JetBrains Mono")
-        .text_size(px(13.0))
-        .line_height(px(19.0))
-        .child(text.into())
+        .justify_center()
+        .rounded(px(9.0))
+        .bg(bg)
+        .text_color(fg)
+        .child(icon(icon_name, 18.0, fg))
 }
 
-pub fn page_header(
+pub fn row_text(
     title: impl Into<SharedString>,
     subtitle: impl Into<SharedString>,
-    right_slot: Option<AnyElement>,
     t: &DesignTokens,
 ) -> Div {
+    let sub: SharedString = subtitle.into();
     div()
-        .w_full()
+        .flex_1()
         .min_w_0()
-        .flex_shrink_0()
         .flex()
-        .flex_row()
-        .flex_wrap()
-        .items_center()
-        .justify_between()
-        .gap(px(SP_MD))
-        .py(px(6.0))
+        .flex_col()
+        .gap(px(2.0))
         .child(
             div()
-                .flex_1()
-                .min_w(px(240.0))
-                .flex()
-                .flex_col()
-                .gap(px(4.0))
-                .child(
-                    div()
-                        .w_full()
-                        .min_w_0()
-                        .text_size(px(27.0))
-                        .line_height(px(34.0))
-                        .font_weight(gpui::FontWeight::BOLD)
-                        .text_color(t.fg)
-                        .child(title.into()),
-                )
-                .child(
-                    div()
-                        .w_full()
-                        .min_w_0()
-                        .text_size(px(14.0))
-                        .line_height(px(21.0))
-                        .text_color(t.fg_muted)
-                        .child(subtitle.into()),
-                ),
+                .w_full()
+                .min_w_0()
+                .text_size(px(13.5))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(t.fg)
+                .child(title.into()),
         )
-        .children(right_slot)
+        .when(!sub.is_empty(), |d| {
+            d.child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .text_size(px(12.0))
+                    .line_height(px(16.5))
+                    .text_color(t.fg_muted)
+                    .child(sub),
+            )
+        })
 }
 
-pub fn section_header(
+pub fn section_title(
     title: impl Into<SharedString>,
     subtitle: Option<&str>,
-    right_slot: Option<AnyElement>,
+    right: Option<AnyElement>,
     t: &DesignTokens,
 ) -> Div {
     div()
         .w_full()
         .min_w_0()
-        .flex_shrink_0()
         .flex()
         .flex_row()
         .flex_wrap()
-        .items_center()
+        .items_end()
         .justify_between()
-        .gap(px(SP_SM))
+        .gap(px(10.0))
+        .px(px(4.0))
+        .pb(px(8.0))
+        .pt(px(10.0))
         .child(
             div()
                 .flex_1()
@@ -376,153 +332,259 @@ pub fn section_header(
                 .gap(px(2.0))
                 .child(
                     div()
-                        .w_full()
-                        .min_w_0()
-                        .text_size(px(16.0))
+                        .text_size(px(13.5))
                         .font_weight(gpui::FontWeight::BOLD)
                         .text_color(t.fg)
                         .child(title.into()),
                 )
                 .children(subtitle.map(|s| {
                     div()
-                        .w_full()
-                        .min_w_0()
-                        .text_size(px(13.0))
-                        .line_height(px(19.0))
+                        .text_size(px(12.0))
+                        .line_height(px(16.5))
                         .text_color(t.fg_muted)
                         .child(s.to_string())
                 })),
         )
-        .children(right_slot)
+        .children(right)
 }
 
-pub fn eyebrow(text: impl Into<SharedString>, t: &DesignTokens) -> Div {
-    div()
-        .w_full()
-        .min_w_0()
-        .text_size(px(11.0))
-        .font_weight(gpui::FontWeight::BOLD)
-        .text_color(t.fg_muted)
-        .child(text.into())
-}
-
-pub fn metric_tile(
-    label: impl Into<SharedString>,
-    value: impl Into<SharedString>,
-    sub: impl Into<SharedString>,
+pub fn status_card(
+    icon_name: &str,
     tone: BadgeTone,
+    title: impl Into<SharedString>,
+    body: impl Into<SharedString>,
+    actions: Option<AnyElement>,
     t: &DesignTokens,
 ) -> Div {
-    let indicator = match tone {
-        BadgeTone::Ok => t.ok_fg,
-        BadgeTone::Warn => t.warn_fg,
-        BadgeTone::Err => t.err_fg,
-        BadgeTone::Info => t.primary,
-        BadgeTone::Muted => t.hairline_strong,
-    };
-
-    div()
-        .flex_1()
-        .min_w(px(175.0))
-        .flex()
-        .flex_col()
-        .rounded(px(R_LG))
-        .bg(t.panel_bg)
-        .border_1()
-        .border_color(t.hairline)
-        .child(
-            div()
-                .w_full()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap(px(4.0))
-                .p(px(16.0))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.0))
-                        .child(div().size(px(8.0)).flex_shrink_0().rounded(px(999.0)).bg(indicator))
-                        .child(eyebrow(label, t)),
-                )
-                .child(
-                    div()
-                        .w_full()
-                        .min_w_0()
-                        .text_size(px(20.0))
-                        .font_weight(gpui::FontWeight::BOLD)
-                        .text_color(t.fg)
-                        .child(value.into()),
-                )
-                .child(
-                    div()
-                        .w_full()
-                        .min_w_0()
-                        .text_size(px(13.0))
-                        .line_height(px(19.0))
-                        .text_color(t.fg_muted)
-                        .child(sub.into()),
-                ),
-        )
-}
-
-pub fn kv_row(label: impl Into<SharedString>, control: AnyElement, t: &DesignTokens) -> Div {
+    let (fg, bg, _) = tone_colors(tone, t);
     div()
         .w_full()
         .min_w_0()
-        .flex_shrink_0()
         .flex()
         .flex_row()
         .flex_wrap()
         .items_center()
-        .justify_between()
-        .gap(px(SP_SM))
-        .min_h(px(40.0))
+        .gap(px(16.0))
+        .p(px(20.0))
+        .rounded(px(14.0))
+        .bg(t.card_bg)
+        .border_1()
+        .border_color(t.border)
+        .shadow_xs()
         .child(
             div()
-                .w(px(152.0))
+                .size(px(48.0))
+                .flex()
                 .flex_shrink_0()
-                .text_size(px(14.0))
-                .text_color(t.fg_muted)
-                .child(label.into()),
+                .items_center()
+                .justify_center()
+                .rounded(px(14.0))
+                .bg(bg)
+                .text_color(fg)
+                .child(icon(icon_name, 25.0, fg)),
         )
         .child(
             div()
                 .flex_1()
-                .min_w(px(170.0))
+                .min_w(px(220.0))
+                .flex()
+                .flex_col()
+                .gap(px(3.0))
+                .child(
+                    div()
+                        .text_size(px(16.5))
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .text_color(t.fg)
+                        .child(title.into()),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.5))
+                        .line_height(px(18.0))
+                        .text_color(t.fg_muted)
+                        .child(body.into()),
+                ),
+        )
+        .children(actions.map(|a| {
+            div()
                 .flex()
                 .flex_row()
                 .flex_wrap()
                 .items_center()
-                .justify_end()
-                .child(control),
-        )
+                .gap(px(8.0))
+                .child(a)
+        }))
 }
 
-pub fn progress_bar(fraction: f32, pct_override_tone: Option<u8>, t: &DesignTokens) -> Div {
-    let f = fraction.clamp(0.0, 1.0);
-    let fill_col = match pct_override_tone {
-        Some(p) if p >= 90 => t.err_fg,
-        Some(p) if p >= 75 => t.warn_fg,
-        _ => t.primary,
-    };
+pub fn notice(
+    tone: BadgeTone,
+    title: impl Into<SharedString>,
+    body: impl Into<SharedString>,
+    right: Option<AnyElement>,
+    t: &DesignTokens,
+) -> Div {
+    let (fg, bg, border) = tone_colors(tone, t);
+    let title: SharedString = title.into();
+    let body: SharedString = body.into();
     div()
         .w_full()
-        .h(px(8.0))
-        .rounded(px(999.0))
-        .bg(t.surface_alt)
-        .overflow_hidden()
+        .min_w_0()
+        .flex()
+        .flex_row()
+        .items_start()
+        .gap(px(10.0))
+        .px(px(13.0))
+        .py(px(11.0))
+        .rounded(px(RADIUS_MD))
+        .bg(bg)
+        .border_1()
+        .border_color(border)
+        .child(
+            icon(
+                match tone {
+                    BadgeTone::Err => "alert",
+                    BadgeTone::Ok => "check-circle",
+                    _ => "info",
+                },
+                16.0,
+                fg,
+            )
+            .mt(px(1.0)),
+        )
         .child(
             div()
-                .h_full()
-                .w(gpui::relative(f))
-                .rounded(px(999.0))
-                .bg(fill_col),
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(2.0))
+                .when(!title.is_empty(), |d| {
+                    d.child(
+                        div()
+                            .text_size(px(12.5))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(t.fg)
+                            .child(title.clone()),
+                    )
+                })
+                .child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .text_size(px(12.0))
+                        .line_height(px(17.0))
+                        .text_color(t.fg_secondary)
+                        .child(body),
+                ),
         )
+        .children(right)
 }
 
-pub fn toggle_switch<F>(
+pub fn choice_card(
+    id: impl Into<SharedString>,
+    selected: bool,
+    title: impl Into<SharedString>,
+    subtitle: impl Into<SharedString>,
+    t: &DesignTokens,
+) -> Stateful<Div> {
+    let hover = t.hover;
+    div()
+        .id(ElementId::Name(id.into()))
+        .w_full()
+        .min_w_0()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(12.0))
+        .p(px(13.0))
+        .rounded(px(RADIUS_LG))
+        .bg(if selected { t.accent_softer } else { t.card_bg })
+        .border_1()
+        .border_color(if selected { t.accent } else { t.border })
+        .cursor_pointer()
+        .hover(move |s| {
+            s.bg(if selected {
+                t.accent_softer
+            } else {
+                hover
+            })
+        })
+        .child(
+            div()
+                .size(px(18.0))
+                .flex()
+                .flex_shrink_0()
+                .items_center()
+                .justify_center()
+                .rounded(px(999.0))
+                .bg(if selected { t.accent } else { t.view_bg })
+                .border_1()
+                .border_color(if selected { t.accent } else { t.border_strong })
+                .when(selected, |d| {
+                    d.child(div().size(px(6.0)).rounded(px(999.0)).bg(t.accent_fg))
+                }),
+        )
+        .child(row_text(title, subtitle, t))
+}
+
+pub fn status_badge(
+    label: impl Into<SharedString>,
+    tone: BadgeTone,
+    t: &DesignTokens,
+) -> Div {
+    let (fg, bg, border) = tone_colors(tone, t);
+    div()
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .whitespace_nowrap()
+        .px(px(7.0))
+        .py(px(1.5))
+        .rounded(px(999.0))
+        .bg(bg)
+        .border_1()
+        .border_color(border)
+        .text_color(fg)
+        .text_size(px(10.5))
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .child(label.into())
+}
+
+pub fn status_text(
+    icon_name: &str,
+    label: impl Into<SharedString>,
+    tone: BadgeTone,
+    t: &DesignTokens,
+) -> Div {
+    let (fg, _, _) = tone_colors(tone, t);
+    div()
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .gap(px(4.0))
+        .text_color(fg)
+        .text_size(px(12.0))
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .child(icon(icon_name, 14.0, fg))
+        .child(label.into())
+}
+
+pub fn code_inline(text: impl Into<SharedString>, t: &DesignTokens) -> Div {
+    div()
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .px(px(5.0))
+        .py(px(1.5))
+        .rounded(px(5.0))
+        .bg(t.card_alt_bg)
+        .text_color(t.fg_secondary)
+        .font_family("JetBrains Mono")
+        .text_size(px(11.0))
+        .child(text.into())
+}
+
+pub fn switch<F>(
     id: impl Into<SharedString>,
     checked: bool,
     t: &DesignTokens,
@@ -531,40 +593,32 @@ pub fn toggle_switch<F>(
 where
     F: Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
 {
-    let track_bg = if checked { t.primary } else { t.surface_alt };
-    let hover_bg = if checked {
-        t.primary_solid_hover
-    } else {
-        t.hover_wash
-    };
-    let border = if checked {
-        t.primary
-    } else {
-        t.hairline_strong
-    };
-    let knob_bg = if checked { t.fg_on_primary } else { t.fg };
-
+    let track = if checked { t.accent } else { t.border_strong };
+    let hover = if checked { t.accent_hover } else { t.hover };
     div()
         .id(ElementId::Name(id.into()))
-        .flex_shrink_0()
-        .w(px(46.0))
-        .h(px(26.0))
-        .p(px(2.0))
-        .rounded(px(999.0))
-        .bg(track_bg)
-        .border_1()
-        .border_color(border)
         .flex()
+        .flex_shrink_0()
         .items_center()
-        .justify_end()
-        .when(!checked, |d| d.justify_start())
+        .w(px(44.0))
+        .h(px(24.0))
+        .p(px(3.0))
+        .rounded(px(999.0))
+        .bg(track)
         .cursor_pointer()
-        .hover(move |s| s.bg(hover_bg))
+        .hover(move |s| s.bg(hover))
+        .when(checked, |d| d.justify_end())
+        .child(
+            div()
+                .size(px(18.0))
+                .rounded(px(999.0))
+                .bg(gpui::rgb(0xffffff))
+                .shadow_xs(),
+        )
         .on_click(on_toggle)
-        .child(div().size(px(20.0)).rounded(px(999.0)).bg(knob_bg))
 }
 
-pub fn checkbox<F>(
+pub fn checkbox_row<F>(
     id: impl Into<SharedString>,
     checked: bool,
     label: impl Into<SharedString>,
@@ -575,48 +629,41 @@ where
     F: Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
 {
     let lbl: SharedString = label.into();
-    let has_label = !lbl.is_empty();
     div()
         .id(ElementId::Name(id.into()))
-        .flex_shrink_0()
         .flex()
+        .flex_shrink_0()
         .flex_row()
         .items_center()
-        .gap(px(SP_SM))
+        .gap(px(8.0))
         .cursor_pointer()
         .on_click(on_toggle)
         .child(
             div()
-                .flex_shrink_0()
-                .size(px(16.0))
-                .rounded(px(R_SM))
-                .bg(if checked { t.primary } else { t.inset_bg })
-                .border_1()
-                .border_color(if checked {
-                    t.primary
-                } else {
-                    t.hairline_strong
-                })
+                .size(px(18.0))
                 .flex()
+                .flex_shrink_0()
                 .items_center()
                 .justify_center()
-                .text_color(t.fg_on_primary)
-                .text_size(px(11.0))
-                .font_weight(gpui::FontWeight::BOLD)
-                .child(if checked { "✓" } else { "" }),
+                .rounded(px(5.0))
+                .bg(if checked { t.accent } else { t.view_bg })
+                .border_1()
+                .border_color(if checked { t.accent } else { t.border_strong })
+                .when(checked, |d| {
+                    d.child(icon("check", 12.0, t.accent_fg))
+                }),
         )
-        .when(has_label, |d| {
+        .when(!lbl.is_empty(), |d| {
             d.child(
                 div()
-                    .text_size(px(14.0))
-                    .line_height(px(17.0))
+                    .text_size(px(13.0))
                     .text_color(t.fg)
                     .child(lbl),
             )
         })
 }
 
-pub fn number_stepper<FD, FI>(
+pub fn stepper<FD, FI>(
     id_prefix: &str,
     value: i64,
     suffix: &str,
@@ -638,123 +685,135 @@ where
         .flex_shrink_0()
         .flex_row()
         .items_center()
-        .gap(px(6.0))
-        .child(
-            btn(
-                format!("{}-dec", id_prefix),
-                "−",
-                BtnVariant::Secondary,
-                false,
-                t,
-            )
-            .px(px(9.0))
-            .on_click(on_dec),
-        )
-        .child(code_pill(val_str, t).min_w(px(62.0)).justify_center())
-        .child(
-            btn(
-                format!("{}-inc", id_prefix),
-                "+",
-                BtnVariant::Secondary,
-                false,
-                t,
-            )
-            .px(px(9.0))
-            .on_click(on_inc),
-        )
-}
-
-pub fn empty_state(
-    title: impl Into<SharedString>,
-    detail: impl Into<SharedString>,
-    t: &DesignTokens,
-) -> Div {
-    div()
-        .w_full()
-        .min_w_0()
-        .flex_shrink_0()
-        .flex()
-        .flex_col()
-        .items_center()
-        .justify_center()
         .gap(px(5.0))
-        .p(px(22.0))
-        .rounded(px(R_LG))
-        .bg(t.inset_bg)
-        .border_1()
-        .border_color(t.hairline)
         .child(
-            div()
-                .w_full()
-                .min_w_0()
-                .text_center()
-                .text_size(px(13.0))
-                .font_weight(gpui::FontWeight::BOLD)
-                .text_color(t.fg)
-                .child(title.into()),
+            btn(format!("{}-dec", id_prefix), "−", BtnVariant::Regular, false, t)
+                .px(px(9.0))
+                .on_click(on_dec),
         )
         .child(
             div()
-                .w_full()
-                .min_w_0()
-                .text_size(px(13.0))
-                .line_height(px(17.0))
-                .text_color(t.fg_muted)
-                .text_center()
-                .child(detail.into()),
+                .min_w(px(58.0))
+                .flex()
+                .justify_center()
+                .text_size(px(12.0))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(t.fg)
+                .child(val_str),
+        )
+        .child(
+            btn(format!("{}-inc", id_prefix), "+", BtnVariant::Regular, false, t)
+                .px(px(9.0))
+                .on_click(on_inc),
         )
 }
 
-pub fn loading_state(msg: impl Into<SharedString>, t: &DesignTokens) -> Div {
+pub fn progress_bar(fraction: f32, pct_override: Option<u8>, t: &DesignTokens) -> Div {
+    let f = fraction.clamp(0.0, 1.0);
+    let fill_col = match pct_override {
+        Some(p) if p >= 90 => t.error,
+        Some(p) if p >= 75 => t.warning,
+        _ => t.accent,
+    };
     div()
         .w_full()
-        .min_w_0()
-        .flex_shrink_0()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(SP_SM))
-        .p(px(SP_MD))
-        .rounded(px(R_MD))
-        .bg(t.primary_soft)
-        .border_1()
-        .border_color(t.primary_border)
-        .child(badge("In progress", BadgeTone::Info, t))
+        .h(px(6.0))
+        .rounded(px(999.0))
+        .bg(t.active)
+        .overflow_hidden()
         .child(
             div()
-                .flex_1()
-                .min_w_0()
-                .text_size(px(13.0))
-                .text_color(t.fg)
-                .child(msg.into()),
+                .h_full()
+                .w(gpui::relative(f))
+                .rounded(px(999.0))
+                .bg(fill_col),
         )
 }
 
-pub fn split_two_col(left: AnyElement, right: AnyElement) -> Div {
+pub fn generation_label(link: &str) -> &str {
+    link.strip_prefix("system-")
+        .and_then(|name| name.strip_suffix("-link"))
+        .unwrap_or(link)
+}
+
+/// Miniature neutral Adwaita preview with the palette's accent.
+pub fn theme_preview(theme: &ThemeMeta) -> Div {
+    let light = theme.mode == "light";
+    let side = if light { 0xe9e9e7u32 } else { 0x2b2b30u32 };
+    let main = if light { 0xf6f6f5u32 } else { 0x222226u32 };
+    let fg = if light { 0x242426u32 } else { 0xffffffffu32 };
+    let muted = if light { 0x8a8a90u32 } else { 0x77777fu32 };
+    let accent = crate::theme::hex_color(theme.primary);
     div()
         .w_full()
-        .min_w_0()
+        .h(px(82.0))
         .flex_shrink_0()
+        .rounded(px(8.0))
+        .overflow_hidden()
+        .border_1()
+        .border_color(if light {
+            gpui::hsla(0.0, 0.0, 0.0, 0.14)
+        } else {
+            gpui::hsla(0.0, 0.0, 1.0, 0.08)
+        })
+        .bg(gpui::rgb(main))
         .flex()
-        .flex_row()
-        .flex_wrap()
-        .items_start()
-        .gap(px(SP_LG))
         .child(
             div()
-                .flex_1()
-                .min_w(px(342.0))
+                .w(px(24.0))
+                .h_full()
+                .bg(gpui::rgb(side))
+                .p(px(7.0))
                 .flex()
                 .flex_col()
-                .child(left),
+                .gap(px(5.0))
+                .child(div().w(px(9.0)).h(px(3.0)).rounded(px(2.0)).bg(accent))
+                .child(div().w(px(12.0)).h(px(3.0)).rounded(px(2.0)).bg(gpui::rgb(muted)))
+                .child(div().w(px(9.0)).h(px(3.0)).rounded(px(2.0)).bg(gpui::rgb(muted)))
+                .child(div().w(px(11.0)).h(px(3.0)).rounded(px(2.0)).bg(gpui::rgb(muted))),
         )
         .child(
             div()
                 .flex_1()
-                .min_w(px(342.0))
+                .p(px(10.0))
                 .flex()
                 .flex_col()
-                .child(right),
+                .gap(px(6.0))
+                .child(
+                    div()
+                        .w(px(64.0))
+                        .h(px(7.0))
+                        .rounded(px(4.0))
+                        .bg(gpui::rgb(fg)),
+                )
+                .child(
+                    div()
+                        .w(px(104.0))
+                        .h(px(4.0))
+                        .rounded(px(3.0))
+                        .bg(gpui::rgb(muted)),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(5.0))
+                        .mt(px(2.0))
+                        .child(
+                            div()
+                                .flex_1()
+                                .h(px(15.0))
+                                .rounded(px(5.0))
+                                .bg(accent),
+                        )
+                        .child(
+                            div()
+                                .size(px(13.0))
+                                .rounded(px(999.0))
+                                .bg(gpui::rgb(muted)),
+                        ),
+                ),
         )
 }
 
@@ -773,12 +832,12 @@ pub fn modal_shell(
         .overflow_hidden()
         .flex()
         .flex_col()
-        .gap(px(SP_MD))
+        .gap(px(14.0))
         .p(px(22.0))
-        .rounded(px(R_LG))
-        .bg(t.panel_bg)
+        .rounded(px(RADIUS_DIALOG))
+        .bg(t.dialog_bg)
         .border_1()
-        .border_color(t.hairline_strong)
+        .border_color(t.border_strong)
         .shadow_lg()
         .child(
             div()
@@ -788,9 +847,6 @@ pub fn modal_shell(
                 .flex()
                 .flex_col()
                 .gap(px(3.0))
-                .pb(px(10.0))
-                .border_b_1()
-                .border_color(t.hairline)
                 .child(
                     div()
                         .w_full()
@@ -804,7 +860,7 @@ pub fn modal_shell(
                     div()
                         .w_full()
                         .min_w_0()
-                        .text_size(px(13.0))
+                        .text_size(px(12.5))
                         .text_color(t.fg_muted)
                         .child(s.to_string())
                 })),
@@ -824,92 +880,12 @@ pub fn modal_shell(
                 .w_full()
                 .min_w_0()
                 .flex_shrink_0()
-                .pt(px(10.0))
-                .border_t_1()
-                .border_color(t.hairline)
+                .pt(px(4.0))
                 .flex()
                 .flex_row()
                 .flex_wrap()
                 .justify_end()
-                .gap(px(SP_SM))
+                .gap(px(8.0))
                 .child(footer),
         )
-}
-
-/// Preview the actual palette on a miniature window without changing the session.
-pub fn theme_preview(theme: &crate::theme::ThemeMeta) -> Div {
-    let colors = crate::theme::tokens_for_theme(theme);
-    div()
-        .w_full()
-        .h(px(112.0))
-        .flex_shrink_0()
-        .rounded(px(R_MD))
-        .bg(colors.bg)
-        .border_1()
-        .border_color(colors.hairline_strong)
-        .p(px(14.0))
-        .flex()
-        .gap(px(12.0))
-        .child(
-            div()
-                .w(px(58.0))
-                .rounded(px(R_MD))
-                .bg(colors.panel_bg)
-                .p(px(9.0))
-                .flex()
-                .flex_col()
-                .gap(px(9.0))
-                .children([36.0, 25.0, 32.0, 20.0].into_iter().enumerate().map(|(i, w)| {
-                    div()
-                        .w(px(w))
-                        .h(px(6.0))
-                        .rounded(px(3.0))
-                        .bg(if i == 0 { colors.primary } else { colors.hairline_strong })
-                })),
-        )
-        .child(
-            div()
-                .flex_1()
-                .flex()
-                .flex_col()
-                .items_start()
-                .justify_center()
-                .gap(px(8.0))
-                .child(
-                    div()
-                        .text_size(px(17.0))
-                        .font_weight(gpui::FontWeight::BOLD)
-                        .text_color(colors.fg)
-                        .child(theme.name),
-                )
-                .child(
-                    div()
-                        .text_size(px(12.0))
-                        .text_color(colors.fg_muted)
-                        .child("Aa Bb Cc  0123456789"),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .gap(px(4.0))
-                        .child(div().w(px(32.0)).h(px(12.0)).rounded(px(3.0)).bg(colors.primary))
-                        .children(theme.swatches.into_iter().map(|hex| {
-                            div()
-                                .w(px(12.0))
-                                .h(px(12.0))
-                                .rounded(px(6.0))
-                                .bg(crate::theme::hex_color(hex))
-                        })),
-                ),
-        )
-}
-
-pub fn generation_label(link: &str) -> &str {
-    link.strip_prefix("system-")
-        .and_then(|name| name.strip_suffix("-link"))
-        .unwrap_or(link)
-}
-
-pub fn separator(t: &DesignTokens) -> Div {
-    div().w_full().h(px(1.0)).flex_shrink_0().bg(t.hairline)
 }

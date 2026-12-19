@@ -134,6 +134,7 @@ in
     fonts = {
       enableDefaultPackages = false;
       packages = with pkgs; [
+        adwaita-fonts
         inter
         noto-fonts
         noto-fonts-cjk-sans
@@ -143,9 +144,9 @@ in
       fontconfig = {
         enable = true;
         defaultFonts = {
-          sansSerif = [ "Inter" "Noto Sans" ];
+          sansSerif = [ "Adwaita Sans" "Inter" "Noto Sans" ];
           serif = [ "Noto Serif" ];
-          monospace = [ "JetBrainsMono Nerd Font" ];
+          monospace = [ "Adwaita Mono" "JetBrainsMono Nerd Font" ];
           emoji = [ "Noto Color Emoji" ];
         };
       };

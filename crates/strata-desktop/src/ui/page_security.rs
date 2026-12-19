@@ -1,9 +1,8 @@
-//! Workspace 10: Security, OpenSSH, Extra Users & Persistent Passwords (`security`).
+//! Security, access, and accounts (`security`).
 
 use super::design_system::{
-    badge, btn, btn_click, callout, checkbox, code_pill, empty_state, inset_box, kv_row, list_row,
-    number_stepper, page_header, panel, section_header, split_two_col, toggle_switch, BadgeTone,
-    BtnVariant,
+    btn, btn_click, checkbox_row, notice, row, row_icon, row_text, rows_card,
+    section_title, segment, segmented_bar, status_text, stepper, switch, BadgeTone, BtnVariant,
 };
 use super::state::ConfirmAction;
 use super::StrataApp;
@@ -14,7 +13,7 @@ use crate::state::{
     add_ssh_key, get_security_status, list_extra_users, load_or_default_manifest, remove_ssh_key,
     upsert_extra_user, SecurityPolicySpec,
 };
-use gpui::{div, prelude::*, px, AnyElement, Context, Window};
+use gpui::{div, prelude::*, px, AnyElement, Context, Div, FontWeight, Window};
 
 fn has_extra_user_ssh_keys(doc: &JsonValue) -> bool {
     doc.get("extraUsers")
@@ -39,6 +38,29 @@ fn parse_port_csv(raw: &str) -> Vec<String> {
         .filter(|s| !s.is_empty())
         .map(str::to_string)
         .collect()
+}
+
+fn field_row(
+    label: &'static str,
+    control: AnyElement,
+    t: &crate::theme::DesignTokens,
+) -> Div {
+    div()
+        .w_full()
+        .min_w(px(0.0))
+        .px(px(14.0))
+        .py(px(10.0))
+        .flex()
+        .flex_col()
+        .gap(px(5.0))
+        .child(
+            div()
+                .text_size(px(12.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(t.fg_secondary)
+                .child(label),
+        )
+        .child(control)
 }
 
 impl StrataApp {
@@ -90,105 +112,98 @@ impl StrataApp {
             && ss.authorized_keys.is_empty()
             && !has_extra_user_ssh_keys(&doc);
 
-        let hard_sel = div()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .gap(px(5.0))
-            .children(hardening_levels().iter().map(|&h| {
+        let save_btn = btn_click(
+            "sec-save-pol",
+            "Save security policy",
+            BtnVariant::Suggested,
+            lockout_warn,
+            &t,
+            cx.listener(|this, _, _, cx| {
+                let spec = SecurityPolicySpec {
+                    hardening: this.security.hardening.clone(),
+                    firewall: this.security.firewall,
+                    allowed_tcp_ports: parse_port_csv(this.security.tcp_ports.read(cx).text()),
+                    allowed_udp_ports: parse_port_csv(this.security.udp_ports.read(cx).text()),
+                    apparmor: this.security.apparmor,
+                    usb_guard: this.security.usbguard,
+                    fido2: this.security.fido2,
+                    auditd: this.security.auditd,
+                    ssh_enable: self_ssh_enabled(this),
+                    ssh_port: this.security.ssh_port,
+                    password_authentication: this.security.pw_auth,
+                };
+                let tcp_s = if spec.allowed_tcp_ports.is_empty() {
+                    "none".into()
+                } else {
+                    spec.allowed_tcp_ports.join(", ")
+                };
+                let udp_s = if spec.allowed_udp_ports.is_empty() {
+                    "none".into()
+                } else {
+                    spec.allowed_udp_ports.join(", ")
+                };
+                let summary = format!(
+                    "Hardening: {}\nFirewall (nftables): {}\nAllowed TCP Ports: {}\nAllowed UDP Ports: {}\nAppArmor: {}\nUSBGuard: {}\nFIDO2 Keys: {}\nLinux Audit (auditd): {}\nOpenSSH + Fail2ban: {} (port {})\nSSH Password Auth: {}",
+                    spec.hardening,
+                    if spec.firewall { "Enabled" } else { "Disabled" },
+                    tcp_s,
+                    udp_s,
+                    if spec.apparmor { "Enabled" } else { "Disabled" },
+                    if spec.usb_guard { "Enabled" } else { "Disabled" },
+                    if spec.fido2 { "Enabled" } else { "Disabled" },
+                    if spec.auditd { "Enabled" } else { "Disabled" },
+                    if spec.ssh_enable { "Enabled" } else { "Disabled" },
+                    spec.ssh_port,
+                    if spec.password_authentication { "Enabled" } else { "Key-only" },
+                );
+                let danger = !spec.firewall;
+                this.open_confirm(
+                    "Confirm security policy update",
+                    "Write the updated host security and OpenSSH policy to manifest.json?",
+                    Some(summary),
+                    "Save security policy",
+                    danger,
+                    ConfirmAction::SaveSecurityPolicy { spec },
+                    cx,
+                );
+            }),
+        )
+        .into_any_element();
+
+        let hardening_bar = {
+            let mut bar = segmented_bar(&t);
+            for &h in hardening_levels() {
                 let active = self.security.hardening == h;
                 let hv = h.to_string();
-                btn(
-                    format!("sec-hard-{}", h),
-                    h,
-                    if active {
-                        BtnVariant::ChipActive
-                    } else {
-                        BtnVariant::ChipIdle
-                    },
-                    false,
-                    &t,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.security.hardening = hv.clone();
-                    cx.notify();
-                }))
-            }))
-            .into_any_element();
+                bar = bar.child(
+                    segment(format!("sec-hard-{}", h), h, active, &t).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            this.security.hardening = hv.clone();
+                            cx.notify();
+                        },
+                    )),
+                );
+            }
+            bar
+        };
 
-        let pol_panel = panel(&t)
-            .child(section_header(
-                "System protection and SSH",
-                Some("Review firewall and remote access settings before saving."),
-                Some(
-                    btn_click(
-                        "sec-save-pol",
-                        "Save Policy",
-                        BtnVariant::Primary,
-                        lockout_warn,
-                        &t,
-                        cx.listener(|this, _, _, cx| {
-                            let spec = SecurityPolicySpec {
-                                hardening: this.security.hardening.clone(),
-                                firewall: this.security.firewall,
-                                allowed_tcp_ports: parse_port_csv(
-                                    this.security.tcp_ports.read(cx).text(),
-                                ),
-                                allowed_udp_ports: parse_port_csv(
-                                    this.security.udp_ports.read(cx).text(),
-                                ),
-                                apparmor: this.security.apparmor,
-                                usb_guard: this.security.usbguard,
-                                fido2: this.security.fido2,
-                                auditd: this.security.auditd,
-                                ssh_enable: this.security.ssh_enable,
-                                ssh_port: this.security.ssh_port,
-                                password_authentication: this.security.pw_auth,
-                            };
-                            let tcp_s = if spec.allowed_tcp_ports.is_empty() {
-                                "none".into()
-                            } else {
-                                spec.allowed_tcp_ports.join(", ")
-                            };
-                            let udp_s = if spec.allowed_udp_ports.is_empty() {
-                                "none".into()
-                            } else {
-                                spec.allowed_udp_ports.join(", ")
-                            };
-                            let summary = format!(
-                                "Hardening: {}\nFirewall (nftables): {}\nAllowed TCP Ports: {}\nAllowed UDP Ports: {}\nAppArmor: {}\nUSBGuard: {}\nFIDO2 Keys: {}\nLinux Audit (auditd): {}\nOpenSSH + Fail2ban: {} (port {})\nSSH Password Auth: {}",
-                                spec.hardening,
-                                if spec.firewall { "Enabled" } else { "Disabled" },
-                                tcp_s,
-                                udp_s,
-                                if spec.apparmor { "Enabled" } else { "Disabled" },
-                                if spec.usb_guard { "Enabled" } else { "Disabled" },
-                                if spec.fido2 { "Enabled" } else { "Disabled" },
-                                if spec.auditd { "Enabled" } else { "Disabled" },
-                                if spec.ssh_enable { "Enabled" } else { "Disabled" },
-                                spec.ssh_port,
-                                if spec.password_authentication { "Enabled" } else { "Key-only" },
-                            );
-                            let danger = !spec.firewall;
-                            this.open_confirm(
-                                "Confirm Security Policy Update",
-                                "Write updated host security & OpenSSH policy to manifest.json?",
-                                Some(summary),
-                                "Save Security Policy",
-                                danger,
-                                ConfirmAction::SaveSecurityPolicy { spec },
-                                cx,
-                            );
-                        }),
-                    )
-                    .into_any_element(),
-                ),
-                &t,
-            ))
-            .child(kv_row("Kernel Hardening Tier", hard_sel, &t))
-            .child(kv_row(
-                "Firewall (nftables)",
-                toggle_switch(
+        let mut device_rows: Vec<Div> = vec![
+            row(&t)
+                .child(row_icon("shield", BadgeTone::Muted, &t))
+                .child(row_text(
+                    "Kernel hardening tier",
+                    "Baseline kernel and userspace protection profile",
+                    &t,
+                ))
+                .child(hardening_bar),
+            row(&t)
+                .child(row_icon("shield", BadgeTone::Muted, &t))
+                .child(row_text(
+                    "Firewall (nftables)",
+                    "Block unsolicited incoming connections",
+                    &t,
+                ))
+                .child(switch(
                     "sec-fw",
                     self.security.firewall,
                     &t,
@@ -196,15 +211,29 @@ impl StrataApp {
                         this.security.firewall = !this.security.firewall;
                         cx.notify();
                     }),
-                )
-                .into_any_element(),
+                )),
+            field_row(
+                "Allowed TCP ports",
+                self.security.tcp_ports.clone().into_any_element(),
                 &t,
-            ))
-            .child(kv_row("Allowed TCP Ports", self.security.tcp_ports.clone().into_any_element(), &t))
-            .child(kv_row("Allowed UDP Ports", self.security.udp_ports.clone().into_any_element(), &t))
-            .child(kv_row(
-                "AppArmor MAC LSM",
-                toggle_switch(
+            )
+            .border_t_1()
+            .border_color(t.border),
+            field_row(
+                "Allowed UDP ports",
+                self.security.udp_ports.clone().into_any_element(),
+                &t,
+            )
+            .border_t_1()
+            .border_color(t.border),
+            row(&t)
+                .child(row_icon("lock", BadgeTone::Muted, &t))
+                .child(row_text(
+                    "AppArmor",
+                    "Confine applications to the resources they need",
+                    &t,
+                ))
+                .child(switch(
                     "sec-aa",
                     self.security.apparmor,
                     &t,
@@ -212,13 +241,15 @@ impl StrataApp {
                         this.security.apparmor = !this.security.apparmor;
                         cx.notify();
                     }),
-                )
-                .into_any_element(),
-                &t,
-            ))
-            .child(kv_row(
-                "USBGuard Device Policy",
-                toggle_switch(
+                )),
+            row(&t)
+                .child(row_icon("key", BadgeTone::Muted, &t))
+                .child(row_text(
+                    "USBGuard device policy",
+                    "Allow only approved USB devices",
+                    &t,
+                ))
+                .child(switch(
                     "sec-usb",
                     self.security.usbguard,
                     &t,
@@ -226,13 +257,15 @@ impl StrataApp {
                         this.security.usbguard = !this.security.usbguard;
                         cx.notify();
                     }),
-                )
-                .into_any_element(),
-                &t,
-            ))
-            .child(kv_row(
-                "FIDO2 / Security Keys",
-                toggle_switch(
+                )),
+            row(&t)
+                .child(row_icon("key", BadgeTone::Muted, &t))
+                .child(row_text(
+                    "FIDO2 security keys",
+                    "Allow hardware security keys for authentication",
+                    &t,
+                ))
+                .child(switch(
                     "sec-fido",
                     self.security.fido2,
                     &t,
@@ -240,13 +273,15 @@ impl StrataApp {
                         this.security.fido2 = !this.security.fido2;
                         cx.notify();
                     }),
-                )
-                .into_any_element(),
-                &t,
-            ))
-            .child(kv_row(
-                "Linux Audit (auditd)",
-                toggle_switch(
+                )),
+            row(&t)
+                .child(row_icon("activity", BadgeTone::Muted, &t))
+                .child(row_text(
+                    "Linux audit (auditd)",
+                    "Record security-relevant system events",
+                    &t,
+                ))
+                .child(switch(
                     "sec-auditd",
                     self.security.auditd,
                     &t,
@@ -254,13 +289,43 @@ impl StrataApp {
                         this.security.auditd = !this.security.auditd;
                         cx.notify();
                     }),
-                )
-                .into_any_element(),
+                )),
+        ];
+        if lockout_warn {
+            device_rows.push(
+                row(&t).child(notice(
+                    BadgeTone::Err,
+                    "Lockout guard",
+                    "OpenSSH is enabled with password login disabled and no authorized keys. Add a public key before saving.",
+                    None,
+                    &t,
+                )),
+            );
+        }
+        let protection_section = div()
+            .w_full()
+            .min_w(px(0.0))
+            .flex()
+            .flex_col()
+            .child(section_title(
+                "Device protection",
+                Some("Review firewall and hardening settings before saving"),
+                Some(save_btn),
                 &t,
             ))
-            .child(kv_row(
-                "OpenSSH + Fail2ban",
-                toggle_switch(
+            .child(rows_card(&t, device_rows));
+
+        // Remote access and keys.
+        let mut key_rows: Vec<Div> = Vec::new();
+        key_rows.push(
+            row(&t)
+                .child(row_icon("terminal", BadgeTone::Muted, &t))
+                .child(row_text(
+                    "SSH server",
+                    "Allow other computers to connect to this device",
+                    &t,
+                ))
+                .child(switch(
                     "sec-ssh",
                     self.security.ssh_enable,
                     &t,
@@ -268,13 +333,13 @@ impl StrataApp {
                         this.security.ssh_enable = !this.security.ssh_enable;
                         cx.notify();
                     }),
-                )
-                .into_any_element(),
-                &t,
-            ))
-            .child(kv_row(
-                "OpenSSH TCP Port",
-                number_stepper(
+                )),
+        );
+        key_rows.push(
+            row(&t)
+                .child(row_icon("globe", BadgeTone::Muted, &t))
+                .child(row_text("SSH port", "TCP port used by OpenSSH", &t))
+                .child(stepper(
                     "sec-sshp",
                     self.security.ssh_port,
                     "",
@@ -287,13 +352,17 @@ impl StrataApp {
                         this.security.ssh_port = (this.security.ssh_port + 1).min(65535);
                         cx.notify();
                     }),
-                )
-                .into_any_element(),
-                &t,
-            ))
-            .child(kv_row(
-                "SSH Password Auth",
-                toggle_switch(
+                )),
+        );
+        key_rows.push(
+            row(&t)
+                .child(row_icon("key", BadgeTone::Muted, &t))
+                .child(row_text(
+                    "SSH password authentication",
+                    "When disabled, only authorized keys can sign in",
+                    &t,
+                ))
+                .child(switch(
                     "sec-pwauth",
                     self.security.pw_auth,
                     &t,
@@ -301,56 +370,45 @@ impl StrataApp {
                         this.security.pw_auth = !this.security.pw_auth;
                         cx.notify();
                     }),
-                )
-                .into_any_element(),
-                &t,
-            ))
-            .when(lockout_warn, |d| {
-                d.child(callout(
-                    BadgeTone::Err,
-                    "LOCKOUT GUARD",
-                    "OpenSSH is enabled with password auth disabled and zero authorized keys. Add a public key below before saving.",
-                    None,
-                    &t,
-                ))
-            });
-
-        let keys_body: AnyElement = if ss.authorized_keys.is_empty() {
-            empty_state(
-                "No Authorized SSH Keys",
-                "Add an ssh-ed25519 or RSA public key above before disabling password auth.",
-                &t,
-            )
-            .into_any_element()
+                )),
+        );
+        if ss.authorized_keys.is_empty() {
+            key_rows.push(
+                row(&t)
+                    .child(row_icon("key", BadgeTone::Muted, &t))
+                    .child(row_text(
+                        "No authorized SSH keys",
+                        "Add an ssh-ed25519 or RSA public key below before disabling password login.",
+                        &t,
+                    )),
+            );
         } else {
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(6.0))
-                .children(ss.authorized_keys.into_iter().enumerate().map(|(ix, key)| {
-                    let k_rm = key.clone();
-                    let display_key = if key.chars().count() > 64 {
-                        let parts: Vec<&str> = key.split_whitespace().collect();
-                        if parts.len() >= 3 {
-                            let body_prefix: String = parts[1].chars().take(20).collect();
-                            format!("{} {}… {}", parts[0], body_prefix, parts[2])
-                        } else {
-                            let head: String = key.chars().take(36).collect();
-                            let tail_chars: Vec<char> = key.chars().collect();
-                            let tail_start = tail_chars.len().saturating_sub(16);
-                            let tail: String = tail_chars[tail_start..].iter().collect();
-                            format!("{}…{}", head, tail)
-                        }
+            for (ix, key) in ss.authorized_keys.iter().enumerate() {
+                let k_rm = key.clone();
+                let display_key = if key.chars().count() > 64 {
+                    let parts: Vec<&str> = key.split_whitespace().collect();
+                    if parts.len() >= 3 {
+                        let body_prefix: String = parts[1].chars().take(20).collect();
+                        format!("{} {}… {}", parts[0], body_prefix, parts[2])
                     } else {
-                        key.clone()
-                    };
-                    list_row(&t)
+                        let head: String = key.chars().take(36).collect();
+                        let tail_chars: Vec<char> = key.chars().collect();
+                        let tail_start = tail_chars.len().saturating_sub(16);
+                        let tail: String = tail_chars[tail_start..].iter().collect();
+                        format!("{}…{}", head, tail)
+                    }
+                } else {
+                    key.clone()
+                };
+                key_rows.push(
+                    row(&t)
+                        .child(row_icon("key", BadgeTone::Ok, &t))
                         .child(
                             div()
                                 .flex_1()
                                 .min_w(px(180.0))
                                 .font_family("JetBrains Mono")
-                                .text_size(px(11.5))
+                                .text_size(px(11.0))
                                 .text_color(t.fg)
                                 .child(display_key),
                         )
@@ -358,208 +416,242 @@ impl StrataApp {
                             btn(
                                 format!("sec-rmk-{}", ix),
                                 "Remove",
-                                BtnVariant::Danger,
+                                BtnVariant::Flat,
                                 false,
                                 &t,
                             )
-                            .on_click(cx.listener(
-                                move |this, _, _, cx| {
-                                    let cfg = this.cfg.clone();
-                                    let k = k_rm.clone();
-                                    this.run_save(None, move || remove_ssh_key(&cfg, &k), cx);
-                                },
-                            )),
-                        )
-                }))
-                .into_any_element()
-        };
-
-        let keys_panel = panel(&t)
-            .child(section_header(
-                "Trusted SSH keys",
-                Some("Ed25519 / RSA keys authorized for primary user"),
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                let cfg = this.cfg.clone();
+                                let k = k_rm.clone();
+                                this.run_save(None, move || remove_ssh_key(&cfg, &k), cx);
+                            })),
+                        ),
+                );
+            }
+        }
+        key_rows.push(
+            row(&t)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(200.0))
+                        .child(self.security.new_key.clone()),
+                )
+                .child(
+                    btn("sec-add-key", "Add key", BtnVariant::Suggested, false, &t).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            let cfg = this.cfg.clone();
+                            let key = this.security.new_key.read(cx).text().to_string();
+                            let clr = Some(this.security.new_key.clone());
+                            this.run_save(clr, move || add_ssh_key(&cfg, &key), cx);
+                        }),
+                    ),
+                ),
+        );
+        let remote_section = div()
+            .w_full()
+            .min_w(px(0.0))
+            .flex()
+            .flex_col()
+            .child(section_title(
+                "Remote access",
+                Some("OpenSSH and trusted public keys for the primary user"),
                 None,
                 &t,
             ))
-            .child(
-                div()
-                    .w_full()
-                    .min_w_0()
-                    .flex()
-                    .flex_row()
-                    .flex_wrap()
-                    .gap(px(8.0))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(200.0))
-                            .child(self.security.new_key.clone()),
-                    )
-                    .child(
-                        btn("sec-add-key", "Add Key", BtnVariant::Primary, false, &t).on_click(
-                            cx.listener(|this, _, _, cx| {
-                                let cfg = this.cfg.clone();
-                                let key = this.security.new_key.read(cx).text().to_string();
-                                let clr = Some(this.security.new_key.clone());
-                                this.run_save(clr, move || add_ssh_key(&cfg, &key), cx);
-                            }),
-                        ),
-                    ),
-            )
-            .child(keys_body);
+            .child(rows_card(&t, key_rows));
 
-        let left_col = div()
-            .w_full()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .gap(px(14.0))
-            .child(pol_panel)
-            .child(keys_panel);
-
+        // Password group.
         let sec_p1 = self.security.pw1.read(cx).text();
         let sec_p2 = self.security.pw2.read(cx).text();
         let (pw_match_txt, pw_match_tone, pw_can_submit) = if sec_p1.is_empty() {
             ("Enter a new password", BadgeTone::Muted, false)
         } else if sec_p2.is_empty() {
-            ("Confirm new password", BadgeTone::Warn, false)
+            ("Confirm the new password", BadgeTone::Warn, false)
         } else if sec_p1 == sec_p2 {
-            ("Passwords match ✓", BadgeTone::Ok, true)
+            ("Passwords match", BadgeTone::Ok, true)
         } else {
             ("Passwords do not match", BadgeTone::Err, false)
         };
-
-        let pw_panel = panel(&t)
-            .child(section_header(
+        let mut pw_rows: Vec<Div> = vec![
+            field_row(
+                "Target username",
+                self.security.pw_user.clone().into_any_element(),
+                &t,
+            ),
+            field_row(
+                "New password",
+                self.security.pw1.clone().into_any_element(),
+                &t,
+            )
+            .border_t_1()
+            .border_color(t.border),
+            field_row(
+                "Confirm password",
+                self.security.pw2.clone().into_any_element(),
+                &t,
+            )
+            .border_t_1()
+            .border_color(t.border),
+            row(&t)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(180.0))
+                        .text_size(px(11.5))
+                        .line_height(px(17.0))
+                        .text_color(t.fg_muted)
+                        .child("Passwords are hashed with yescrypt and stored isolated at /persist/secrets/<user>.passwd (mode 0600). Plaintext is never written to manifest.json or the Nix store."),
+                )
+                .child(status_text(
+                    if pw_match_tone == BadgeTone::Ok {
+                        "check-circle"
+                    } else if pw_match_tone == BadgeTone::Err {
+                        "alert"
+                    } else {
+                        "info"
+                    },
+                    pw_match_txt,
+                    pw_match_tone,
+                    &t,
+                )),
+            row(&t).child(
+                btn_click(
+                    "sec-upd-pw",
+                    "Update persistent password",
+                    BtnVariant::Suggested,
+                    !pw_can_submit,
+                    &t,
+                    cx.listener(|this, _, _, cx| {
+                        let cfg = this.cfg.clone();
+                        let u = this.security.pw_user.read(cx).text().to_string();
+                        let p1 = this.security.pw1.read(cx).text().to_string();
+                        let p2 = this.security.pw2.read(cx).text().to_string();
+                        if p1.is_empty() || p1 != p2 {
+                            this.set_status(false, "Passwords must be non-empty and match.", cx);
+                            return;
+                        }
+                        let e1 = this.security.pw1.clone();
+                        let e2 = this.security.pw2.clone();
+                        this.run_action(
+                            "Hashing and writing persistent password (0600)...",
+                            None,
+                            true,
+                            move || update_user_password(&cfg, &u, &p1, &p2),
+                            cx,
+                        );
+                        e1.update(cx, |i, cx| i.clear(cx));
+                        e2.update(cx, |i, cx| i.clear(cx));
+                    }),
+                ),
+            ),
+        ];
+        pw_rows.push(row(&t));
+        let password_section = div()
+            .w_full()
+            .min_w(px(0.0))
+            .flex()
+            .flex_col()
+            .child(section_title(
                 "Change your password",
-                Some("Hashed with yescrypt and stored isolated at /persist/secrets/<user>.passwd (mode 0600)"),
+                Some("Hashing and privileged writes run off the UI thread"),
                 None,
                 &t,
             ))
-            .child(inset_box(&t).child(div().text_size(px(11.5)).text_color(t.fg_muted).child(
-                "Plaintext passwords are never written to manifest.json or the Nix store. Hashing and privileged writes run off the UI thread.",
-            )))
-            .child(kv_row("Target Username", self.security.pw_user.clone().into_any_element(), &t))
-            .child(kv_row("New Password", self.security.pw1.clone().into_any_element(), &t))
-            .child(kv_row("Confirm Password", self.security.pw2.clone().into_any_element(), &t))
-            .child(kv_row("Status", badge(pw_match_txt, pw_match_tone, &t).into_any_element(), &t))
-            .child(btn_click(
-                "sec-upd-pw",
-                "Update Persistent Password",
-                BtnVariant::Primary,
-                !pw_can_submit,
-                &t,
-                cx.listener(|this, _, _, cx| {
-                    let cfg = this.cfg.clone();
-                    let u = this.security.pw_user.read(cx).text().to_string();
-                    let p1 = this.security.pw1.read(cx).text().to_string();
-                    let p2 = this.security.pw2.read(cx).text().to_string();
-                    if p1.is_empty() || p1 != p2 {
-                        this.set_status(false, "Passwords must be non-empty and match.", cx);
-                        return;
-                    }
-                    let e1 = this.security.pw1.clone();
-                    let e2 = this.security.pw2.clone();
-                    this.run_action(
-                        "Hashing and writing persistent password (0600)...",
-                        None,
-                        true,
-                        move || update_user_password(&cfg, &u, &p1, &p2),
-                        cx,
-                    );
-                    e1.update(cx, |i, cx| i.clear(cx));
-                    e2.update(cx, |i, cx| i.clear(cx));
-                }),
-            ));
+            .child(rows_card(&t, pw_rows));
 
-        let extra_body: AnyElement = if extra.is_empty() {
-            empty_state(
-                "No Additional Local Users",
-                "Only the primary manifest user is declared. Add another account above if needed.",
-                &t,
-            )
-            .into_any_element()
+        // Additional accounts.
+        let mut account_rows: Vec<Div> = Vec::new();
+        if extra.is_empty() {
+            account_rows.push(
+                row(&t)
+                    .child(row_icon("user", BadgeTone::Muted, &t))
+                    .child(row_text(
+                        "No additional local users",
+                        "Only the primary manifest user is declared.",
+                        &t,
+                    )),
+            );
         } else {
-            div()
+            for (ix, u) in extra.into_iter().enumerate() {
+                let uname_rm = u.username.clone();
+                account_rows.push(
+                    row(&t)
+                        .child(row_icon("user", BadgeTone::Muted, &t))
+                        .child(row_text(
+                            u.username.clone(),
+                            format!(
+                                "{} · {} SSH key(s)",
+                                if u.wheel { "Administrator (wheel)" } else { "Standard user" },
+                                u.authorized_keys.len()
+                            ),
+                            &t,
+                        ))
+                        .child(
+                            btn(
+                                format!("sec-rmu-{}", ix),
+                                "Remove",
+                                BtnVariant::Flat,
+                                false,
+                                &t,
+                            )
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.open_confirm(
+                                    "Remove declarative user?",
+                                    format!("Remove '{}' from manifest.json extraUsers?", uname_rm),
+                                    Some("The user's persistent password file in /persist/secrets is not deleted automatically.".into()),
+                                    "Remove user",
+                                    true,
+                                    ConfirmAction::RemoveExtraUser {
+                                        username: uname_rm.clone(),
+                                    },
+                                    cx,
+                                );
+                            })),
+                        ),
+                );
+            }
+        }
+        account_rows.push(
+            row(&t)
+                .items_center()
                 .flex()
                 .flex_col()
-                .gap(px(6.0))
-                .children(extra.into_iter().enumerate().map(|(ix, u)| {
-                    let uname_rm = u.username.clone();
-                    list_row(&t)
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .w_full()
+                        .min_w(px(0.0))
+                        .flex()
+                        .flex_row()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(8.0))
                         .child(
                             div()
                                 .flex_1()
                                 .min_w(px(180.0))
-                                .flex()
-                                .flex_row()
-                                .flex_wrap()
-                                .items_center()
-                                .gap(px(8.0))
-                                .child(code_pill(u.username, &t))
-                                .child(badge(
-                                    if u.wheel { "WHEEL" } else { "STANDARD" },
-                                    if u.wheel { BadgeTone::Warn } else { BadgeTone::Ok },
-                                    &t,
-                                ))
-                                .child(div().text_size(px(11.5)).text_color(t.fg_muted).child(
-                                    format!("{} SSH key(s)", u.authorized_keys.len()),
-                                )),
+                                .child(self.security.extra_user.clone()),
                         )
-                        .child(
-                            btn(format!("sec-rmu-{}", ix), "Remove", BtnVariant::Danger, false, &t)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.open_confirm(
-                                        "Remove Declarative User",
-                                        format!("Remove '{}' from manifest.json extraUsers?", uname_rm),
-                                        Some("The user's persistent password file in /persist/secrets is not deleted automatically.".into()),
-                                        "Remove User",
-                                        true,
-                                        ConfirmAction::RemoveExtraUser {
-                                            username: uname_rm.clone(),
-                                        },
-                                        cx,
-                                    );
-                                })),
-                        )
-                }))
-                .into_any_element()
-        };
-
-        let users_panel = panel(&t)
-            .child(section_header(
-                "Other accounts",
-                Some("Manage additional users in the system configuration."),
-                None,
-                &t,
-            ))
-            .child(
-                div()
-                    .w_full()
-                    .flex()
-                    .flex_row()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(180.0))
-                            .child(self.security.extra_user.clone()),
-                    )
-                    .child(checkbox(
-                        "sec-eu-wheel",
-                        self.security.extra_wheel,
-                        "wheel (sudo)",
-                        &t,
-                        cx.listener(|this, _, _, cx| {
-                            this.security.extra_wheel = !this.security.extra_wheel;
-                            cx.notify();
-                        }),
-                    ))
-                    .child(
-                        btn("sec-eu-add", "Add / Update", BtnVariant::Primary, false, &t).on_click(
+                        .child(checkbox_row(
+                            "sec-eu-wheel",
+                            self.security.extra_wheel,
+                            "Administrator (wheel)",
+                            &t,
                             cx.listener(|this, _, _, cx| {
+                                this.security.extra_wheel = !this.security.extra_wheel;
+                                cx.notify();
+                            }),
+                        ))
+                        .child(
+                            btn(
+                                "sec-eu-add",
+                                "Add or update",
+                                BtnVariant::Suggested,
+                                false,
+                                &t,
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
                                 let uname =
                                     this.security.extra_user.read(cx).text().trim().to_string();
                                 if uname.is_empty() {
@@ -573,38 +665,48 @@ impl StrataApp {
                                 let cfg = this.cfg.clone();
                                 let wheel = this.security.extra_wheel;
                                 let clr = Some(this.security.extra_user.clone());
-                                this.run_save(
-                                    clr,
-                                    move || upsert_extra_user(&cfg, &uname, wheel),
-                                    cx,
-                                );
-                            }),
+                                this.run_save(clr, move || upsert_extra_user(&cfg, &uname, wheel), cx);
+                            })),
                         ),
-                    ),
-            )
-            .child(extra_body);
-
-        let right_col = div()
+                ),
+        );
+        let accounts_section = div()
             .w_full()
-            .min_w_0()
+            .min_w(px(0.0))
             .flex()
             .flex_col()
-            .gap(px(14.0))
-            .child(pw_panel)
-            .child(self.details("other-accounts", "Manage additional accounts", users_panel, cx));
-
-        div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap(px(16.0))
-            .child(page_header(
-                "Security & accounts",
-                "Manage sign-in, remote access and protection for this computer.",
+            .child(section_title(
+                "Other accounts",
+                Some("Manage additional local users in the system configuration"),
                 None,
                 &t,
             ))
-            .child(split_two_col(left_col.into_any_element(), right_col.into_any_element()))
+            .child(rows_card(&t, account_rows));
+
+        div()
+            .w_full()
+            .min_w(px(0.0))
+            .flex()
+            .flex_col()
+            .gap(px(20.0))
+            .child(
+                div()
+                    .w_full()
+                    .min_w(px(0.0))
+                    .px(px(4.0))
+                    .text_size(px(13.0))
+                    .line_height(px(19.0))
+                    .text_color(t.fg_muted)
+                    .child("Manage sign-in, remote access, and protection for this computer."),
+            )
+            .child(protection_section)
+            .child(remote_section)
+            .child(password_section)
+            .child(accounts_section)
             .into_any_element()
     }
+}
+
+fn self_ssh_enabled(this: &StrataApp) -> bool {
+    this.security.ssh_enable
 }

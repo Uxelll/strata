@@ -18,8 +18,9 @@ use super::text_input::TextInput;
 pub struct NavItem {
     pub id: &'static str,
     pub title: &'static str,
+    pub subtitle: &'static str,
     pub group: &'static str,
-    pub icon_glyph: &'static str,
+    pub icon_name: &'static str,
     pub keywords: &'static str,
 }
 
@@ -27,190 +28,99 @@ pub const NAV_ITEMS: &[NavItem] = &[
     NavItem {
         id: "overview",
         title: "Overview",
-        group: "System",
-        icon_glyph: "◉",
+        subtitle: "Status and pending changes",
+        group: "Device",
+        icon_name: "home",
         keywords: "status diff pending manifest summary telemetry services hardware",
     },
     NavItem {
         id: "lifecycle",
-        title: "Updates & rollback",
-        group: "System",
-        icon_glyph: "↻",
+        title: "Updates",
+        subtitle: "Build, switch, and roll back system versions",
+        group: "Device",
+        icon_name: "updates",
         keywords: "lifecycle rebuild switch boot flake generations rollback gc clean",
-    },
-    NavItem {
-        id: "diagnostics",
-        title: "Diagnostics",
-        group: "System",
-        icon_glyph: "⚑",
-        keywords: "doctor health audit drift fix home nix storage",
-    },
-    NavItem {
-        id: "packages",
-        title: "Packages",
-        group: "Apps & appearance",
-        icon_glyph: "◫",
-        keywords:
-            "extraPackages software nix install add remove search verify import export",
-    },
-    NavItem {
-        id: "persistence",
-        title: "Persistence",
-        group: "Data & recovery",
-        icon_glyph: "◈",
-        keywords: "persist ephemeral tmpfs bind mount preset",
-    },
-    NavItem {
-        id: "profiles",
-        title: "Profiles & features",
-        group: "Apps & appearance",
-        icon_glyph: "⊞",
-        keywords: "desktop laptop gaming workstation server sched_ext performance validate",
-    },
-    NavItem {
-        id: "themes",
-        title: "Themes",
-        group: "Apps & appearance",
-        icon_glyph: "◐",
-        keywords: "palette dark light daylight wcag colors obsidian alabaster",
-    },
-    NavItem {
-        id: "security",
-        title: "Security & SSH",
-        group: "Administration",
-        icon_glyph: "⛨",
-        keywords: "hardening firewall nftables openssh keys password yescrypt extraUsers",
     },
     NavItem {
         id: "snapshots",
         title: "Snapshots",
-        group: "Data & recovery",
-        icon_glyph: "◷",
+        subtitle: "Checkpoints for files and system state",
+        group: "Device",
+        icon_name: "history",
         keywords: "btrfs checkpoint cow backup prune restore persist recovery",
     },
     NavItem {
+        id: "diagnostics",
+        title: "Diagnostics",
+        subtitle: "System health and configuration checks",
+        group: "Device",
+        icon_name: "health",
+        keywords: "doctor health audit drift fix home nix storage",
+    },
+    NavItem {
+        id: "packages",
+        title: "Apps",
+        subtitle: "Declared software and software discovery",
+        group: "Software",
+        icon_name: "apps",
+        keywords: "extraPackages software nix install add remove search verify import export",
+    },
+    NavItem {
+        id: "profiles",
+        title: "Usage & features",
+        subtitle: "Choose how this computer is used",
+        group: "Software",
+        icon_name: "sliders",
+        keywords: "desktop laptop gaming workstation server sched_ext performance validate",
+    },
+    NavItem {
+        id: "themes",
+        title: "Appearance",
+        subtitle: "Colors, contrast, and style",
+        group: "Software",
+        icon_name: "palette",
+        keywords: "palette dark light daylight wcag colors obsidian alabaster",
+    },
+    NavItem {
+        id: "persistence",
+        title: "Persistence",
+        subtitle: "Keep files and settings across restarts",
+        group: "Data & access",
+        icon_name: "archive",
+        keywords: "persist ephemeral tmpfs bind mount preset",
+    },
+    NavItem {
+        id: "security",
+        title: "Security",
+        subtitle: "Device protection, access, and accounts",
+        group: "Data & access",
+        icon_name: "shield",
+        keywords: "hardening firewall nftables openssh keys password yescrypt extraUsers",
+    },
+    NavItem {
         id: "settings",
-        title: "Configuration",
-        group: "Administration",
-        icon_glyph: "⚙",
+        title: "Advanced settings",
+        subtitle: "Hardware, storage, network, and performance",
+        group: "Advanced",
+        icon_name: "settings",
         keywords: "setup raw json manifest studio runtime env hardware network sqm qos performance scheduler shader cache gamemode",
     },
 ];
 
-pub const NAV_GROUPS: &[&str] = &[
-    "System",
-    "Apps & appearance",
-    "Data & recovery",
-    "Administration",
-];
+pub const NAV_GROUPS: &[&str] = &["Device", "Software", "Data & access", "Advanced"];
 
-#[derive(Clone, Copy)]
-pub struct OriginSubTab {
-    pub page_id: &'static str,
-    pub label: &'static str,
+/// Legacy page id kept as an alias for callers that used the old "lifecycle" name.
+pub fn canonical_page_id(page_id: &str) -> &str {
+    match page_id {
+        "updates" => "lifecycle",
+        "installer" => "installer",
+        other => other,
+    }
 }
 
-#[derive(Clone, Copy)]
-pub struct OriginPillar {
-    pub id: &'static str,
-    pub title: &'static str,
-    pub subtitle: &'static str,
-    pub icon_glyph: &'static str,
-    pub default_page: &'static str,
-    pub tabs: &'static [OriginSubTab],
-}
-
-/// The 5 focused pillars of the StrataOS Origin Control Center.
-/// Consolidates all essential system operations into calm, progressive workspaces
-/// while keeping every underlying tool immediately accessible.
-pub const ORIGIN_PILLARS: &[OriginPillar] = &[
-    OriginPillar {
-        id: "home",
-        title: "Home",
-        subtitle: "Status and changes",
-        icon_glyph: "◉",
-        default_page: "overview",
-        tabs: &[OriginSubTab {
-            page_id: "overview",
-            label: "Overview",
-        }],
-    },
-    OriginPillar {
-        id: "system",
-        title: "System",
-        subtitle: "Updates and recovery",
-        icon_glyph: "↻",
-        default_page: "lifecycle",
-        tabs: &[
-            OriginSubTab {
-                page_id: "lifecycle",
-                label: "Updates & rollback",
-            },
-            OriginSubTab {
-                page_id: "snapshots",
-                label: "Snapshots",
-            },
-            OriginSubTab {
-                page_id: "diagnostics",
-                label: "Diagnostics",
-            },
-        ],
-    },
-    OriginPillar {
-        id: "software",
-        title: "Software",
-        subtitle: "Find and manage apps",
-        icon_glyph: "◫",
-        default_page: "packages",
-        tabs: &[OriginSubTab {
-            page_id: "packages",
-            label: "Declared Apps",
-        }],
-    },
-    OriginPillar {
-        id: "security_state",
-        title: "Protection",
-        subtitle: "Access and saved files",
-        icon_glyph: "⛨",
-        default_page: "security",
-        tabs: &[
-            OriginSubTab {
-                page_id: "security",
-                label: "Security & SSH",
-            },
-            OriginSubTab {
-                page_id: "persistence",
-                label: "Persistence",
-            },
-        ],
-    },
-    OriginPillar {
-        id: "setup",
-        title: "Personalization",
-        subtitle: "Themes and settings",
-        icon_glyph: "◐",
-        default_page: "themes",
-        tabs: &[
-            OriginSubTab {
-                page_id: "themes",
-                label: "Themes",
-            },
-            OriginSubTab {
-                page_id: "profiles",
-                label: "Profiles & features",
-            },
-            OriginSubTab {
-                page_id: "settings",
-                label: "Configuration",
-            },
-        ],
-    },
-];
-
-pub fn origin_pillar_for_page(page_id: &str) -> Option<&'static OriginPillar> {
-    ORIGIN_PILLARS
-        .iter()
-        .find(|p| p.tabs.iter().any(|t| t.page_id == page_id))
+pub fn nav_item_for(page_id: &str) -> Option<&'static NavItem> {
+    let id = canonical_page_id(page_id);
+    NAV_ITEMS.iter().find(|item| item.id == id)
 }
 
 pub enum WorkerMsg {
@@ -340,6 +250,7 @@ impl Default for DiagnosticsState {
 }
 
 pub struct PackagesState {
+    pub tab: usize,
     pub add_input: Entity<TextInput>,
     pub nix_search_input: Entity<TextInput>,
     pub filter_input: Entity<TextInput>,
@@ -520,57 +431,23 @@ pub struct InstallerState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashSet;
 
     #[test]
-    fn every_page_is_reachable_in_both_navigation_modes() {
+    fn every_page_is_reachable_in_exactly_one_group() {
+        let mut seen = HashSet::new();
         for item in NAV_ITEMS {
             assert!(NAV_GROUPS.contains(&item.group), "{}", item.id);
-            let links = ORIGIN_PILLARS
-                .iter()
-                .flat_map(|pillar| pillar.tabs)
-                .filter(|tab| tab.page_id == item.id)
-                .count();
-            assert_eq!(links, 1, "{}", item.id);
+            assert!(seen.insert(item.id), "duplicate page {}", item.id);
+            assert!(nav_item_for(item.id).is_some());
         }
+        assert_eq!(seen.len(), NAV_ITEMS.len());
     }
 
     #[test]
-    fn test_origin_pillars_cover_essential_workspaces() {
-        assert_eq!(ORIGIN_PILLARS.len(), 5);
-        for pillar in ORIGIN_PILLARS {
-            assert!(!pillar.tabs.is_empty());
-            assert!(
-                NAV_ITEMS.iter().any(|n| n.id == pillar.default_page),
-                "default_page '{}' must exist in NAV_ITEMS",
-                pillar.default_page
-            );
-            for tab in pillar.tabs {
-                assert!(
-                    NAV_ITEMS.iter().any(|n| n.id == tab.page_id),
-                    "tab '{}' must exist in NAV_ITEMS",
-                    tab.page_id
-                );
-                assert_eq!(
-                    origin_pillar_for_page(tab.page_id).map(|p| p.id),
-                    Some(pillar.id)
-                );
-            }
-        }
-        assert_eq!(
-            origin_pillar_for_page("overview").map(|p| p.id),
-            Some("home")
-        );
-        assert_eq!(
-            origin_pillar_for_page("snapshots").map(|p| p.id),
-            Some("system")
-        );
-        assert_eq!(
-            origin_pillar_for_page("persistence").map(|p| p.id),
-            Some("security_state")
-        );
-        assert_eq!(
-            origin_pillar_for_page("themes").map(|p| p.id),
-            Some("setup")
-        );
+    fn updates_alias_resolves_to_lifecycle_page_id() {
+        assert_eq!(canonical_page_id("updates"), "lifecycle");
+        assert_eq!(nav_item_for("updates").map(|i| i.id), Some("lifecycle"));
+        assert!(nav_item_for("installer").is_none());
     }
 }

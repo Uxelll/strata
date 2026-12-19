@@ -62,7 +62,8 @@ flowchart LR
 ```
 
 ### 3.1 Runtime Theme Switching (`strata-desktop`)
-Users can switch themes instantaneously in a running Wayland session without rebooting or rebuilding via the **Themes** workspace in `strata-desktop`:
-- Preview all 13 WCAG 2.1 AA/AAA verified palettes with Base24 surface/accent token parity.
+Users can switch themes instantaneously in a running Wayland session without rebooting or rebuilding via the **Appearance** page in `strata-desktop`:
+- Preview all 13 WCAG 2.1 AA/AAA verified palettes. The Control Center uses shared neutral Adwaita-style light/dark surfaces; the selected palette supplies polarity and the accent color.
 - Apply any dark or daylight palette live across KDE Plasma 6 (color scheme, `AccentColor`, desktop theme, wallpaper), GTK 3/4, Kitty, btop, Neovim, and the running `strata-desktop` window.
-- Optionally persist the selected palette directly into `manifest.json` using transactional atomic writes.
+- On GNOME, keep stock Adwaita surfaces and apply only accent/semantic color overrides plus the matching GNOME accent-color preference; on Plasma, continue using the full generated Base24 GTK CSS.
+- Persist the selected palette directly into `manifest.json` using transactional atomic writes.
