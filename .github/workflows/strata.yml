@@ -61,25 +61,34 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Reclaim hosted runner space alongside Nix setup
-        run: |
-          nohup sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
-            </dev/null >"$RUNNER_TEMP/cleanup.log" 2>&1 &
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
         with:
           extra_nix_config: |
             keep-outputs = false
             keep-derivations = false
+      - name: Identify locked dependencies and reclaim hosted runner space
+        id: deps
+        run: |
+          df -h / /nix
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup &
+          cleanup=$!
+          deps=$(nix eval --raw --no-update-lock-file .#packages.x86_64-linux.strata-desktop.dependencies.outPath)
+          wait "$cleanup"
+          echo "key=${deps##*/}" >> "$GITHUB_OUTPUT"
+          df -h / /nix
       - name: Reuse Nix application outputs
         uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
         with:
-          primary-key: strata-v2-${{ hashFiles('flake.lock', 'Cargo.lock', 'Cargo.toml', 'crates/**', 'nix/packages.nix', 'modules/**', 'manifest*.json', 'checks/app.nix') }}
+          # One immutable snapshot per dependency graph and GitHub cache scope.
+          # Nix validates application derivations on every source change.
+          primary-key: strata-v3-${{ steps.deps.outputs.key }}
+          # Temporary migration fallback for the original PR benchmark cache.
           restore-prefixes-first-match: strata-v2-
           save: ${{ env.BUILD_ISO != 'true' }}
           gc-max-store-size: 0
       - name: Rust tests, package checks and desktop self-test
         run: |
-          nix build --no-update-lock-file -L --cores "$(nproc)" --max-jobs 2 \
+          nix build --no-update-lock-file -L --cores "$(nproc)" --max-jobs 1 \
             --out-link "$RUNNER_TEMP/app-check" .#checks.x86_64-linux.app
       - name: Keep tested and production packages during garbage collection
         run: |
@@ -93,8 +102,14 @@ jobs:
       - name: Build preloaded Origin ISO
         if: env.BUILD_ISO == 'true'
         run: |
+          df -h / /nix
           nix store gc
-          nix build --no-update-lock-file -L .#origin-iso
+          df -h / /nix
+          nix build --no-update-lock-file -L --max-jobs 1 --cores "$(nproc)" .#origin-iso
+      - name: Split ISO and generate checksums
+        if: env.BUILD_ISO == 'true'
+        run: |
+          df -h / /nix
           mkdir image
           cd image
           iso=(../result/iso/*.iso)
@@ -102,6 +117,9 @@ jobs:
           split -b 1900M -d "${iso[0]}" strata-origin.iso.part-
           sha256sum "${iso[0]}" | awk '{print $1 "  strata-origin.iso"}' > SHA256SUMS
           sha256sum strata-origin.iso.part-* >> SHA256SUMS
+      - name: Report disk headroom
+        if: always()
+        run: df -h / /nix
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: env.BUILD_ISO == 'true'
         with:

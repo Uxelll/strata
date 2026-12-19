@@ -67,7 +67,15 @@ let
   strata-priv-helper = pkgs.rustPlatform.buildRustPackage {
     pname = "strata-priv-helper";
     version = "2.0.0";
-    src = workspaceSrc;
+    # Cargo resolves the whole workspace, but GUI implementation changes
+    # cannot affect the core/helper packages or their tests.
+    src = lib.cleanSourceWith {
+      src = workspaceSrc;
+      filter = path: _type:
+        let desktop = toString ../crates/strata-desktop + "/";
+        in !lib.hasPrefix desktop (toString path)
+          || toString path == desktop + "Cargo.toml";
+    };
 
     cargoLock = {
       lockFile = ../Cargo.lock;
