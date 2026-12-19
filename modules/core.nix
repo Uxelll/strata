@@ -280,7 +280,34 @@ in
     }) uniqueExtraUsers);
 
     # ── Feature Subsystems ──────────────────────────────────────────────────
-    programs.zsh.enable = true;
+    # ── Interactive Shell (Zsh): completion, suggestions & syntax colors ────
+    programs.zsh = {
+      enable = true;
+      enableCompletion = true;
+      enableBashCompletion = true;
+      histSize = 100000;
+      setOptions = [
+        "HIST_IGNORE_DUPS"
+        "SHARE_HISTORY"
+        "HIST_IGNORE_SPACE"
+        "HIST_REDUCE_BLANKS"
+        "HIST_FCNTL_LOCK"
+      ];
+      autosuggestions = {
+        enable = true;
+        strategy = [ "history" "match_prev_cmd" ];
+      };
+      syntaxHighlighting = {
+        enable = true;
+        highlighters = [ "main" "brackets" "cursor" ];
+      };
+      interactiveShellInit = ''
+        # Case-insensitive, menu-driven completion for typed commands and paths.
+        zstyle ':completion:*' matcher-list 'm:{a-zA-Z}={A-Za-z}'
+        zstyle ':completion:*' menu select
+        setopt AUTO_MENU COMPLETE_IN_WORD
+      '';
+    };
 
     environment.shellAliases = lib.mkIf cfg.features.shell ({
       ll = "ls -lah --color=auto";

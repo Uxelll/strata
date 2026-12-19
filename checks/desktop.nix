@@ -118,6 +118,17 @@ let
     (lib.hasInfix "visual_bell_duration 0.12" gnomeCfg.environment.etc."xdg/kitty/kitty.conf".text)
     (lib.hasInfix "url_color #" deskCfg.environment.etc."xdg/kitty/current-theme.conf".text)
 
+    # 3c. Zsh ships interactive completion, autosuggestions and syntax highlighting.
+    (deskCfg.programs.zsh.enable == true)
+    (deskCfg.programs.zsh.enableCompletion == true)
+    (deskCfg.programs.zsh.enableBashCompletion == true)
+    (deskCfg.programs.zsh.autosuggestions.enable == true)
+    (deskCfg.programs.zsh.syntaxHighlighting.enable == true)
+    (deskCfg.programs.zsh.histSize == 100000)
+    (lib.hasInfix "zsh-autosuggestions" deskCfg.environment.etc."zshrc".text)
+    (lib.hasInfix "zsh-syntax-highlighting" deskCfg.environment.etc."zshrc".text)
+    (lib.hasInfix "matcher-list" deskCfg.environment.etc."zshrc".text)
+
     # 4. PipeWire pro-audio, BT codecs, KDE Connect, virtualization, scanning, nix-ld & shader cache pruner
     (deskCfg.services.pipewire.enable == true)
     (deskCfg.services.pulseaudio.enable == false)
