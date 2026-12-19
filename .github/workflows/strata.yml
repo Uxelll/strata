@@ -6,6 +6,11 @@ on:
     branches: [chore/agent-guardrails]
     tags: ['v[0-9]*']
   workflow_dispatch:
+    inputs:
+      build_iso:
+        description: Build and upload the Origin image after testing
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -19,6 +24,25 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  validation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - run: scripts/verify.sh check-fast
+      - name: Lint workflow expressions and shell steps
+        run: nix shell --no-update-lock-file .#nixosConfigurations.strata-origin-iso.pkgs.actionlint -c actionlint
+      - name: Verify package cache invalidation
+        run: bash tests/package-inputs.sh
+      - name: Evaluate both ARM64 system configurations
+        run: |
+          for config in strata-arm64 strata-origin-arm64; do
+            nix eval --no-update-lock-file --raw ".#nixosConfigurations.$config.config.system.build.toplevel.drvPath"
+          done
+
   profiles:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -31,8 +55,6 @@ jobs:
         with:
           persist-credentials: false
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
-      - run: scripts/verify.sh check-fast
-        if: matrix.group == 'iso'
       - name: Evaluate Origin ISO
         if: matrix.group == 'iso'
         run: nix eval --no-update-lock-file --raw .#origin-iso.drvPath
@@ -52,11 +74,23 @@ jobs:
             nix build --no-update-lock-file --no-link -L ".#checks.x86_64-linux.$check"
           done <<< "$profiles"
 
+  reboot:
+    if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - name: Verify ephemeral root, persistent data and boot health in QEMU
+        run: nix build --no-update-lock-file --no-link -L .#vm-test-stateless
+
   app:
     runs-on: ubuntu-24.04
     timeout-minutes: 100
     env:
-      BUILD_ISO: ${{ github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/') }}
+      BUILD_ISO: ${{ inputs.build_iso || github.ref_type == 'tag' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -94,6 +128,22 @@ jobs:
         run: |
           nix build --no-update-lock-file -L --cores "$(nproc)" --max-jobs 1 \
             --out-link "$RUNNER_TEMP/app-check" .#checks.x86_64-linux.app
+      - name: Test headless rejection and both preinstalled launcher editions
+        run: |
+          desktop=$(nix build --no-update-lock-file --no-link --print-out-paths .#strata-desktop)
+          bash tests/launcher.sh "$desktop"
+      - name: Exercise packaged desktop and installer on an isolated display
+        if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
+        id: ui
+        run: nix develop --no-update-lock-file .#ui -c scripts/verify.sh test-ui
+      - name: Keep failed UI frames for diagnosis
+        if: failure() && steps.ui.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ui-failure
+          path: artifacts/test-ui.*/screenshots/
+          retention-days: 1
+          compression-level: 0
       - name: Keep tested and production packages during garbage collection
         run: |
           nix build --no-update-lock-file --out-link "$RUNNER_TEMP/desktop-deps" \
@@ -135,7 +185,7 @@ jobs:
 
   release:
     if: github.event_name == 'push' && github.ref_type == 'tag'
-    needs: [profiles, app]
+    needs: [validation, profiles, reboot, app]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
