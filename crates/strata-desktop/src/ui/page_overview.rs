@@ -35,7 +35,7 @@ impl StrataApp {
                 "settings",
                 BadgeTone::Warn,
                 "Set up your system",
-                "Create a configuration to start tracking changes.",
+                "Create a configuration to track system changes.",
                 "Open configuration",
                 "settings",
             )
