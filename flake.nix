@@ -28,6 +28,13 @@
         import ./nix/packages.nix { inherit pkgs diskoPkg; };
 
       defaultSystem = "x86_64-linux";
+      uiFor = pkgs: {
+        packages = with pkgs; [
+          bubblewrap xvfb-run xdotool tesseract imagemagick mesa dejavu_fonts python3
+        ];
+        STRATA_TEST_FONTS = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; };
+        STRATA_TEST_ICD = "${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.${pkgs.stdenv.hostPlatform.parsed.cpu.name}.json";
+      };
       defaultManifestPath =
         if builtins.pathExists ./manifest.json
         then ./manifest.json
@@ -265,6 +272,11 @@
           vm-test-stateless = import ./tests/vm-stateless.nix {
             inherit pkgs strataModule;
           };
+          vm-test-ui = import ./tests/vm-ui.nix {
+            inherit pkgs;
+            ui = uiFor pkgs;
+            desktop = strataPackages.strata-desktop;
+          };
         } // nixpkgs.lib.optionalAttrs (system == defaultSystem) {
           iso = self.nixosConfigurations.strata-iso.config.system.build.isoImage;
           origin-iso = self.nixosConfigurations.strata-origin-iso.config.system.build.isoImage;
@@ -323,10 +335,12 @@
       devShells = forAllSystems (system:
         let
           pkgs = pkgsFor system;
+          ui = uiFor pkgs;
         in
         {
           default = pkgs.mkShell {
-            packages = with pkgs; [
+            inherit (ui) STRATA_TEST_FONTS STRATA_TEST_ICD;
+            packages = ui.packages ++ (with pkgs; [
               rustc
               rust-analyzer
               gdb
@@ -335,13 +349,6 @@
               lsof
               perf
               qemu
-              bubblewrap
-              xvfb-run
-              xdotool
-              tesseract
-              imagemagick
-              mesa
-              dejavu_fonts
               cargo
               clippy
               rustfmt
@@ -363,10 +370,9 @@
               jq
               mkpasswd
               hyperfine
-              python3
               just
               disko.packages.${system}.disko
-            ];
+            ]);
             LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath (with pkgs; [
               vulkan-loader
               libxkbcommon
@@ -380,8 +386,6 @@
               libglvnd
               openssl
             ]);
-            STRATA_TEST_FONTS = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; };
-            STRATA_TEST_ICD = "${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.${pkgs.stdenv.hostPlatform.parsed.cpu.name}.json";
             STRATA_CONTRACT_JSON = "${pkgs.writeText "strata-contract.json" (builtins.toJSON strataLib.contract)}";
             STRATA_THEMES_JSON = "${pkgs.writeText "strata-themes.json" strataLib.assets.themesJson}";
             STRATA_APPSTREAM = import ./nix/appstream.nix { inherit pkgs; };

@@ -16,6 +16,36 @@ The shell includes Rust, GDB, LLDB, strace, perf, QEMU and the graphical test to
 Nix reuses successful builds. A new compilation can take several minutes.
 New source files must be visible to Git for flake builds to include them.
 
+## GitHub Actions
+
+PRs and default-branch pushes run all 11 x86-64 checks. The application job
+also exercises `install.sh` against the built desktop. A parallel validation
+job lints the workflow, runs fast checks, checks package invalidation in a
+temporary copy, and evaluates both ARM64 system derivations without building
+or booting them. The ISO profile evaluates the image definition only.
+
+Use **Actions → Strata → Run workflow** and uncheck **Build and upload the
+Origin image after testing** to run the extended suite without image packaging.
+Manual and version-tag runs exercise the graphical workflows and boot the
+stateless QEMU guest twice. The graphical tests run as an unprivileged user
+inside a separate guest so Bubblewrap can isolate the display without changing
+the hosted runner's security settings. Failed runs retain screenshots for one
+day. Only version-tag pushes can publish, after all checks pass.
+
+Reproduce the additional checks on Linux from the repository root:
+
+```bash
+nix shell --no-update-lock-file .#nixosConfigurations.strata-origin-iso.pkgs.actionlint -c actionlint
+bash tests/package-inputs.sh
+bash tests/launcher.sh "$(nix build --no-link --print-out-paths .#strata-desktop)"
+nix build --no-link -L .#vm-test-ui
+nix build --no-link -L .#vm-test-stateless
+```
+
+The launcher test needs `jq` and an unprivileged user. The VM test needs KVM.
+The package test compares Nix output paths, so it checks dependency tracking
+without compiling the modified fixtures.
+
 ## Investigating failures
 
 Each verification target prints its private directory under `artifacts/`.
