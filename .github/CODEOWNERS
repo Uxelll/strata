@@ -5,6 +5,9 @@
 /.githooks/                      @vanguard
 /.github/workflows/              @vanguard
 
+# Protect on-demand agent skills
+/.agents/skills/                 @vanguard
+
 # Protect selected coding agent configs & hooks
 /.codex/                         @vanguard
 /CLAUDE.md                       @vanguard
