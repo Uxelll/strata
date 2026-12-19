@@ -267,6 +267,11 @@ pub fn apply_theme(
         let _ = fs::create_dir_all(&strata_cfg);
         let _ = fs::write(strata_cfg.join("current-theme"), format!("{}\n", meta.id));
 
+        let is_gnome = env::var("XDG_CURRENT_DESKTOP")
+            .map(|v| v.to_ascii_lowercase().contains("gnome"))
+            .unwrap_or(false)
+            || env::var("GNOME_DESKTOP_SESSION_ID").is_ok()
+            || env::var("STRATA_DESKTOP_ENV").as_deref() == Ok("gnome");
         let base_themes_dir = env::var("STRATA_THEMES_DIR")
             .ok()
             .filter(|s| !s.is_empty())
@@ -301,8 +306,7 @@ pub fn apply_theme(
         }
 
         let is_light = meta.mode == "light";
-        let gtk_theme = if is_light { "Breeze" } else { "Breeze-Dark" };
-        let icon_theme = if is_light { "breeze" } else { "breeze-dark" };
+        let (gtk_theme, icon_theme) = gtk_theme_names(is_gnome, is_light);
         let prefer_dark = if is_light { "0" } else { "1" };
         for (rel, fallback) in [
             (
@@ -427,6 +431,16 @@ pub fn apply_theme(
             ""
         }
     ))
+}
+
+fn gtk_theme_names(is_gnome: bool, is_light: bool) -> (&'static str, &'static str) {
+    if is_gnome {
+        ("Adwaita", "Adwaita")
+    } else if is_light {
+        ("Breeze", "breeze")
+    } else {
+        ("Breeze-Dark", "breeze-dark")
+    }
 }
 
 fn hex_to_rgb(hex: &str) -> Option<String> {
@@ -577,6 +591,14 @@ mod tests {
     use super::*;
     use crate::config::ConfigOverrides;
     use std::collections::BTreeMap;
+
+    #[test]
+    fn gnome_uses_adwaita_names_while_plasma_keeps_breeze() {
+        assert_eq!(gtk_theme_names(true, false), ("Adwaita", "Adwaita"));
+        assert_eq!(gtk_theme_names(true, true), ("Adwaita", "Adwaita"));
+        assert_eq!(gtk_theme_names(false, false), ("Breeze-Dark", "breeze-dark"));
+        assert_eq!(gtk_theme_names(false, true), ("Breeze", "breeze"));
+    }
 
     #[test]
     fn test_theme_catalogue_and_tokens() {
