@@ -13,7 +13,7 @@ use crate::ProgressEvent;
 use std::collections::VecDeque;
 use std::env;
 use std::fs::{self, File, OpenOptions};
-use std::io::{BufRead, BufReader, BufWriter, Read, Write};
+use std::io::{BufRead, BufReader, BufWriter, Read, Seek, Write};
 use std::os::unix::fs::{chown, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -23,22 +23,40 @@ pub const INSTALL_LOG_PATH: &str = "/tmp/strata-install.log";
 
 struct LuksKeyGuard {
     path: PathBuf,
+    file: File,
     len: usize,
+}
+
+impl LuksKeyGuard {
+    fn stage(path: PathBuf, key: &[u8]) -> std::io::Result<Self> {
+        let file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&path)?;
+        let mut guard = Self {
+            path,
+            file,
+            len: key.len(),
+        };
+        guard.file.write_all(key)?;
+        guard
+            .file
+            .set_permissions(fs::Permissions::from_mode(0o600))?;
+        guard.file.sync_all()?;
+        Ok(guard)
+    }
 }
 
 impl Drop for LuksKeyGuard {
     fn drop(&mut self) {
-        if let Ok(meta) = fs::symlink_metadata(&self.path) {
-            if !meta.file_type().is_symlink() {
-                let wipe_len = self.len.max(64);
-                if let Ok(mut f) = OpenOptions::new()
-                    .write(true)
-                    .custom_flags(O_NOFOLLOW_FLAG)
-                    .open(&self.path)
-                {
-                    let _ = f.write_all(&vec![0u8; wipe_len]);
-                    let _ = f.sync_all();
-                }
+        use std::os::unix::fs::MetadataExt;
+        if self.file.rewind().is_ok() {
+            let _ = self.file.write_all(&vec![0u8; self.len.max(64)]);
+            let _ = self.file.sync_all();
+        }
+        if let (Ok(file), Ok(entry)) = (self.file.metadata(), fs::symlink_metadata(&self.path)) {
+            if (file.dev(), file.ino()) == (entry.dev(), entry.ino()) {
                 let _ = fs::remove_file(&self.path);
             }
         }
@@ -49,11 +67,16 @@ struct TempDirGuard {
     path: PathBuf,
 }
 
+impl TempDirGuard {
+    fn create(path: PathBuf) -> std::io::Result<Self> {
+        fs::create_dir(&path)?;
+        Ok(Self { path })
+    }
+}
+
 impl Drop for TempDirGuard {
     fn drop(&mut self) {
-        if self.path.exists() {
-            let _ = fs::remove_dir_all(&self.path);
-        }
+        let _ = fs::remove_dir_all(&self.path);
     }
 }
 
@@ -1158,20 +1181,12 @@ pub fn execute_install_pipeline(
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let mut luks_guard = LuksKeyGuard {
-        path: env::temp_dir().join(format!(
-            "strata-luks-{}-{}.key",
-            std::process::id(),
-            run_nonce
-        )),
-        len: 0,
-    };
     let encryption = clean_manifest
         .get_path(&["storage", "encryption"])
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
     let mut disko_manifest = clean_manifest.clone();
-    if encryption {
+    let luks_guard = if encryption {
         let luks_pw = raw_preseed
             .get("luksPassword")
             .or_else(|| raw_preseed.get("password"))
@@ -1182,31 +1197,28 @@ pub fn execute_install_pipeline(
                 "LUKS2 encryption is enabled, but no password or luksPassword was provided.".into(),
             );
         }
-        luks_guard.len = luks_pw.len();
-        OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&luks_guard.path)
-            .and_then(|mut f| {
-                f.write_all(luks_pw.as_bytes())?;
-                f.set_permissions(fs::Permissions::from_mode(0o600))?;
-                f.sync_all()
-            })
+        let path = env::temp_dir().join(format!(
+            "strata-luks-{}-{}.key",
+            std::process::id(),
+            run_nonce
+        ));
+        let guard = LuksKeyGuard::stage(path, luks_pw.as_bytes())
             .map_err(|e| format!("failed to stage temporary LUKS keyfile: {}", e))?;
         disko_manifest.set_path(
             &["storage", "luksKeyFile"],
-            JsonValue::String(luks_guard.path.display().to_string()),
+            JsonValue::String(guard.path.display().to_string()),
         );
-    }
-
-    let stage_flake_guard = TempDirGuard {
-        path: env::temp_dir().join(format!(
-            "strata-install-flake-{}-{}",
-            std::process::id(),
-            run_nonce
-        )),
+        Some(guard)
+    } else {
+        None
     };
+
+    let stage_flake_guard = TempDirGuard::create(env::temp_dir().join(format!(
+        "strata-install-flake-{}-{}",
+        std::process::id(),
+        run_nonce
+    )))
+    .map_err(|e| format!("failed to create flake staging directory: {e}"))?;
 
     // Run independent non-destructive Phase 1 preparation tasks concurrently:
     // temporary LiveCD zram activation + pure-Rust flake staging.
@@ -1849,6 +1861,35 @@ pub fn apply_nix_resource_args(
 mod tests {
     use super::*;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn installer_guards_only_clean_owned_staging_resources() {
+        let dir = env::temp_dir().join(format!("strata-guards-{}", std::process::id()));
+        let owner = TempDirGuard::create(dir.clone()).unwrap();
+        let path = dir.join("key");
+        fs::write(&path, b"other").unwrap();
+        assert!(TempDirGuard::create(dir.clone()).is_err());
+        assert!(LuksKeyGuard::stage(path.clone(), b"test").is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"other");
+        fs::remove_file(&path).unwrap();
+        let key = LuksKeyGuard::stage(path.clone(), b"test").unwrap();
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(fs::read(&path).unwrap(), b"test");
+        let moved = dir.join("moved");
+        fs::rename(&path, &moved).unwrap();
+        fs::write(&path, b"replacement").unwrap();
+        drop(key);
+        assert_eq!(fs::read(&path).unwrap(), b"replacement");
+        assert_eq!(fs::read(&moved).unwrap(), vec![0; 64]);
+        fs::remove_file(&path).unwrap();
+        drop(LuksKeyGuard::stage(path.clone(), b"retry").unwrap());
+        assert!(!path.exists());
+        drop(owner);
+        assert!(!dir.exists());
+    }
 
     #[test]
     fn test_install_diagnosis_distinguishes_dns_assertion_from_bootloader_failure() {
