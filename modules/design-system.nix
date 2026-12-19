@@ -248,7 +248,7 @@ in
         Type = "oneshot";
         RemainAfterExit = true;
       };
-      path = [ pkgs.gnused ];
+      path = [ pkgs.gnused pkgs.diffutils ];
       script = ''
         set -eu
         THEME_ID="${activeId}"
@@ -258,7 +258,7 @@ in
         seed_if_missing() {
           target="$HOME/$1"
           src="$2"
-          if [ ! -e "$target" ]; then
+          if [ ! -e "$target" ] && [ ! -L "$target" ]; then
             mkdir -p "$(dirname "$target")"
             cp "$src" "$target"
             chmod 0644 "$target"
@@ -272,20 +272,31 @@ in
 
         ${lib.concatMapStringsSep "\n        " (s: ''seed_if_missing "${s.target}" "${s.source}"'') userSeeds}
 
-        # Existing GNOME homes may still hold the Breeze names seeded before the
-        # GNOME branch switched to Adwaita. Rewrite only those old managed values
-        # so user-chosen themes remain untouched.
-        if [ "${cfg.desktop.environment}" = "gnome" ]; then
+        # Match the entire old seed, including its light/dark and motion choices.
+        # Once migrated, subsequent logins must respect a switch back to Breeze.
+        marker="$HOME/.config/strata/gtk-adwaita-v1"
+        if [ "${cfg.desktop.environment}" = "gnome" ] && [ ! -e "$marker" ]; then
           for target in "$HOME/.config/gtk-3.0/settings.ini" "$HOME/.config/gtk-4.0/settings.ini"; do
-            [ -f "$target" ] || continue
-            sed -i \
-              -e 's/^gtk-theme-name=Breeze$/gtk-theme-name=Adwaita/' \
-              -e 's/^gtk-theme-name=Breeze-Dark$/gtk-theme-name=Adwaita/' \
-              -e 's/^gtk-icon-theme-name=breeze-dark$/gtk-icon-theme-name=Adwaita/' \
-              -e 's/^gtk-icon-theme-name=breeze$/gtk-icon-theme-name=Adwaita/' \
-              -e 's/^gtk-cursor-theme-name=breeze_cursors$/gtk-cursor-theme-name=Adwaita/' \
-              "$target"
+            [ -f "$target" ] && [ ! -L "$target" ] || continue
+            for legacy in ${lib.concatMapStringsSep " " (v: toString (pkgs.writeText "legacy-gtk.ini" ''
+              [Settings]
+              gtk-application-prefer-dark-theme=${v.dark}
+              gtk-theme-name=${if v.dark == "1" then "Breeze-Dark" else "Breeze"}
+              gtk-icon-theme-name=${if v.dark == "1" then "breeze-dark" else "breeze"}
+              gtk-cursor-theme-name=breeze_cursors
+              gtk-cursor-theme-size=24
+              gtk-font-name=Inter, 10
+              gtk-enable-animations=${v.motion}
+            '')) (lib.cartesianProduct { dark = [ "0" "1" ]; motion = [ "0" "1" ]; })}; do
+              if cmp -s "$legacy" "$target"; then
+                sed -i -E 's/^(gtk-(icon-|cursor-)?theme-name)=.*/\1=Adwaita/' "$target"
+                break
+              else
+                [ "$?" = 1 ] || exit 1
+              fi
+            done
           done
+          touch "$marker"
         fi
       '';
     };

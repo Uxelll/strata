@@ -129,6 +129,17 @@ let
     (lib.hasInfix "visual_bell_duration 0.12" gnomeCfg.environment.etc."xdg/kitty/kitty.conf".text)
     (lib.hasInfix "url_color #" deskCfg.environment.etc."xdg/kitty/current-theme.conf".text)
 
+    # 3c. Zsh ships interactive completion, autosuggestions and syntax highlighting.
+    (deskCfg.programs.zsh.enable == true)
+    (deskCfg.programs.zsh.enableCompletion == true)
+    (deskCfg.programs.zsh.enableBashCompletion == true)
+    (deskCfg.programs.zsh.autosuggestions.enable == true)
+    (deskCfg.programs.zsh.syntaxHighlighting.enable == true)
+    (deskCfg.programs.zsh.histSize == 100000)
+    (lib.hasInfix "zsh-autosuggestions" deskCfg.environment.etc."zshrc".text)
+    (lib.hasInfix "zsh-syntax-highlighting" deskCfg.environment.etc."zshrc".text)
+    (lib.hasInfix "matcher-list" deskCfg.environment.etc."zshrc".text)
+
     # 4. PipeWire pro-audio, BT codecs, KDE Connect, virtualization, scanning, nix-ld & shader cache pruner
     (deskCfg.services.pipewire.enable == true)
     (deskCfg.services.pulseaudio.enable == false)
@@ -176,6 +187,40 @@ let
 in
 assert lib.all (x: x) assertions;
 pkgs.runCommandLocal "check-strata-desktop" { nativeBuildInputs = [ pkgs.jq ]; } ''
+  export HOME="$TMPDIR/gnome"
+  mkdir -p "$HOME/.config/"{gtk-3.0,gtk-4.0}
+  gtk3="$HOME/.config/gtk-3.0/settings.ini"
+  gtk4="$HOME/.config/gtk-4.0/settings.ini"
+  cat > legacy <<'EOF'
+  [Settings]
+  gtk-application-prefer-dark-theme=1
+  gtk-theme-name=Breeze-Dark
+  gtk-icon-theme-name=breeze-dark
+  gtk-cursor-theme-name=breeze_cursors
+  gtk-cursor-theme-size=24
+  gtk-font-name=Inter, 10
+  gtk-enable-animations=1
+  EOF
+  cp legacy "$gtk3"
+  ln -s "$PWD/legacy" "$gtk4"
+  sed 's|/etc/xdg/[^"]*|/dev/null|g' \
+    ${pkgs.writeText "gnome-seeds.sh" gnomeCfg.systemd.user.services.strata-user-seeds.script} > seeds.sh
+  bash seeds.sh
+  grep -qx 'gtk-cursor-theme-name=Adwaita' "$gtk3"
+  test -L "$gtk4"
+  rm "$gtk4"
+  cp legacy custom
+  echo 'gtk-font-name=Custom 12' >> custom
+  cp custom "$gtk4"
+  rm "$HOME/.config/strata/gtk-adwaita-v1"
+  inode=$(stat -c %i "$gtk3")
+  bash seeds.sh
+  cmp custom "$gtk4"
+  test "$(stat -c %i "$gtk3")" = "$inode"
+  cp legacy "$gtk3"
+  bash seeds.sh
+  cmp legacy "$gtk3"
+
   kwin_seed="$(printf '%s\n' ${lib.escapeShellArg deskCfg.systemd.user.services.strata-user-seeds.script} | grep -oE '/nix/store/[0-9a-z]+-kwinrc-seed' | head -n 1)"
   test -n "$kwin_seed"
   grep -q 'NightTemperature=3700' "$kwin_seed"
