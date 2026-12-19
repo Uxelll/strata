@@ -70,10 +70,16 @@ jobs:
         id: deps
         run: |
           df -h / /nix
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup &
-          cleanup=$!
+          # Leave extra room for SquashFS and the split copy on image runs.
+          reserve=40
+          if [[ "$BUILD_ISO" == true ]]; then reserve=65; fi
+          free=$(df -BG --output=avail /nix | tail -1 | tr -dc '0-9')
+          if (( free <= reserve )); then
+            sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup &
+            cleanup=$!
+          fi
           deps=$(nix eval --raw --no-update-lock-file .#packages.x86_64-linux.strata-desktop.dependencies.outPath)
-          wait "$cleanup"
+          if [[ -n "${cleanup:-}" ]]; then wait "$cleanup"; fi
           echo "key=${deps##*/}" >> "$GITHUB_OUTPUT"
           df -h / /nix
       - name: Reuse Nix application outputs
@@ -82,8 +88,6 @@ jobs:
           # One immutable snapshot per dependency graph and GitHub cache scope.
           # Nix validates application derivations on every source change.
           primary-key: strata-v3-${{ steps.deps.outputs.key }}
-          # Temporary migration fallback for the original PR benchmark cache.
-          restore-prefixes-first-match: strata-v2-
           save: ${{ env.BUILD_ISO != 'true' }}
           gc-max-store-size: 0
       - name: Rust tests, package checks and desktop self-test
