@@ -22,16 +22,31 @@ jobs:
   profiles:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [iso, matrix, desktop, other]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
       - run: scripts/verify.sh check-fast
-      - name: Evaluate ISO and check NixOS profiles
+        if: matrix.group == 'iso'
+      - name: Evaluate Origin ISO
+        if: matrix.group == 'iso'
+        run: nix eval --no-update-lock-file --raw .#origin-iso.drvPath
+      - name: Check NixOS profiles
+        if: matrix.group != 'iso'
+        env:
+          GROUP: ${{ matrix.group }}
         run: |
-          nix eval --no-update-lock-file --raw .#origin-iso.drvPath
-          profiles=$(nix eval --no-update-lock-file --json .#checks.x86_64-linux --apply builtins.attrNames | jq -er '.[] | select(. != "app")')
+          # Keep expensive evaluations separate; new checks default to other.
+          profiles=$(nix eval --no-update-lock-file --json .#checks.x86_64-linux --apply builtins.attrNames |
+            jq -er --arg group "$GROUP" '.[] | select(. != "app") |
+              select((if . == "matrix" then "matrix"
+                      elif . == "desktop" or . == "performance" then "desktop"
+                      else "other" end) == $group)')
           while read -r check; do
             echo "Checking $check"
             nix build --no-update-lock-file --no-link -L ".#checks.x86_64-linux.$check"
@@ -46,8 +61,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Free hosted runner space for Rust and SquashFS
-        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup
+      - name: Reclaim hosted runner space alongside Nix setup
+        run: |
+          nohup sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
+            </dev/null >"$RUNNER_TEMP/cleanup.log" 2>&1 &
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
         with:
           extra_nix_config: |
@@ -56,14 +73,18 @@ jobs:
       - name: Reuse Nix application outputs
         uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
         with:
-          primary-key: strata-v1-${{ hashFiles('flake.lock', 'Cargo.lock', 'Cargo.toml', 'crates/**', 'nix/packages.nix', 'modules/**', 'manifest*.json', 'checks/app.nix') }}
-          restore-prefixes-first-match: strata-v1-
-          save: ${{ github.event_name == 'push' && github.ref_type == 'branch' }}
+          primary-key: strata-v2-${{ hashFiles('flake.lock', 'Cargo.lock', 'Cargo.toml', 'crates/**', 'nix/packages.nix', 'modules/**', 'manifest*.json', 'checks/app.nix') }}
+          restore-prefixes-first-match: strata-v2-
+          save: ${{ env.BUILD_ISO != 'true' }}
           gc-max-store-size: 0
       - name: Rust tests, package checks and desktop self-test
-        run: scripts/verify.sh test-integration
+        run: |
+          nix build --no-update-lock-file -L --cores "$(nproc)" --max-jobs 2 \
+            --out-link "$RUNNER_TEMP/app-check" .#checks.x86_64-linux.app
       - name: Keep tested and production packages during garbage collection
         run: |
+          nix build --no-update-lock-file --out-link "$RUNNER_TEMP/desktop-deps" \
+            .#packages.x86_64-linux.strata-desktop.dependencies
           drv=$(nix eval --raw --no-update-lock-file .#checks.x86_64-linux.app.drvPath)
           nix-store -q --references "$drv" | grep -E -- '-strata-(desktop|priv-helper)-.*\.drv$' > "$RUNNER_TEMP/packages"
           while read -r pkg; do
