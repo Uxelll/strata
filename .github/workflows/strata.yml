@@ -82,6 +82,31 @@ jobs:
           if [[ -n "${cleanup:-}" ]]; then wait "$cleanup"; fi
           echo "key=${deps##*/}" >> "$GITHUB_OUTPUT"
           df -h / /nix
+      - name: Start disposable runner measurements
+        run: |
+          echo restore > "$RUNNER_TEMP/phase"
+          cat > "$RUNNER_TEMP/sample.py" <<'PY'
+          import pathlib, shutil, time
+          root = pathlib.Path(__file__).parent
+          while True:
+              phase = (root / 'phase').read_text().strip() or 'transition'
+              if phase == 'stop':
+                  break
+              mem = dict(line.split(':', 1) for line in pathlib.Path('/proc/meminfo').read_text().splitlines())
+              rss = 0
+              for stat in pathlib.Path('/proc').glob('[0-9]*/status'):
+                  try:
+                      for line in stat.read_text().splitlines():
+                          if line.startswith('VmRSS:'):
+                              rss += int(line.split()[1])
+                  except (OSError, UnicodeError):
+                      continue
+              print(time.time(), phase, shutil.disk_usage('/').free // 1048576,
+                    shutil.disk_usage('/nix').free // 1048576,
+                    int(mem['MemAvailable'].split()[0]) // 1024, rss // 1024, flush=True)
+              time.sleep(1)
+          PY
+          nohup python3 "$RUNNER_TEMP/sample.py" </dev/null >"$RUNNER_TEMP/samples" 2>"$RUNNER_TEMP/sample-errors" &
       - name: Reuse Nix application outputs
         uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
         with:
@@ -92,6 +117,7 @@ jobs:
           gc-max-store-size: 0
       - name: Rust tests, package checks and desktop self-test
         run: |
+          echo app > "$RUNNER_TEMP/phase"
           nix build --no-update-lock-file -L --cores "$(nproc)" --max-jobs 1 \
             --out-link "$RUNNER_TEMP/app-check" .#checks.x86_64-linux.app
       - name: Keep tested and production packages during garbage collection
@@ -106,9 +132,11 @@ jobs:
       - name: Build preloaded Origin ISO
         if: env.BUILD_ISO == 'true'
         run: |
+          echo gc > "$RUNNER_TEMP/phase"
           df -h / /nix
           nix store gc
           df -h / /nix
+          echo build > "$RUNNER_TEMP/phase"
           nix build --no-update-lock-file -L --max-jobs 1 --cores "$(nproc)" .#origin-iso
       - name: Split ISO and generate checksums
         if: env.BUILD_ISO == 'true'
@@ -118,9 +146,17 @@ jobs:
           cd image
           iso=(../result/iso/*.iso)
           test "${#iso[@]}" -eq 1
-          split -b 1900M -d "${iso[0]}" strata-origin.iso.part-
-          sha256sum "${iso[0]}" | awk '{print $1 "  strata-origin.iso"}' > SHA256SUMS
-          sha256sum strata-origin.iso.part-* >> SHA256SUMS
+          echo split > "$RUNNER_TEMP/phase"
+          time split -b 1900M -d "${iso[0]}" strata-origin.iso.part-
+          echo hash > "$RUNNER_TEMP/phase"
+          time sha256sum "${iso[0]}" | awk '{print $1 "  strata-origin.iso"}' > SHA256SUMS
+          for part in strata-origin.iso.part-*; do
+            echo "$part"
+            time sha256sum "$part" >> SHA256SUMS
+          done
+          ls -l
+          cat SHA256SUMS
+          echo upload > "$RUNNER_TEMP/phase"
       - name: Report disk headroom
         if: always()
         run: df -h / /nix
@@ -132,6 +168,23 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
+      - name: Summarize samples in MiB
+        if: always()
+        run: |
+          echo stop > "$RUNNER_TEMP/phase"
+          cat "$RUNNER_TEMP/sample-errors"
+          python3 - "$RUNNER_TEMP/samples" <<'PY'
+          import collections, sys
+          phases = collections.defaultdict(list)
+          for line in open(sys.argv[1]):
+              ts, phase, *values = line.split()
+              phases[phase].append(list(map(int, values)))
+          print('phase count start_root_free min_root_free min_nix_free min_mem_available max_sum_rss')
+          for name, rows in phases.items():
+              root, nix, mem, rss = zip(*rows)
+              print(name, len(rows), root[0], min(root), min(nix), min(mem), max(rss))
+          assert phases
+          PY
 
   release:
     if: github.event_name == 'push' && github.ref_type == 'tag'
