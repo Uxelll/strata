@@ -129,6 +129,19 @@
               inherit nixpkgs disko self;
               edition = "origin";
             })
+            {
+              # Seed the live store, never activate this example on the target.
+              # Avoid host-specific manifest.json and hardware-configuration.nix.
+              isoImage.storeContents = [
+                (strataLib.mkStrataSystem {
+                  system = defaultSystem;
+                  manifestFile = ./manifest.origin.json;
+                  strata.edition = "origin";
+                }).config.system.build.toplevel
+                nixpkgs.outPath
+                disko.outPath
+              ];
+            }
           ];
         };
 
