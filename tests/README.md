@@ -46,6 +46,31 @@ The launcher test needs `jq` and an unprivileged user. The VM test needs KVM.
 The package test compares Nix output paths, so it checks dependency tracking
 without compiling the modified fixtures.
 
+## End-to-end Origin installation
+
+Image-producing runs reconstruct the uploaded ISO, verify its SHA-256 checksums
+and test both plain and encrypted installs on separate KVM runners. Publishing
+waits for both. The tests use the same `exec-install` helper as the GUI; the
+isolated graphical suite covers navigation and toggles separately.
+
+To reproduce from the repository root on x86-64 Linux, use an unprivileged
+account with KVM, network access for Nix substitutes, and room for a disposable
+40 GiB sparse disk under `artifacts/`:
+
+```bash
+nix build .#origin-iso
+nix develop -c python3 tests/install-vm.py result/iso/*.iso plain
+nix develop -c python3 tests/install-vm.py result/iso/*.iso luks
+```
+
+The driver accepts only a regular ISO and a mode. It creates private UEFI
+variables and a new random disk identifier, then presents the guest script
+on a separate read-only disk. Never run `install-guest.sh` directly. After
+installation, the VM boots twice with the ISO removed. The test logs into a
+text console, checks storage and a default route, distinguishes transient
+from persistent state, and restores a deleted file from a read-only snapshot.
+It does not test a full generation rollback or access to a public website.
+
 ## Investigating failures
 
 Each verification target prints its private directory under `artifacts/`.

@@ -186,9 +186,39 @@ jobs:
           compression-level: 0
           retention-days: 1
 
+  installation:
+    if: inputs.build_iso || github.ref_type == 'tag'
+    needs: app
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [plain, luks]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: origin-iso
+          path: image
+      - name: Verify the exact release image before boot
+        working-directory: image
+        run: |
+          cat strata-origin.iso.part-* > strata-origin.iso
+          sha256sum -c SHA256SUMS
+          rm strata-origin.iso.part-*
+      - name: Install, cold boot twice and recover a file from a snapshot
+        run: |
+          pkgs=.#nixosConfigurations.strata-origin-iso.pkgs
+          nix shell --no-update-lock-file "$pkgs.qemu" "$pkgs.tesseract" "$pkgs.python3" \
+            -c python3 tests/install-vm.py image/strata-origin.iso "${{ matrix.mode }}"
+
   release:
     if: github.event_name == 'push' && github.ref_type == 'tag'
-    needs: [validation, profiles, reboot, app]
+    needs: [validation, profiles, reboot, app, installation]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
