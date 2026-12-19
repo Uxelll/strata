@@ -1,13 +1,21 @@
-//! Diagnostics & Maintenance (`diagnostics`).
+//! Diagnostics and maintenance (`diagnostics`).
 
 use super::design_system::{
-    badge, btn, btn_click, code_pill, empty_state, list_row, loading_state, metric_tile,
-    page_header, panel, section_header, split_two_col, BadgeTone, BtnVariant,
+    btn, btn_click, code_inline, row, row_icon, row_text, rows_card, section_title, segment,
+    segmented_bar, status_card, status_text, BadgeTone, BtnVariant,
 };
 use super::state::ConfirmAction;
 use super::StrataApp;
 use crate::state::{add_persist_path, PersistKind, PersistScope};
-use gpui::{div, prelude::*, px, AnyElement, Context, Window};
+use gpui::{div, prelude::*, px, AnyElement, Context, Div, Window};
+
+fn humanize_check_name(name: &str) -> String {
+    let mut out = name.replace('_', " ");
+    if let Some(first) = out.get_mut(0..1) {
+        first.make_ascii_uppercase();
+    }
+    out
+}
 
 impl StrataApp {
     pub(super) fn render_page_diagnostics(
@@ -21,11 +29,12 @@ impl StrataApp {
             .flex()
             .flex_row()
             .flex_wrap()
+            .items_center()
             .gap(px(8.0))
             .child(btn_click(
                 "dg-run",
-                "Health Check",
-                BtnVariant::Primary,
+                "Health check",
+                BtnVariant::Suggested,
                 self.diag.loading,
                 &t,
                 cx.listener(|this, _, _, cx| {
@@ -40,8 +49,8 @@ impl StrataApp {
             ))
             .child(btn_click(
                 "dg-strict",
-                "Strict Audit",
-                BtnVariant::Tonal,
+                "Strict audit",
+                BtnVariant::Regular,
                 self.diag.loading,
                 &t,
                 cx.listener(|this, _, _, cx| {
@@ -50,16 +59,16 @@ impl StrataApp {
             ))
             .child(btn_click(
                 "dg-fix",
-                "Auto-Remediate Drift",
+                "Auto-remediate drift",
                 BtnVariant::Danger,
                 self.diag.loading,
                 &t,
                 cx.listener(|this, _, _, cx| {
                     this.open_confirm(
-                        "Auto-Remediate Safe Drift",
-                        "Automatically repair safe drift (e.g. persist unpersisted folders & fix secret permissions)?",
+                        "Auto-remediate safe drift",
+                        "Automatically repair safe drift (for example, persist unpersisted folders and fix secret permissions)?",
                         None,
-                        "Run Auto-Remediation",
+                        "Run auto-remediation",
                         false,
                         ConfirmAction::AutoRemediateDrift,
                         cx,
@@ -68,114 +77,119 @@ impl StrataApp {
             ))
             .into_any_element();
 
-        let filter_bar = div()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .gap(px(6.0))
-            .children(
-                [
-                    ("all", "All"),
-                    ("issues", "Warnings & Failures"),
-                    ("ok", "Passed"),
-                    ("storage", "Storage & Store"),
-                    ("nix", "Nix"),
-                ]
-                .into_iter()
-                .map(|(fid, flbl)| {
-                    let active = self.diag.filter == fid;
-                    let target = fid.to_string();
-                    btn(
-                        format!("dg-flt-{}", fid),
-                        flbl,
-                        if active {
-                            BtnVariant::ChipActive
-                        } else {
-                            BtnVariant::ChipIdle
-                        },
-                        false,
-                        &t,
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.diag.filter = target.clone();
-                        cx.notify();
-                    }))
-                }),
-            )
-            .into_any_element();
-
-        let maint_btns = div()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .gap(px(6.0))
-            .child(
-                btn("dg-gc-jump", "Storage cleanup →", BtnVariant::Tonal, false, &t).on_click(
-                    cx.listener(|this, _, _, cx| {
-                        this.expanded_sections.insert("cleanup");
-                        this.switch_to_page("lifecycle", cx);
-                    }),
-                ),
-            )
-            .into_any_element();
-
         let Some(ref rep) = self.diag.report.clone() else {
             return div()
                 .w_full()
+                .min_w(px(0.0))
                 .flex()
                 .flex_col()
-                .gap(px(16.0))
-                .child(page_header(
-                    "Diagnostics",
-                    "Check system health and find files that could disappear after a restart.",
+                .gap(px(18.0))
+                .child(status_card(
+                    "health",
+                    BadgeTone::Info,
+                    "Check system health",
+                    "Run a health check to verify boot, storage, services, and configuration.",
                     Some(toolbar),
                     &t,
                 ))
-                .child(loading_state(
-                    "Running system health, Nix store, symlink, and profile consistency checks...",
-                    &t,
-                ))
+                .child(
+                    rows_card(
+                        &t,
+                        vec![row(&t)
+                            .child(row_icon("refresh", BadgeTone::Info, &t))
+                            .child(row_text(
+                                "Running checks…",
+                                "System health, Nix store, symlink, and profile consistency checks are in progress.",
+                                &t,
+                            ))],
+                    ),
+                )
                 .into_any_element();
         };
 
-        let summary_row = div()
-            .w_full()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .gap(px(12.0))
-            .child(metric_tile(
-                "PASSED",
-                rep.ok_count.to_string(),
-                "Subsystems verified",
+        let (hero_tone, hero_icon, hero_title, hero_body) = if rep.fail_count > 0 {
+            (
+                BadgeTone::Err,
+                "alert",
+                format!("{} issue{} need attention", rep.fail_count, if rep.fail_count == 1 { "" } else { "s" }),
+                format!(
+                    "{} checks passed · {} warnings · {} failures",
+                    rep.ok_count, rep.warn_count, rep.fail_count
+                ),
+            )
+        } else if rep.warn_count > 0 {
+            (
+                BadgeTone::Warn,
+                "alert",
+                "System health needs a little attention".into(),
+                format!(
+                    "{} checks passed · {} advisory warning{}",
+                    rep.ok_count,
+                    rep.warn_count,
+                    if rep.warn_count == 1 { "" } else { "s" }
+                ),
+            )
+        } else {
+            (
                 BadgeTone::Ok,
-                &t,
+                "check-circle",
+                "Your system looks healthy".into(),
+                format!("{} checks passed · No issues found", rep.ok_count),
+            )
+        };
+        let hero = status_card(
+            hero_icon,
+            hero_tone,
+            hero_title,
+            hero_body,
+            Some(toolbar),
+            &t,
+        );
+
+        let filter_bar = segmented_bar(&t)
+            .child(segment("dg-flt-all", "All", self.diag.filter == "all", &t).on_click(
+                cx.listener(|this, _, _, cx| {
+                    this.diag.filter = "all".into();
+                    cx.notify();
+                }),
             ))
-            .child(metric_tile(
-                "WARNINGS",
-                rep.warn_count.to_string(),
-                "Advisory drift or optional items",
-                if rep.warn_count > 0 {
-                    BadgeTone::Warn
-                } else {
-                    BadgeTone::Muted
-                },
-                &t,
-            ))
-            .child(metric_tile(
-                "FAILURES",
-                rep.fail_count.to_string(),
-                if rep.fail_count == 0 {
-                    "No blocking issues"
-                } else {
-                    "Requires remediation"
-                },
-                if rep.fail_count > 0 {
-                    BadgeTone::Err
-                } else {
-                    BadgeTone::Ok
-                },
-                &t,
+            .child(
+                segment(
+                    "dg-flt-issues",
+                    "Needs attention",
+                    self.diag.filter == "issues",
+                    &t,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.diag.filter = "issues".into();
+                    cx.notify();
+                })),
+            )
+            .child(
+                segment("dg-flt-ok", "Passed", self.diag.filter == "ok", &t).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.diag.filter = "ok".into();
+                        cx.notify();
+                    }),
+                ),
+            )
+            .child(
+                segment(
+                    "dg-flt-storage",
+                    "Storage & store",
+                    self.diag.filter == "storage",
+                    &t,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.diag.filter = "storage".into();
+                    cx.notify();
+                })),
+            )
+            .child(segment("dg-flt-nix", "Nix", self.diag.filter == "nix", &t).on_click(
+                cx.listener(|this, _, _, cx| {
+                    this.diag.filter = "nix".into();
+                    cx.notify();
+                }),
             ));
 
         let filtered_checks: Vec<_> = rep
@@ -190,198 +204,218 @@ impl StrataApp {
             })
             .collect();
 
-        let checks_body: AnyElement = if filtered_checks.is_empty() {
-            empty_state(
-                "No Checks Match Filter",
-                "Select 'All' above to view all subsystem check results.",
+        let checks_body: Div = if filtered_checks.is_empty() {
+            rows_card(
                 &t,
+                vec![row(&t)
+                    .child(row_icon("check-circle", BadgeTone::Muted, &t))
+                    .child(row_text(
+                        "No checks match this filter",
+                        "Choose “All” to view every subsystem result.",
+                        &t,
+                    ))],
             )
-            .into_any_element()
         } else {
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(6.0))
-                .children(filtered_checks.into_iter().map(|c| {
-                    list_row(&t).child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_row()
-                            .flex_wrap()
-                            .items_center()
-                            .gap(px(8.0))
-                            .child(badge(
-                                c.status.to_ascii_uppercase(),
-                                BadgeTone::from_status(c.status),
-                                &t,
-                            ))
-                            .child(code_pill(c.category, &t))
-                            .child(
-                                div()
-                                    .w(px(155.0))
-                                    .flex_shrink_0()
-                                    .text_size(px(12.0))
-                                    .font_weight(gpui::FontWeight::BOLD)
-                                    .text_color(t.fg)
-                                    .child(c.name.clone()),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w(px(200.0))
-                                    .text_size(px(12.0))
-                                    .text_color(t.fg_muted)
-                                    .child(c.detail.clone()),
-                            ),
-                    )
-                }))
-                .into_any_element()
+            let rows: Vec<Div> = filtered_checks
+                .into_iter()
+                .map(|c| {
+                    let tone = BadgeTone::from_status(c.status);
+                    row(&t)
+                        .child(row_icon(
+                            if tone == BadgeTone::Ok { "check-circle" } else { "alert" },
+                            tone,
+                            &t,
+                        ))
+                        .child(row_text(
+                            humanize_check_name(&c.name),
+                            format!("{} · {}", c.category, c.detail),
+                            &t,
+                        ))
+                        .child(status_text(
+                            if tone == BadgeTone::Ok { "check-circle" } else { "alert" },
+                            c.status,
+                            tone,
+                            &t,
+                        ))
+                })
+                .collect();
+            rows_card(&t, rows)
         };
-
-        let checks_panel = panel(&t)
-            .child(section_header(
+        let checks_section = div()
+            .w_full()
+            .min_w(px(0.0))
+            .flex()
+            .flex_col()
+            .child(section_title(
                 "System checks",
                 Some("Kernel, security, storage, and stateless runtime assertions"),
-                Some(filter_bar),
+                Some(filter_bar.into_any_element()),
                 &t,
             ))
             .child(checks_body);
 
-        let drift_body: AnyElement = if rep.unpersisted_home.is_empty() {
-            empty_state(
-                "No files at risk",
-                "All top-level $HOME directories and files are covered by declarative persistence.",
+        // Unpersisted home files.
+        let drift_body = if rep.unpersisted_home.is_empty() {
+            rows_card(
                 &t,
+                vec![row(&t)
+                    .child(row_icon("check-circle", BadgeTone::Ok, &t))
+                    .child(row_text(
+                        "No files at risk",
+                        "All top-level home directories and files are covered by declarative persistence.",
+                        &t,
+                    ))],
             )
-            .into_any_element()
         } else {
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(6.0))
-                .children(rep.unpersisted_home.iter().enumerate().map(|(idx, item)| {
+            let rows: Vec<Div> = rep
+                .unpersisted_home
+                .iter()
+                .enumerate()
+                .map(|(idx, item)| {
                     let fname = item.name.clone();
                     let kind = if item.is_dir {
                         PersistKind::Directory
                     } else {
                         PersistKind::File
                     };
-                    list_row(&t)
+                    row(&t)
+                        .child(row_icon("folder", BadgeTone::Warn, &t))
                         .child(
                             div()
                                 .flex_1()
                                 .min_w(px(180.0))
                                 .flex()
-                                .flex_row()
-                                .flex_wrap()
-                                .items_center()
-                                .gap(px(8.0))
-                                .child(code_pill(format!("~/{}", item.name), &t))
-                                .child(badge(
-                                    if item.is_dir {
-                                        "EPHEMERAL DIR"
-                                    } else {
-                                        "EPHEMERAL FILE"
-                                    },
-                                    BadgeTone::Warn,
-                                    &t,
-                                )),
+                                .flex_col()
+                                .gap(px(3.0))
+                                .child(code_inline(format!("~/{}", item.name), &t))
+                                .child(
+                                    div()
+                                        .text_size(px(12.0))
+                                        .text_color(t.fg_muted)
+                                        .child(if item.is_dir {
+                                            "Folder · currently reset on reboot"
+                                        } else {
+                                            "File · currently reset on reboot"
+                                        }),
+                                ),
                         )
                         .child(
                             btn(
                                 format!("dg-persist-{}", idx),
-                                "Persist",
-                                BtnVariant::Tonal,
+                                "Keep across restarts",
+                                BtnVariant::Regular,
                                 false,
                                 &t,
                             )
-                            .on_click(cx.listener(
-                                move |this, _, _, cx| {
-                                    let cfg = this.cfg.clone();
-                                    let f = fname.clone();
-                                    this.run_save(
-                                        None,
-                                        move || {
-                                            add_persist_path(&cfg, PersistScope::User, kind, &f)
-                                        },
-                                        cx,
-                                    );
-                                },
-                            )),
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                let cfg = this.cfg.clone();
+                                let f = fname.clone();
+                                this.run_save(
+                                    None,
+                                    move || add_persist_path(&cfg, PersistScope::User, kind, &f),
+                                    cx,
+                                );
+                            })),
                         )
-                }))
-                .into_any_element()
+                })
+                .collect();
+            rows_card(&t, rows)
         };
-
-        let drift_panel = panel(&t)
-            .child(section_header(
-                "Home files at risk",
-                Some("Top-level ~/ directories and files not yet declared in /persist (reset on reboot)"),
+        let drift_section = div()
+            .w_full()
+            .min_w(px(0.0))
+            .flex()
+            .flex_col()
+            .child(section_title(
+                "Files at risk in your home folder",
+                Some("Top-level items not yet covered by persistence are reset on reboot"),
                 None,
                 &t,
             ))
             .child(drift_body);
 
-        let sugg_body: AnyElement = if rep.suggestions.is_empty() {
-            empty_state("System Aligned", "No recommended remediation actions.", &t)
-                .into_any_element()
+        // Suggestions and cleanup link.
+        let suggestions_body = if rep.suggestions.is_empty() {
+            rows_card(
+                &t,
+                vec![row(&t)
+                    .child(row_icon("check-circle", BadgeTone::Ok, &t))
+                    .child(row_text(
+                        "System aligned",
+                        "No recommended remediation actions.",
+                        &t,
+                    ))],
+            )
         } else {
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(6.0))
-                .children(rep.suggestions.iter().map(|s| {
-                    list_row(&t).child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_row()
-                            .flex_wrap()
-                            .items_center()
-                            .gap(px(8.0))
-                            .child(badge("TIP", BadgeTone::Info, &t))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w(px(180.0))
-                                    .text_size(px(12.0))
-                                    .text_color(t.fg)
-                                    .child(s.clone()),
-                            ),
-                    )
-                }))
-                .into_any_element()
+            let rows: Vec<Div> = rep
+                .suggestions
+                .iter()
+                .map(|s| {
+                    row(&t)
+                        .items_start()
+                        .child(row_icon("info", BadgeTone::Info, &t))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .text_size(px(12.5))
+                                .line_height(px(18.0))
+                                .text_color(t.fg_secondary)
+                                .child(s.clone()),
+                        )
+                })
+                .collect();
+            rows_card(&t, rows)
         };
-
-        let sugg_panel = panel(&t)
-            .child(section_header(
+        let cleanup_btn = btn(
+            "dg-gc-jump",
+            "Open storage cleanup",
+            BtnVariant::Regular,
+            false,
+            &t,
+        )
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.expanded_sections.insert("cleanup");
+            this.switch_to_page("lifecycle", cx);
+        }))
+        .into_any_element();
+        let suggestions_section = div()
+            .w_full()
+            .min_w(px(0.0))
+            .flex()
+            .flex_col()
+            .child(section_title(
                 "Recommended actions",
                 Some("Start with the issues listed first."),
-                Some(maint_btns),
+                Some(cleanup_btn),
                 &t,
             ))
-            .child(sugg_body);
+            .child(suggestions_body);
 
         div()
             .w_full()
+            .min_w(px(0.0))
             .flex()
             .flex_col()
-            .gap(px(16.0))
-            .child(page_header(
-                "Diagnostics",
-                "Check system health and find files that could disappear after a restart.",
-                Some(toolbar),
-                &t,
-            ))
-            .child(summary_row)
+            .gap(px(20.0))
+            .child(hero)
             .when(self.diag.loading, |d| {
-                d.child(loading_state("Refreshing diagnostics report...", &t))
+                d.child(
+                    div()
+                        .w_full()
+                        .min_w(px(0.0))
+                        .px(px(14.0))
+                        .py(px(10.0))
+                        .rounded(px(10.0))
+                        .bg(t.accent_soft)
+                        .text_size(px(12.5))
+                        .text_color(t.fg_secondary)
+                        .child("Refreshing diagnostics report…"),
+                )
             })
-            .child(sugg_panel)
-            .child(split_two_col(checks_panel.into_any_element(), drift_panel.into_any_element()))
+            .child(suggestions_section)
+            .child(checks_section)
+            .child(drift_section)
             .into_any_element()
     }
 }

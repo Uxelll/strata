@@ -7,6 +7,7 @@
 
 mod actions;
 mod appstream;
+mod assets;
 mod design_system;
 mod modals;
 mod page_diagnostics;
@@ -31,9 +32,8 @@ use crate::lifecycle::{get_manifest_diff, get_system_status};
 use crate::packages::compute_package_sync_for_config;
 use crate::state::load_or_default_manifest;
 use crate::theme::{current_theme_id, get_theme, tokens_for_theme, DesignTokens};
-use crate::VERSION;
 
-use design_system::{badge, BadgeTone};
+use design_system::{icon, notice, BadgeTone};
 use gpui::{
     actions, div, prelude::*, px, size, AnyElement, App, Application, Bounds, Context, FocusHandle,
     Focusable, KeyBinding, Window, WindowBounds, WindowOptions,
@@ -60,8 +60,8 @@ pub struct StrataApp {
     pub active_theme_id: String,
     pub active_page: String,
     pub installer_mode: bool,
-    pub focused_mode: bool,
-    pub sidebar_visible: bool,
+    pub sidebar_open: bool,
+    pub menu_open: bool,
     expanded_sections: HashSet<&'static str>,
     pub console_visible: bool,
     pub console_expanded: bool,
@@ -71,6 +71,8 @@ pub struct StrataApp {
     pub worker_progress: Option<f32>,
     pub worker_detail: String,
     pub status_banner: Option<(bool, String)>,
+    pub toast: Option<String>,
+    toast_seq: u64,
     pub cached_shell: Option<ShellSnapshot>,
     pub dirty_pages: HashSet<String>,
     pub active_modal: Option<ModalState>,
@@ -99,7 +101,9 @@ pub fn run_app(
     installer_mode: bool,
     auto_close_ms: Option<u32>,
 ) -> i32 {
-    Application::new().run(move |cx: &mut App| {
+    Application::new()
+        .with_assets(assets::StrataAssets)
+        .run(move |cx: &mut App| {
         cx.bind_keys([
             KeyBinding::new("ctrl-k", OpenCommandPalette, None),
             KeyBinding::new("ctrl-j", ToggleConsole, None),
@@ -119,7 +123,7 @@ pub fn run_app(
         let title = if installer_mode {
             "Install StrataOS".to_string()
         } else {
-            format!("StrataOS Control Center ({})", VERSION)
+            "StrataOS Control Center".to_string()
         };
         let preferred = size(px(1200.0), px(760.0));
         // Wayland may deliver output dimensions only after the first window opens.
@@ -228,8 +232,8 @@ impl StrataApp {
             active_theme_id,
             active_page: initial_page.clone(),
             installer_mode,
-            focused_mode: true,
-            sidebar_visible: !installer_mode,
+            sidebar_open: false,
+            menu_open: false,
             expanded_sections: HashSet::new(),
             console_visible: false,
             console_expanded: false,
@@ -239,6 +243,8 @@ impl StrataApp {
             worker_progress: None,
             worker_detail: "Ready".into(),
             status_banner: None,
+            toast: None,
+            toast_seq: 0,
             cached_shell: None,
             dirty_pages: HashSet::new(),
             active_modal: None,
@@ -254,6 +260,7 @@ impl StrataApp {
             },
             diag: DiagnosticsState::default(),
             packages: PackagesState {
+                tab: 0,
                 add_input: {
                     let ent = mk_input(
                         "Package names, e.g. tmux, htop, kdePackages.okular",
@@ -568,12 +575,18 @@ impl StrataApp {
         if self.installer_mode {
             return;
         }
-        let target = if NAV_ITEMS.iter().any(|n| n.id == page_id) {
-            page_id.to_string()
+        let canonical = state::canonical_page_id(page_id);
+        let target = if NAV_ITEMS.iter().any(|n| n.id == canonical) {
+            canonical.to_string()
         } else {
             "overview".to_string()
         };
+        if target == "packages" {
+            self.packages.detail = None;
+        }
         self.active_page = target.clone();
+        self.sidebar_open = false;
+        self.menu_open = false;
         self.refresh_page_if_dirty(&target, cx);
         cx.notify();
     }
@@ -616,7 +629,27 @@ impl StrataApp {
             if ok { "OK" } else { "ERROR" },
             m.replace('\n', " ")
         ));
-        self.status_banner = Some((ok, m));
+        if ok {
+            self.status_banner = None;
+            self.toast = Some(m);
+            self.toast_seq = self.toast_seq.wrapping_add(1);
+            let seq = self.toast_seq;
+            cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(Duration::from_secs(4))
+                    .await;
+                let _ = this.update(cx, |app, cx| {
+                    if app.toast_seq == seq {
+                        app.toast = None;
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        } else {
+            self.toast = None;
+            self.status_banner = Some((false, m));
+        }
         cx.notify();
     }
 
@@ -643,31 +676,55 @@ impl StrataApp {
             .min_w_0()
             .flex()
             .flex_col()
-            .gap(px(12.0))
+            .rounded(px(12.0))
+            .bg(t.card_bg)
+            .border_1()
+            .border_color(t.border)
+            .overflow_hidden()
             .child(
                 div()
                     .id(id)
+                    .w_full()
+                    .min_w_0()
                     .flex()
+                    .flex_row()
                     .items_center()
                     .justify_between()
-                    .px(px(18.0))
-                    .py(px(14.0))
-                    .bg(t.panel_bg)
-                    .rounded(px(12.0))
-                    .border_1()
-                    .border_color(t.hairline)
+                    .gap(px(12.0))
+                    .px(px(14.0))
+                    .py(px(12.0))
                     .cursor_pointer()
-                    .hover(move |s| s.border_color(t.primary_border))
+                    .hover(move |s| s.bg(t.hover))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if !this.expanded_sections.remove(id) {
                             this.expanded_sections.insert(id);
                         }
                         cx.notify();
                     }))
-                    .child(div().text_size(px(14.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(label))
-                    .child(div().text_size(px(13.0)).text_color(t.primary).child(if open { "Hide −" } else { "Show +" })),
+                    .child(
+                        div()
+                            .text_size(px(13.5))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(t.fg)
+                            .child(label),
+                    )
+                    .child(icon(
+                        if open { "chevron-down" } else { "chevron-right" },
+                        15.0,
+                        t.fg_muted,
+                    )),
             )
-            .when(open, |d| d.child(content))
+            .when(open, |d| {
+                d.child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .border_t_1()
+                        .border_color(t.border)
+                        .p(px(12.0))
+                        .child(content),
+                )
+            })
             .into_any_element()
     }
 
@@ -689,68 +746,92 @@ impl StrataApp {
     }
 }
 
+impl StrataApp {
+    fn close_overlays(&mut self, cx: &mut Context<Self>) {
+        self.menu_open = false;
+        self.sidebar_open = false;
+        if self.console_visible {
+            self.console_visible = false;
+            cx.notify();
+            return;
+        }
+        self.close_active_modal(cx);
+    }
+}
+
 impl Render for StrataApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.tokens;
-        let status_strip =
-            self.status_banner.as_ref().map(|(ok, msg)| {
-                div()
-                    .w_full()
-                    .min_w_0()
-                    .flex_shrink_0()
-                    .px(px(16.0))
-                    .py(px(8.0))
-                    .bg(if *ok { t.ok_bg } else { t.err_bg })
-                    .border_b_1()
-                    .border_color(if *ok { t.ok_border } else { t.err_border })
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(10.0))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(8.0))
-                            .child(badge(
-                                if *ok { "OK" } else { "ERROR" },
-                                if *ok { BadgeTone::Ok } else { BadgeTone::Err },
-                                &t,
-                            ))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .text_size(px(12.0))
-                                    .line_height(px(17.0))
-                                    .text_color(t.fg)
-                                    .child(msg.clone()),
-                            ),
-                    )
-                    .child(design_system::icon_btn("status-dismiss", "✕", &t).on_click(
-                        cx.listener(|this, _, _, cx| {
+        let compact = window.viewport_size().width < px(920.0);
+        let header = self.render_headerbar(compact, cx);
+        let page_body = self.render_active_page(window, cx);
+
+        let error_banner = self.status_banner.as_ref().filter(|(ok, _)| !*ok).map(|(_, msg)| {
+            notice(
+                BadgeTone::Err,
+                "Something didn't work",
+                msg.clone(),
+                Some(
+                    div()
+                        .id("dismiss-error")
+                        .flex()
+                        .flex_shrink_0()
+                        .items_center()
+                        .justify_center()
+                        .size(px(26.0))
+                        .rounded(px(999.0))
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(t.hover))
+                        .on_click(cx.listener(|this, _, _, cx| {
                             this.status_banner = None;
                             cx.notify();
-                        }),
-                    ))
-            });
+                        }))
+                        .child(icon("x", 14.0, t.fg_muted))
+                        .into_any_element(),
+                ),
+                &t,
+            )
+        });
 
-        let compact = window.viewport_size().width < px(940.0);
-        let show_sidebar = self.sidebar_visible && !self.installer_mode && !compact;
-        let sub_nav = self.render_origin_subnav(cx);
+        let content_max = if self.installer_mode { 728.0 } else { 1000.0 };
         let scroll_id = if self.installer_mode {
-            format!("setup-step-{}", self.installer.current_step)
+            format!("installer-step-{}", self.installer.current_step)
         } else {
             format!("page-{}", self.active_page)
         };
-        let page_body = self.render_active_page(window, cx);
-        let modal = self.render_modal_overlay(cx);
+        let page_content = div()
+            .w_full()
+            .max_w(px(content_max))
+            .mx_auto()
+            .px(px(if compact { 20.0 } else { 32.0 }))
+            .py(px(if compact { 18.0 } else { 26.0 }))
+            .flex()
+            .flex_col()
+            .gap(px(18.0))
+            .when_some(error_banner, |d, banner| d.child(banner))
+            .child(page_body);
 
-        div()
+        let main_column = div()
+            .flex_1()
+            .min_w(px(0.0))
+            .min_h_0()
+            .h_full()
+            .flex()
+            .flex_col()
+            .bg(t.window_bg)
+            .child(header)
+            .child(
+                div()
+                    .id(gpui::SharedString::from(scroll_id))
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .w_full()
+                    .overflow_y_scroll()
+                    .child(page_content),
+            );
+
+        let mut root = div()
             .id("strata-root")
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(|this, _: &OpenCommandPalette, window, cx| {
@@ -767,69 +848,114 @@ impl Render for StrataApp {
                 this.set_status(true, "Page refreshed.", cx);
             }))
             .on_action(cx.listener(|this, _: &CloseOverlay, _, cx| {
-                this.close_active_modal(cx);
+                this.close_overlays(cx);
             }))
             .on_action(cx.listener(|_, _: &QuitApp, _, cx| {
                 cx.quit();
             }))
             .relative()
             .size_full()
-            .bg(t.bg)
+            .bg(t.window_bg)
             .text_color(t.fg)
             .font_family("Inter")
             .flex()
-            .flex_col()
-            .child(self.render_header(compact, cx))
-            .child(
+            .flex_row()
+            .overflow_hidden();
+
+        if !self.installer_mode && !compact {
+            root = root.child(self.render_sidebar(cx));
+        }
+        root = root.child(main_column);
+
+        if !self.installer_mode && compact && self.sidebar_open {
+            let sidebar = self.render_sidebar(cx);
+            root = root.child(
                 div()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .overflow_hidden()
+                    .absolute()
+                    .inset_0()
                     .flex()
                     .flex_row()
-                    .when(show_sidebar, |d| {
-                        d.child(self.render_sidebar(cx))
-                    })
+                    .child(sidebar)
                     .child(
                         div()
+                            .id("sidebar-backdrop")
                             .flex_1()
-                            .min_w_0()
-                            .min_h_0()
                             .h_full()
-                            .overflow_hidden()
+                            .bg(gpui::hsla(0.0, 0.0, 0.0, if t.is_light { 0.32 } else { 0.5 }))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.sidebar_open = false;
+                                cx.notify();
+                            })),
+                    ),
+            );
+        }
+
+        if self.menu_open && !self.installer_mode {
+            let menu = self.render_menu(cx);
+            root = root.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .child(
+                        div()
+                            .id("menu-backdrop")
+                            .absolute()
+                            .inset_0()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.menu_open = false;
+                                cx.notify();
+                            })),
+                    )
+                    .child(menu),
+            );
+        }
+
+        root = root.children(self.render_modal_overlay(cx));
+
+        if let Some(msg) = self.toast.clone() {
+            let success = t.success;
+            let border = t.border;
+            let popover = t.popover_bg;
+            root = root.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .items_end()
+                    .justify_center()
+                    .pb(px(22.0))
+                    .child(
+                        div()
+                            .id("strata-toast")
+                            .max_w(px(520.0))
                             .flex()
-                            .flex_col()
-                            .children(status_strip)
+                            .flex_row()
+                            .items_center()
+                            .gap(px(9.0))
+                            .px(px(15.0))
+                            .py(px(10.0))
+                            .rounded(px(999.0))
+                            .bg(popover)
+                            .border_1()
+                            .border_color(border)
+                            .shadow_lg()
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.toast = None;
+                                cx.notify();
+                            }))
+                            .child(icon("check-circle", 16.0, success))
                             .child(
                                 div()
-                                    .id(gpui::SharedString::from(scroll_id))
-                                    .flex_1()
-                                    .min_h_0()
-                                    .min_w_0()
-                                    .w_full()
-                                    .overflow_y_scroll()
-                                    .flex()
-                                    .flex_col()
-                                    .items_center()
-                                    .px(px(if compact { 16.0 } else { 32.0 }))
-                                    .py(px(if compact { 14.0 } else { 26.0 }))
-                                    .child(
-                                        div()
-                                            .w_full()
-                                            .max_w(px(1200.0))
-                                            .min_w_0()
-                                            .flex_shrink_0()
-                                            .flex()
-                                            .flex_col()
-                                            .gap(px(14.0))
-                                            .children(sub_nav)
-                                            .child(page_body),
-                                    ),
-                            )
-                            .when(self.console_visible, |d| d.child(self.render_console(cx))),
+                                    .text_size(px(12.5))
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(t.fg)
+                                    .child(msg),
+                            ),
                     ),
-            )
-            .children(modal)
+            );
+        }
+
+        root
     }
 }

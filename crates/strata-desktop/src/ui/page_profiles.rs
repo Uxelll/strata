@@ -1,8 +1,8 @@
-//! Profiles & Optional features (`profiles`).
+//! Usage profiles and optional features (`profiles`).
 
 use super::design_system::{
-    badge, btn, callout, code_pill, empty_state, list_row, metric_tile, page_header, panel,
-    panel_active, section_header, toggle_switch, BadgeTone, BtnVariant,
+    btn, icon, notice, row, row_text, rows_card, section_title, segment, segmented_bar,
+    status_badge, switch, BadgeTone, BtnVariant,
 };
 use super::state::{ConfirmAction, ModalState, PathTarget};
 use super::StrataApp;
@@ -13,7 +13,7 @@ use crate::state::{
     extract_setup_spec, list_features, list_profiles, load_or_default_manifest, profile_detail_for,
     set_feature, set_profile,
 };
-use gpui::{div, prelude::*, px, AnyElement, Context, Window};
+use gpui::{div, prelude::*, px, AnyElement, Context, Div, FontWeight, Window};
 use std::path::Path;
 
 impl StrataApp {
@@ -45,14 +45,15 @@ impl StrataApp {
                     .unwrap_or(false)
             });
 
-        let hdr_actions = div()
+        let toolbar = div()
             .flex()
             .flex_row()
             .flex_wrap()
+            .items_center()
             .gap(px(8.0))
             .child(
-                btn("pr-validate", "Validate Config", BtnVariant::Tonal, false, &t).on_click(
-                    cx.listener(|this, _, _, cx| {
+                btn("pr-validate", "Validate configuration", BtnVariant::Regular, false, &t)
+                    .on_click(cx.listener(|this, _, _, cx| {
                         let doc = load_or_default_manifest(&this.cfg);
                         let spec = extract_setup_spec(&doc);
                         let feat_list = list_features(&doc);
@@ -88,10 +89,16 @@ impl StrataApp {
                             pd.id,
                             super::page_installer::desktop_label(
                                 &spec.profile,
-                                doc.get_path(&["desktop", "environment"]).and_then(|v| v.as_str()).unwrap_or("plasma"),
+                                doc.get_path(&["desktop", "environment"])
+                                    .and_then(|v| v.as_str())
+                                    .unwrap_or("plasma"),
                             ),
                             pd.scheduler,
-                            if spec.perf_tuning { &spec.perf_scheduler } else { "disabled" },
+                            if spec.perf_tuning {
+                                &spec.perf_scheduler
+                            } else {
+                                "disabled"
+                            },
                             if schema_errs.is_empty() { "PASSED" } else { "FAILED" }
                         );
                         if !schema_errs.is_empty() {
@@ -110,7 +117,7 @@ impl StrataApp {
                         }
 
                         this.active_modal = Some(ModalState::Info {
-                            title: "Profile & Feature Configuration Validation".into(),
+                            title: "Profile and feature validation".into(),
                             subtitle: format!(
                                 "Profile '{}' · {} schema error(s) · {} advisory(s)",
                                 spec.profile,
@@ -120,11 +127,10 @@ impl StrataApp {
                             body,
                         });
                         cx.notify();
-                    }),
-                ),
+                    })),
             )
             .child(
-                btn("pr-import", "Import Preset...", BtnVariant::Secondary, false, &t).on_click(
+                btn("pr-import", "Import preset…", BtnVariant::Flat, false, &t).on_click(
                     cx.listener(|this, _, _, cx| {
                         this.prompt_open_path(
                             "Import Profile & Feature Preset (.json)",
@@ -135,7 +141,7 @@ impl StrataApp {
                 ),
             )
             .child(
-                btn("pr-export", "Export Preset...", BtnVariant::Secondary, false, &t).on_click(
+                btn("pr-export", "Export preset…", BtnVariant::Flat, false, &t).on_click(
                     cx.listener(|this, _, _, cx| {
                         this.prompt_save_path(
                             "Export Profile & Feature Preset (.json)",
@@ -147,13 +153,13 @@ impl StrataApp {
                 ),
             )
             .child(
-                btn("pr-reset", "Reset Overrides", BtnVariant::Danger, false, &t).on_click(
+                btn("pr-reset", "Reset overrides…", BtnVariant::Flat, false, &t).on_click(
                     cx.listener(|this, _, _, cx| {
                         this.open_confirm(
-                            "Reset Feature Overrides",
-                            "Reset all 9 subsystem features to the defaults for the currently active profile?",
+                            "Reset feature overrides",
+                            "Reset all features to the defaults for the currently active profile?",
                             None,
-                            "Reset Overrides",
+                            "Reset overrides",
                             true,
                             ConfirmAction::ResetFeatureOverrides,
                             cx,
@@ -163,7 +169,7 @@ impl StrataApp {
             )
             .when(rebuild_needed, |d| {
                 d.child(
-                    btn("pr-rebuild", "Rebuild & Switch →", BtnVariant::Primary, false, &t)
+                    btn("pr-rebuild", "Review updates", BtnVariant::Suggested, false, &t)
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.switch_to_page("lifecycle", cx);
                         })),
@@ -171,85 +177,16 @@ impl StrataApp {
             })
             .into_any_element();
 
-        // Summary Row
-        let enabled_n = feat_list.iter().filter(|f| f.enabled).count();
-        let override_n = feat_list.iter().filter(|f| f.is_override).count();
-        let eff_sched = if !spec.perf_tuning {
-            "none (EEVDF)".to_string()
-        } else if spec.perf_scheduler == "auto" {
-            active_prof.scheduler.to_string()
-        } else {
-            spec.perf_scheduler.clone()
-        };
-
-        let summary_row = div()
-            .w_full()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .gap(px(12.0))
-            .child(metric_tile(
-                "ACTIVE PROFILE",
-                active_prof.title,
-                format!("Power: {}", active_prof.power_policy),
-                BadgeTone::Ok,
-                &t,
-            ))
-            .child(metric_tile(
-                "SCHEDULER",
-                eff_sched,
-                if spec.perf_tuning {
-                    "Tuning active"
-                } else {
-                    "Tuning disabled"
-                },
-                BadgeTone::Info,
-                &t,
-            ))
-            .child(metric_tile(
-                "DESKTOP STACK",
-                super::page_installer::desktop_label(
-                    &spec.profile,
-                    doc.get_path(&["desktop", "environment"])
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("plasma"),
-                ),
-                if active_prof.desktop_enabled {
-                    "Wayland + PipeWire"
-                } else {
-                    "Server footprint"
-                },
-                BadgeTone::Muted,
-                &t,
-            ))
-            .child(metric_tile(
-                "FEATURES",
-                format!("{}/{}", enabled_n, feat_list.len()),
-                if override_n > 0 {
-                    format!("{} custom override(s)", override_n)
-                } else {
-                    "Matches profile defaults".into()
-                },
-                if override_n > 0 {
-                    BadgeTone::Info
-                } else {
-                    BadgeTone::Ok
-                },
-                &t,
-            ));
-
-        // Diagnostics Advisories
+        // Advisory notices.
         let mut advisories: Vec<String> = Vec::new();
         if self.profiles.has_battery && spec.profile == "desktop" {
             advisories.push(
-                "Battery hardware detected while using 'desktop' profile — switch to 'laptop' for adaptive AC/battery power & scx_lavd."
-                    .into(),
+                "Battery hardware detected while using the desktop profile — laptop provides adaptive power management.".into(),
             );
         }
         if spec.profile == "server" && feat_list.iter().any(|f| f.name == "gaming" && f.enabled) {
             advisories.push(
-                "Feature 'gaming' is enabled on the headless 'server' profile (Steam/Gamescope require desktop graphical support)."
-                    .into(),
+                "Gaming is enabled on the headless server profile. Desktop features are not available there.".into(),
             );
         }
         if feat_list
@@ -258,125 +195,117 @@ impl StrataApp {
             && !self.profiles.has_kvm
         {
             advisories.push(
-                "Feature 'virtualization' is enabled, but /dev/kvm is not currently present on this host."
-                    .into(),
+                "Virtualization is enabled, but /dev/kvm is not currently present on this host.".into(),
             );
         }
 
-        // Role Profiles Grid
-        let prof_panel = panel(&t)
-            .child(section_header(
-                "Choose a profile",
-                Some("Each profile sets defaults for power, performance and storage."),
-                None,
-                &t,
-            ))
-            .child(
-                div()
-                    .w_full()
-                    .flex()
-                    .flex_row()
-                    .flex_wrap()
-                    .gap(px(10.0))
-                    .children(prof_list.into_iter().map(|p| {
-                        let pid = p.id;
-                        let card = if p.active {
-                            panel_active(&t)
-                        } else {
-                            panel(&t).bg(t.inset_bg)
-                        };
-                        card.flex_1()
-                            .min_w(px(290.0))
-                            .child(
-                                div()
-                                    .w_full()
-                                    .min_w_0()
-                                    .flex()
-                                    .flex_row()
-                                    .flex_wrap()
-                                    .items_center()
-                                    .justify_between()
-                                    .gap(px(8.0))
-                                    .child(
-                                        div()
-                                            .text_size(px(13.5))
-                                            .font_weight(gpui::FontWeight::BOLD)
-                                            .text_color(t.fg)
-                                            .child(p.title),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .flex_row()
-                                            .flex_wrap()
-                                            .gap(px(6.0))
-                                            .child(code_pill(p.scheduler, &t))
-                                            .when(p.active, |d| {
-                                                d.child(badge("ACTIVE", BadgeTone::Ok, &t))
-                                            }),
-                                    ),
-                            )
-                            .child(div().w_full().min_w_0().text_size(px(12.0)).line_height(px(17.0)).text_color(t.fg_muted).child(p.summary))
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_row()
-                                    .flex_wrap()
-                                    .gap(px(5.0))
-                                    .child(code_pill(
-                                        if p.desktop_enabled { "Desktop UI" } else { "Headless" },
-                                        &t,
-                                    ))
-                                    .child(code_pill(format!("power: {}", p.power_policy), &t))
-                                    .child(code_pill(format!("audio: {}", p.default_audio), &t))
-                                    .child(code_pill(
-                                        format!("persist: {}", p.recommended_persistence),
-                                        &t,
-                                    )),
-                            )
-                            .when(!p.active, |d| {
-                                d.child(
-                                    div()
-                                        .w_full()
-                                        .flex()
-                                        .flex_row()
-                                        .justify_end()
-                                        .gap(px(8.0))
-                                        .child(
-                                            btn(
-                                                format!("pr-sel-{}", pid),
-                                                "Select",
-                                                BtnVariant::Tonal,
-                                                false,
-                                                &t,
-                                            )
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                if pid == "server" {
-                                                    this.open_confirm(
-                                                        "Switch to Headless Server Profile",
-                                                        "Switching to 'server' disables desktop packages and display manager on next rebuild. Continue?",
-                                                        None,
-                                                        "Switch to Server",
-                                                        true,
-                                                        ConfirmAction::SwitchToServerProfile,
-                                                        cx,
-                                                    );
-                                                } else {
-                                                    let cfg = this.cfg.clone();
-                                                    this.run_save(
-                                                        None,
-                                                        move || set_profile(&cfg, pid),
-                                                        cx,
-                                                    );
-                                                }
-                                            })),
-                                        ),
-                                )
-                            })
-                    })),
-            );
+        // Profile choices.
+        let mut profile_cards: Vec<AnyElement> = Vec::new();
+        for p in prof_list {
+            let pid = p.id;
+            let selected = p.active;
+            let fg_muted = t.fg_muted;
+            let mut card = div()
+                .flex_1()
+                .min_w(px(280.0))
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .min_h(px(176.0))
+                .p(px(13.0))
+                .rounded(px(12.0))
+                .bg(if selected { t.accent_softer } else { t.card_bg })
+                .border_1()
+                .border_color(if selected { t.accent } else { t.border })
+                .child(
+                    div()
+                        .w_full()
+                        .min_w(px(0.0))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(
+                            div()
+                                .size(px(18.0))
+                                .flex()
+                                .flex_shrink_0()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(999.0))
+                                .bg(if selected { t.accent } else { t.view_bg })
+                                .border_1()
+                                .border_color(if selected { t.accent } else { t.border_strong })
+                                .when(selected, |d| {
+                                    d.child(div().size(px(6.0)).rounded(px(999.0)).bg(t.accent_fg))
+                                }),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .text_size(px(13.5))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(t.fg)
+                                .child(p.title),
+                        )
+                        .when(selected, |d| {
+                            d.child(status_badge("Active", BadgeTone::Ok, &t))
+                        }),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .min_w(px(0.0))
+                        .text_size(px(12.0))
+                        .line_height(px(17.0))
+                        .text_color(fg_muted)
+                        .child(p.summary),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.0))
+                        .text_color(fg_muted)
+                        .child(format!(
+                            "{} · power: {} · audio: {} · persistence: {}",
+                            p.scheduler,
+                            p.power_policy,
+                            p.default_audio,
+                            p.recommended_persistence
+                        )),
+                );
+            if !p.active {
+                card = card.child(
+                    div().w_full().flex().justify_end().child(
+                        btn(
+                            format!("pr-sel-{}", pid),
+                            "Use this profile",
+                            BtnVariant::Regular,
+                            false,
+                            &t,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if pid == "server" {
+                                this.open_confirm(
+                                    "Switch to headless server profile?",
+                                    "Switching to server disables desktop packages and the display manager on the next rebuild.",
+                                    None,
+                                    "Switch to server",
+                                    true,
+                                    ConfirmAction::SwitchToServerProfile,
+                                    cx,
+                                );
+                            } else {
+                                let cfg = this.cfg.clone();
+                                this.run_save(None, move || set_profile(&cfg, pid), cx);
+                            }
+                        })),
+                    ),
+                );
+            }
+            profile_cards.push(card.into_any_element());
+        }
 
-        // Optional features Filter + List
+        // Feature filters/search.
         let q = self
             .profiles
             .feature_search
@@ -384,44 +313,56 @@ impl StrataApp {
             .text()
             .trim()
             .to_ascii_lowercase();
-        let filter_chips = div().flex().flex_row().flex_wrap().gap(px(6.0)).children(
-            [
-                ("all", "All"),
-                ("enabled", "Enabled"),
-                ("overrides", "Overrides"),
-                ("Desktop & Media", "Desktop & Media"),
-                ("Dev & Compute", "Dev & Compute"),
-                ("Hardware & Peripherals", "Hardware"),
-            ]
-            .into_iter()
-            .map(|(fid, flbl)| {
-                let count = match fid {
-                    "enabled" => feat_list.iter().filter(|f| f.enabled).count(),
-                    "overrides" => feat_list.iter().filter(|f| f.is_override).count(),
-                    "Desktop & Media" | "Dev & Compute" | "Hardware & Peripherals" => {
-                        feat_list.iter().filter(|f| f.category == fid).count()
-                    }
-                    _ => feat_list.len(),
-                };
+        let filter_bar = {
+            let mut bar = segmented_bar(&t);
+            for (fid, flbl, count) in [
+                ("all", "All", feat_list.len()),
+                (
+                    "enabled",
+                    "Enabled",
+                    feat_list.iter().filter(|f| f.enabled).count(),
+                ),
+                (
+                    "overrides",
+                    "Overrides",
+                    feat_list.iter().filter(|f| f.is_override).count(),
+                ),
+                (
+                    "Desktop & Media",
+                    "Desktop & media",
+                    feat_list.iter().filter(|f| f.category == "Desktop & Media").count(),
+                ),
+                (
+                    "Dev & Compute",
+                    "Dev & compute",
+                    feat_list.iter().filter(|f| f.category == "Dev & Compute").count(),
+                ),
+                (
+                    "Hardware & Peripherals",
+                    "Hardware",
+                    feat_list
+                        .iter()
+                        .filter(|f| f.category == "Hardware & Peripherals")
+                        .count(),
+                ),
+            ] {
                 let active = self.profiles.feature_filter == fid;
-                let tgt = fid.to_string();
-                btn(
-                    format!("pr-fflt-{}", fid),
-                    format!("{} ({})", flbl, count),
-                    if active {
-                        BtnVariant::ChipActive
-                    } else {
-                        BtnVariant::ChipIdle
-                    },
-                    false,
-                    &t,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.profiles.feature_filter = tgt.clone();
-                    cx.notify();
-                }))
-            }),
-        );
+                let target = fid.to_string();
+                bar = bar.child(
+                    segment(
+                        format!("pr-fflt-{}", fid),
+                        format!("{} {}", flbl, count),
+                        active,
+                        &t,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.profiles.feature_filter = target.clone();
+                        cx.notify();
+                    })),
+                );
+            }
+            bar
+        };
 
         let visible_feats: Vec<_> = feat_list
             .into_iter()
@@ -451,91 +392,96 @@ impl StrataApp {
             })
             .collect();
 
-        let feat_body: AnyElement = if visible_feats.is_empty() {
-            empty_state(
-                "No Matching Optional features",
-                "Clear the search filter or choose 'All' above.",
-                &t,
-            )
-            .into_any_element()
+        let mut feat_rows: Vec<Div> = Vec::new();
+        if visible_feats.is_empty() {
+            feat_rows.push(
+                row(&t)
+                    .child(icon("search", 16.0, t.fg_muted))
+                    .child(row_text(
+                        "No matching features",
+                        "Clear the search field or choose “All” above.",
+                        &t,
+                    )),
+            );
         } else {
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(8.0))
-                .children(visible_feats.into_iter().map(|f| {
-                    let fname = f.name;
-                    let cur_en = f.enabled;
-                    let mut impacts = Vec::new();
-                    if !f.packages.is_empty() {
-                        impacts.push(format!("pkgs: {}", f.packages.join(", ")));
-                    }
-                    if !f.services.is_empty() {
-                        impacts.push(format!("svcs: {}", f.services.join(", ")));
-                    }
-                    if !f.persisted_paths.is_empty() {
-                        impacts.push(format!("persist: {}", f.persisted_paths.join(", ")));
-                    }
-                    list_row(&t)
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w(px(220.0))
-                                .flex()
-                                .flex_col()
-                                .gap(px(4.0))
-                                .child(
-                                    div()
-                                        .w_full()
-                                        .min_w_0()
-                                        .flex()
-                                        .flex_row()
-                                        .flex_wrap()
-                                        .items_center()
-                                        .gap(px(6.0))
-                                        .child(
-                                            div()
-                                                .text_size(px(13.0))
-                                                .font_weight(gpui::FontWeight::BOLD)
-                                                .text_color(t.fg)
-                                                .child(f.name),
-                                        )
-                                        .child(code_pill(f.category, &t))
-                                        .when(f.is_override, |d| {
-                                            d.child(badge("OVERRIDE", BadgeTone::Info, &t))
-                                        })
-                                        .when(!f.is_override && f.default_enabled, |d| {
-                                            d.child(badge("DEFAULT ON", BadgeTone::Ok, &t))
-                                        })
-                                        .when(
-                                            f.requires_desktop && !active_prof.desktop_enabled,
-                                            |d| {
-                                                d.child(badge("NEEDS DESKTOP", BadgeTone::Warn, &t))
-                                            },
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .w_full()
-                                        .min_w_0()
-                                        .text_size(px(12.0))
-                                        .line_height(px(17.0))
-                                        .text_color(t.fg_muted)
-                                        .child(f.description),
-                                )
-                                .when(!impacts.is_empty(), |d| {
-                                    d.child(
-                                        div()
-                                            .w_full()
-                                            .min_w_0()
-                                            .font_family("JetBrains Mono")
-                                            .text_size(px(11.0))
-                                            .text_color(t.fg_muted)
-                                            .child(impacts.join(" · ")),
-                                    )
-                                }),
-                        )
-                        .child(toggle_switch(
+            for f in visible_feats {
+                let fname = f.name;
+                let cur_en = f.enabled;
+                let mut impacts = Vec::new();
+                if !f.packages.is_empty() {
+                    impacts.push(format!("packages: {}", f.packages.join(", ")));
+                }
+                if !f.services.is_empty() {
+                    impacts.push(format!("services: {}", f.services.join(", ")));
+                }
+                if !f.persisted_paths.is_empty() {
+                    impacts.push(format!("kept: {}", f.persisted_paths.join(", ")));
+                }
+                let mut tags = div().flex().flex_row().flex_wrap().items_center().gap(px(6.0));
+                tags = tags.child(
+                    div()
+                        .px(px(6.0))
+                        .py(px(1.0))
+                        .rounded(px(5.0))
+                        .bg(t.card_alt_bg)
+                        .text_size(px(10.5))
+                        .text_color(t.fg_muted)
+                        .child(f.category),
+                );
+                if f.is_override {
+                    tags = tags.child(status_badge("Override", BadgeTone::Info, &t));
+                }
+                if f.requires_desktop && !active_prof.desktop_enabled {
+                    tags = tags.child(status_badge("Needs desktop", BadgeTone::Warn, &t));
+                }
+                let mut text = div()
+                    .flex_1()
+                    .min_w(px(220.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(3.0))
+                    .child(
+                        div()
+                            .w_full()
+                            .min_w(px(0.0))
+                            .flex()
+                            .flex_row()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(px(7.0))
+                            .child(
+                                div()
+                                    .text_size(px(13.5))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(t.fg)
+                                    .child(f.name),
+                            )
+                            .child(tags),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .min_w(px(0.0))
+                            .text_size(px(12.0))
+                            .line_height(px(17.0))
+                            .text_color(t.fg_muted)
+                            .child(f.description),
+                    );
+                if !impacts.is_empty() {
+                    text = text.child(
+                        div()
+                            .w_full()
+                            .min_w(px(0.0))
+                            .font_family("JetBrains Mono")
+                            .text_size(px(10.5))
+                            .text_color(t.fg_muted)
+                            .child(impacts.join(" · ")),
+                    );
+                }
+                feat_rows.push(
+                    row(&t)
+                        .child(text)
+                        .child(switch(
                             format!("pr-fsw-{}", fname),
                             f.enabled,
                             &t,
@@ -543,43 +489,53 @@ impl StrataApp {
                                 let cfg = this.cfg.clone();
                                 this.run_save(None, move || set_feature(&cfg, fname, !cur_en), cx);
                             }),
-                        ))
-                }))
-                .into_any_element()
-        };
-
-        let feat_panel = panel(&t)
-            .child(section_header(
-                "Optional features",
-                Some("Check what each feature needs before turning it on."),
-                Some(
-                    div()
-                        .w(px(230.0))
-                        .child(self.profiles.feature_search.clone())
-                        .into_any_element(),
-                ),
-                &t,
-            ))
-            .child(filter_chips)
-            .child(feat_body);
+                        )),
+                );
+            }
+        }
 
         div()
             .w_full()
+            .min_w(px(0.0))
             .flex()
             .flex_col()
-            .gap(px(16.0))
-            .child(page_header(
-                "Profiles & features",
-                "Choose how you use this computer, then adjust individual features.",
-                Some(hdr_actions),
-                &t,
-            ))
-            .child(summary_row)
+            .gap(px(20.0))
+            .child(
+                section_title(
+                    "How do you use this computer?",
+                    Some("Each profile sets defaults for power, performance, desktop, and persistence"),
+                    Some(toolbar),
+                    &t,
+                ),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .items_start()
+                    .gap(px(10.0))
+                    .children(profile_cards),
+            )
             .children(advisories.into_iter().map(|adv| {
-                callout(BadgeTone::Warn, "Before you change profiles", adv, None, &t)
+                notice(BadgeTone::Warn, "Before you change profiles", adv, None, &t)
             }))
-            .child(prof_panel)
-            .child(feat_panel)
+            .child(
+                section_title(
+                    "Features",
+                    Some("Turn capabilities on or off. Changes are saved as overrides on top of the active profile."),
+                    Some(
+                        div()
+                            .w(px(240.0))
+                            .child(self.profiles.feature_search.clone())
+                            .into_any_element(),
+                    ),
+                    &t,
+                ),
+            )
+            .child(filter_bar)
+            .child(rows_card(&t, feat_rows))
             .into_any_element()
     }
 }

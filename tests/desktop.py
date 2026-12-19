@@ -31,9 +31,14 @@ def launch(**env):
             app.wait()
 
 
-def capture(window, name, expected, *, light=False, size="1200x760"):
-    """Wait for a meaningful render, retaining the last frame on failure."""
+def capture(window, name, expected, *, light=False, size="1200x760", crop=None):
+    """Wait for a meaningful render, retaining the last frame on failure.
+
+    A crop limits OCR to a region of interest (for example, a centered modal
+    dialog) while still retaining the complete screenshot for inspection.
+    """
     path = f"/shots/{name}.png"
+    ocr_path = f"/shots/{name}-ocr.png" if crop else path
     deadline = time.monotonic() + 18
     while True:
         time.sleep(0.45)
@@ -41,7 +46,9 @@ def capture(window, name, expected, *, light=False, size="1200x760"):
         geometry, brightness = run(
             "magick", path, "-colorspace", "gray", "-format", "%wx%h %[fx:mean]", "info:"
         ).split()
-        text = " ".join(run("tesseract", path, "stdout", "--psm", "11", "quiet").lower().split())
+        if crop:
+            run("magick", path, "-crop", crop, "+repage", ocr_path)
+        text = " ".join(run("tesseract", ocr_path, "stdout", "--psm", "11", "quiet").lower().split())
         brightness_ok = float(brightness) > 0.65 if light else float(brightness) < 0.4
         if expected in text and geometry == size and brightness_ok:
             print(f"{name}: {geometry}, mean {brightness}, found {expected!r}", flush=True)
@@ -66,20 +73,24 @@ def main():
     with launch() as window:
         capture(window, "overview", "first build")
         search("zzzzzz")
-        capture(window, "empty-search", "no matches")
+        capture(window, "empty-search", "no matches", crop="620x340+290+70")
         x("key", "Escape")
         for page, heading in [
-            ("lifecycle", "rollback"), ("diagnostics", "system health"),
-            ("packages", "search for software"), ("persistence", "survives"),
-            ("profiles", "choose how you use"), ("security", "accounts"),
-            ("snapshots", "read-only"), ("settings", "set up this computer"),
-            ("themes", "choose a palette"),
+            ("lifecycle", "generations"), ("diagnostics", "system health"),
+            ("packages", "installed apps"), ("persistence", "survives"),
+            ("profiles", "how do you use"), ("security", "device protection"),
+            ("snapshots", "read-only"), ("settings", "advanced settings"),
+            ("themes", "signature themes"),
         ]:
             search(page)
             x("key", "Return")
             capture(window, page, heading)
-        # The second signature card's local Apply now button at 1200x760.
-        x("mousemove", "--window", window, "945", "724", "click", "1")
+        # The second signature card selects Origin Linen and previews it live.
+        x("mousemove", "--window", window, "950", "390", "click", "1")
+        time.sleep(0.5)
+        capture(window, "light", "origin linen", light=True)
+        # Persist the preview from the page's action row.
+        x("mousemove", "--window", window, "1115", "196", "click", "1")
         theme = Path.home() / ".config/strata/current-theme"
         for _ in range(50):
             if theme.exists() and theme.read_text().strip() == "origin-linen":
@@ -87,12 +98,11 @@ def main():
             time.sleep(0.1)
         else:
             raise RuntimeError("Applying Linen did not save the local theme")
-        capture(window, "light", "choose a palette", light=True)
 
     with launch(STRATA_PAGE="themes") as window:
-        capture(window, "reloaded", "origin linen", light=True)
+        capture(window, "reloaded", "signature themes", light=True)
         x("windowsize", "--sync", window, "900", "640")
-        capture(window, "compact", "choose a palette", light=True, size="900x640")
+        capture(window, "compact", "signature themes", light=True, size="900x640")
 
     with launch(STRATA_INSTALLER_MODE="1") as window:
         capture(window, "installer", "no available drive", light=True)

@@ -103,8 +103,19 @@ let
     (lib.hasInfix "gtk-cursor-theme-name=breeze_cursors" deskCfg.environment.etc."xdg/gtk-3.0/settings.ini".text)
     (lib.hasInfix "gtk-cursor-theme-name=Adwaita" gnomeCfg.environment.etc."xdg/gtk-3.0/settings.ini".text)
     (lib.hasInfix "gtk-icon-theme-name=Adwaita" gnomeCfg.environment.etc."xdg/gtk-3.0/settings.ini".text)
+    (lib.hasInfix "gtk-font-name=Adwaita Sans, 11" gnomeCfg.environment.etc."xdg/gtk-3.0/settings.ini".text)
+    (lib.hasInfix "accent_bg_color" gnomeCfg.environment.etc."xdg/gtk-4.0/gtk.css".text)
+    (!lib.hasInfix "window_bg_color" gnomeCfg.environment.etc."xdg/gtk-4.0/gtk.css".text)
+    (lib.hasInfix "accent_bg_color" gnomeCfg.systemd.user.services.strata-user-seeds.script
+      || lib.hasInfix "gnome-gtk.css" gnomeCfg.systemd.user.services.strata-user-seeds.script)
     (lib.any
       (db: (db.settings."org/gnome/desktop/interface".cursor-theme or null) == "Adwaita")
+      gnomeCfg.programs.dconf.profiles.user.databases)
+    (lib.any
+      (db: (db.settings."org/gnome/desktop/interface".font-name or null) == "Adwaita Sans 11")
+      gnomeCfg.programs.dconf.profiles.user.databases)
+    (lib.any
+      (db: (db.settings."org/gnome/desktop/interface".accent-color or null) != null)
       gnomeCfg.programs.dconf.profiles.user.databases)
 
     # 3b. Kitty ships batteries-included defaults that follow the motion profile.

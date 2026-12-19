@@ -1,17 +1,175 @@
-//! Modal Dialog Overlays: Confirm, Info, Closure Diff Preview, Command Palette & Path Prompt.
+//! GNOME-style dialogs: alert confirmations, information sheets, closure
+//! previews, file-path prompts, search/command palette, and the Activity sheet.
 
 use crate::lifecycle::{activate_closure, cancel_closure_preview};
 use gpui::{div, prelude::*, px, AnyElement, Context, MouseButton};
 use std::path::PathBuf;
 
-use super::design_system::{self, badge, btn, empty_state, modal_shell, BadgeTone, BtnVariant};
-use super::state::ModalState;
+use super::design_system::{
+    btn, icon, modal_shell, progress_bar, status_badge, BadgeTone, BtnVariant,
+};
+use super::state::{nav_item_for, ModalState};
 use super::StrataApp;
 
 impl StrataApp {
+    fn render_activity_dialog(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let t = self.tokens;
+        let running = self.worker_busy;
+        let title = if running {
+            self.worker_title.clone()
+        } else {
+            "No operations running".into()
+        };
+        let detail = if running {
+            self.worker_detail.clone()
+        } else {
+            "Background tasks and their log output will appear here.".into()
+        };
+        let tail: Vec<String> = self
+            .console_lines
+            .iter()
+            .skip(self.console_lines.len().saturating_sub(120))
+            .cloned()
+            .collect();
+        let log = if tail.is_empty() {
+            "No activity has been recorded in this session.".to_string()
+        } else {
+            tail.join("\n")
+        };
+        let mut body = div()
+            .w_full()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(10.0))
+                    .child(
+                        div()
+                            .size(px(32.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(9.0))
+                            .bg(if running {
+                                t.accent_soft
+                            } else {
+                                t.success_soft
+                            })
+                            .child(icon(
+                                if running { "refresh" } else { "check-circle" },
+                                17.0,
+                                if running { t.accent } else { t.success },
+                            )),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.0))
+                            .child(
+                                div()
+                                    .text_size(px(13.0))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .child(title),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(12.0))
+                                    .text_color(t.fg_muted)
+                                    .child(detail),
+                            ),
+                    ),
+            );
+        if let Some(frac) = self.worker_progress {
+            body = body.child(progress_bar(frac, None, &t));
+        }
+        body = body.child(
+            div()
+                .id("activity-log-scroll")
+                .w_full()
+                .min_w(px(0.0))
+                .max_h(px(230.0))
+                .overflow_y_scroll()
+                .p(px(12.0))
+                .rounded(px(9.0))
+                .bg(t.view_bg)
+                .border_1()
+                .border_color(t.border)
+                .font_family("JetBrains Mono")
+                .text_size(px(11.0))
+                .line_height(px(17.0))
+                .text_color(t.fg_secondary)
+                .child(div().w_full().min_w(px(0.0)).flex_shrink_0().child(log)),
+        );
+        let footer = div()
+            .flex()
+            .flex_row()
+            .gap(px(8.0))
+            .child(
+                btn("activity-clear", "Clear", BtnVariant::Flat, false, &t).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.console_lines.clear();
+                        this.worker_detail = "Ready".into();
+                        cx.notify();
+                    },
+                )),
+            )
+            .child(
+                btn("activity-close", "Close", BtnVariant::Regular, false, &t).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.console_visible = false;
+                        cx.notify();
+                    }),
+                ),
+            )
+            .into_any_element();
+        modal_shell("Activity", None, 560.0, &t, body.into_any_element(), footer)
+    }
+
     pub(super) fn render_modal_overlay(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.active_modal.is_none() && self.console_visible {
+            let dialog = self.render_activity_dialog(cx);
+            return Some(
+                div()
+                    .id("modal-backdrop")
+                    .absolute()
+                    .inset_0()
+                    .bg(gpui::hsla(
+                        0.0,
+                        0.0,
+                        0.0,
+                        if self.tokens.is_light { 0.32 } else { 0.5 },
+                    ))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .p(px(24.0))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            this.console_visible = false;
+                            cx.notify();
+                        }),
+                    )
+                    .child(dialog.on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|_, _, _, cx| {
+                            cx.stop_propagation();
+                        }),
+                    ))
+                    .into_any_element(),
+            );
+        }
         let modal = self.active_modal.as_ref()?;
         let t = self.tokens;
+        let is_search = matches!(modal, ModalState::CommandPalette { .. });
 
         let card = match modal {
             ModalState::Confirm {
@@ -24,33 +182,33 @@ impl StrataApp {
             } => {
                 let action_clone = action.clone();
                 let body = div()
+                    .w_full()
+                    .min_w(px(0.0))
                     .flex()
                     .flex_col()
                     .gap(px(10.0))
                     .child(
                         div()
                             .text_size(px(13.0))
-                            .text_color(t.fg)
+                            .line_height(px(19.0))
+                            .text_color(t.fg_secondary)
                             .child(message.clone()),
                     )
                     .children(detail.as_ref().map(|det| {
                         div()
                             .id("confirm-detail-scroll")
                             .w_full()
-                            .min_w_0()
+                            .min_w(px(0.0))
                             .max_h(px(240.0))
                             .overflow_y_scroll()
-                            .flex()
-                            .flex_col()
-                            .p(px(10.0))
+                            .p(px(11.0))
                             .rounded(px(9.0))
-                            .bg(t.inset_bg)
-                            .border_1()
-                            .border_color(t.hairline)
+                            .bg(t.card_alt_bg)
                             .font_family("JetBrains Mono")
-                            .text_size(px(12.5))
-                            .text_color(t.fg_muted)
-                            .child(div().w_full().min_w_0().flex_shrink_0().child(det.clone()))
+                            .text_size(px(11.5))
+                            .line_height(px(17.0))
+                            .text_color(t.fg_secondary)
+                            .child(det.clone())
                     }))
                     .into_any_element();
                 let footer = div()
@@ -58,7 +216,7 @@ impl StrataApp {
                     .flex_row()
                     .gap(px(8.0))
                     .child(
-                        btn("modal-cancel", "Cancel", BtnVariant::Secondary, false, &t).on_click(
+                        btn("modal-cancel", "Cancel", BtnVariant::Regular, false, &t).on_click(
                             cx.listener(|this, _, _, cx| {
                                 this.active_modal = None;
                                 cx.notify();
@@ -70,9 +228,9 @@ impl StrataApp {
                             "modal-confirm",
                             confirm_label.clone(),
                             if *danger {
-                                BtnVariant::Danger
+                                BtnVariant::DangerSolid
                             } else {
-                                BtnVariant::Primary
+                                BtnVariant::Suggested
                             },
                             false,
                             &t,
@@ -83,7 +241,7 @@ impl StrataApp {
                         })),
                     )
                     .into_any_element();
-                modal_shell(title.clone(), None, 540.0, &t, body, footer)
+                modal_shell(title.clone(), None, 430.0, &t, body, footer)
             }
             ModalState::Info {
                 title,
@@ -93,22 +251,21 @@ impl StrataApp {
                 let body_el = div()
                     .id("info-modal-scroll")
                     .w_full()
-                    .min_w_0()
+                    .min_w(px(0.0))
                     .max_h(px(460.0))
                     .overflow_y_scroll()
-                    .flex()
-                    .flex_col()
-                    .p(px(12.0))
-                    .rounded(px(9.0))
-                    .bg(t.inset_bg)
+                    .p(px(13.0))
+                    .rounded(px(10.0))
+                    .bg(t.view_bg)
                     .border_1()
-                    .border_color(t.hairline)
+                    .border_color(t.border)
                     .font_family("JetBrains Mono")
-                    .text_size(px(12.5))
-                    .text_color(t.fg)
-                    .child(div().w_full().min_w_0().flex_shrink_0().child(body.clone()))
+                    .text_size(px(11.5))
+                    .line_height(px(18.0))
+                    .text_color(t.fg_secondary)
+                    .child(body.clone())
                     .into_any_element();
-                let footer = btn("info-close", "Close", BtnVariant::Primary, false, &t)
+                let footer = btn("info-close", "Close", BtnVariant::Suggested, false, &t)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.active_modal = None;
                         cx.notify();
@@ -117,7 +274,7 @@ impl StrataApp {
                 modal_shell(
                     title.clone(),
                     Some(subtitle.as_str()),
-                    740.0,
+                    720.0,
                     &t,
                     body_el,
                     footer,
@@ -134,21 +291,21 @@ impl StrataApp {
                 };
                 let body = div()
                     .w_full()
-                    .min_w_0()
+                    .min_w(px(0.0))
                     .flex()
                     .flex_col()
                     .gap(px(10.0))
                     .child(
                         div()
                             .w_full()
-                            .min_w_0()
+                            .min_w(px(0.0))
                             .flex()
                             .flex_row()
                             .flex_wrap()
                             .items_center()
                             .gap(px(8.0))
-                            .child(badge(
-                                if bo { "BOOT ONLY" } else { "LIVE SWITCH" },
+                            .child(status_badge(
+                                if bo { "Boot only" } else { "Live switch" },
                                 if bo { BadgeTone::Warn } else { BadgeTone::Ok },
                                 &t,
                             ))
@@ -157,7 +314,7 @@ impl StrataApp {
                                     .flex_1()
                                     .min_w(px(180.0))
                                     .font_family("JetBrains Mono")
-                                    .text_size(px(12.5))
+                                    .text_size(px(11.5))
                                     .text_color(t.fg_muted)
                                     .child(preview.store_path.display().to_string()),
                             ),
@@ -166,20 +323,19 @@ impl StrataApp {
                         div()
                             .id("closure-diff-scroll")
                             .w_full()
-                            .min_w_0()
+                            .min_w(px(0.0))
                             .max_h(px(400.0))
                             .overflow_y_scroll()
-                            .flex()
-                            .flex_col()
-                            .p(px(10.0))
-                            .rounded(px(9.0))
-                            .bg(t.inset_bg)
+                            .p(px(12.0))
+                            .rounded(px(10.0))
+                            .bg(t.view_bg)
                             .border_1()
-                            .border_color(t.hairline)
+                            .border_color(t.border)
                             .font_family("JetBrains Mono")
-                            .text_size(px(12.5))
-                            .text_color(t.fg)
-                            .child(div().w_full().min_w_0().flex_shrink_0().child(summary_body)),
+                            .text_size(px(11.5))
+                            .line_height(px(17.0))
+                            .text_color(t.fg_secondary)
+                            .child(summary_body),
                     )
                     .into_any_element();
                 let footer = div()
@@ -189,8 +345,8 @@ impl StrataApp {
                     .child(
                         btn(
                             "prev-cancel",
-                            "Discard Build",
-                            BtnVariant::Secondary,
+                            "Discard build",
+                            BtnVariant::Regular,
                             false,
                             &t,
                         )
@@ -204,11 +360,11 @@ impl StrataApp {
                         btn(
                             "prev-activate",
                             if bo {
-                                "Set Boot Entry"
+                                "Set boot entry"
                             } else {
-                                "Activate & Switch"
+                                "Activate & switch"
                             },
-                            BtnVariant::Primary,
+                            BtnVariant::Suggested,
                             false,
                             &t,
                         )
@@ -229,10 +385,8 @@ impl StrataApp {
                     )
                     .into_any_element();
                 modal_shell(
-                    "Closure Build Preview & Package Diff",
-                    Some(
-                        "Built once before activation — review added, removed, and upgraded packages",
-                    ),
+                    "Closure build preview",
+                    Some("Review the package and service changes before activation."),
                     760.0,
                     &t,
                     body,
@@ -244,108 +398,169 @@ impl StrataApp {
                 let rows = Self::command_palette_rows(&raw_q);
                 let q_ent = query.clone();
                 let list_el: AnyElement = if rows.is_empty() {
-                    empty_state(
-                        "No matches",
-                        "Try “packages”, “themes” or “snapshots”.",
-                        &t,
-                    )
-                    .into_any_element()
+                    div()
+                        .w_full()
+                        .min_w(px(0.0))
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .justify_center()
+                        .gap(px(6.0))
+                        .px(px(16.0))
+                        .py(px(34.0))
+                        .child(
+                            div()
+                                .text_size(px(17.0))
+                                .font_weight(gpui::FontWeight::BOLD)
+                                .text_color(t.fg)
+                                .child("No matches"),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(13.0))
+                                .text_color(t.fg_secondary)
+                                .child("Try “updates”, “snapshot”, or “appearance”."),
+                        )
+                        .into_any_element()
                 } else {
                     div()
                         .id("cmd-pal-scroll")
                         .w_full()
-                        .min_w_0()
+                        .min_w(px(0.0))
                         .max_h(px(360.0))
                         .overflow_y_scroll()
+                        .py(px(6.0))
                         .flex()
                         .flex_col()
-                        .gap(px(4.0))
+                        .child(
+                            div()
+                                .px(px(10.0))
+                                .py(px(6.0))
+                                .text_size(px(11.0))
+                                .font_weight(gpui::FontWeight::BOLD)
+                                .text_color(t.fg_muted)
+                                .child("Pages and actions"),
+                        )
                         .children(rows.into_iter().enumerate().map(
                             |(ix, (title, sub, act_id, target))| {
                                 let is_first = ix == 0;
+                                let icon_name = target
+                                    .strip_prefix("jump:")
+                                    .and_then(nav_item_for)
+                                    .map(|item| item.icon_name)
+                                    .unwrap_or_else(|| {
+                                        if target.contains("theme") {
+                                            "palette"
+                                        } else if target.contains("health") || target.contains("rebuild") {
+                                            "activity"
+                                        } else {
+                                            "arrow-right"
+                                        }
+                                    });
                                 div()
                                     .id(gpui::SharedString::from(format!("pal-row-{}", act_id)))
                                     .w_full()
-                                    .min_w_0()
+                                    .min_w(px(0.0))
                                     .flex_shrink_0()
+                                    .min_h(px(44.0))
                                     .px(px(10.0))
-                                    .py(px(11.0))
+                                    .py(px(7.0))
                                     .rounded(px(9.0))
-                                    .border_1()
-                                    .border_color(if is_first {
-                                        t.primary_border
-                                    } else {
-                                        t.hairline
-                                    })
-                                    .bg(if is_first { t.primary_soft } else { t.inset_bg })
                                     .cursor_pointer()
-                                    .hover(move |s| {
-                                        s.bg(t.primary_soft).border_color(t.primary_border)
-                                    })
+                                    .when(is_first, |d| d.bg(t.accent_soft))
+                                    .hover(move |s| s.bg(t.accent_soft))
                                     .flex()
                                     .flex_row()
                                     .items_center()
-                                    .justify_between()
-                                    .gap(px(8.0))
+                                    .gap(px(10.0))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.execute_palette_target(&target, cx);
                                     }))
                                     .child(
                                         div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .text_size(px(13.0))
-                                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                                            .text_color(t.fg)
-                                            .child(title),
+                                            .size(px(30.0))
+                                            .flex()
+                                            .flex_shrink_0()
+                                            .items_center()
+                                            .justify_center()
+                                            .rounded(px(8.0))
+                                            .bg(if is_first { t.accent_soft } else { t.card_alt_bg })
+                                            .child(icon(
+                                                icon_name,
+                                                16.0,
+                                                if is_first { t.accent } else { t.fg_muted },
+                                            )),
                                     )
                                     .child(
                                         div()
-                                            .flex_shrink_0()
+                                            .flex_1()
+                                            .min_w(px(0.0))
                                             .flex()
-                                            .flex_row()
-                                            .items_center()
-                                            .gap(px(6.0))
+                                            .flex_col()
+                                            .gap(px(1.0))
                                             .child(
                                                 div()
-                                                    .text_size(px(12.5))
+                                                    .text_size(px(13.0))
+                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                    .text_color(t.fg)
+                                                    .child(title),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_size(px(11.5))
                                                     .text_color(t.fg_muted)
                                                     .child(sub),
-                                            )
-                                            .when(is_first, |d| {
-                                                d.child(
-                                                    design_system::code_pill("Enter", &t)
-                                                        .text_size(px(10.0)),
-                                                )
-                                            }),
+                                            ),
                                     )
+                                    .when(is_first, |d| {
+                                        d.child(
+                                            div()
+                                                .px(px(6.0))
+                                                .py(px(1.0))
+                                                .rounded(px(4.0))
+                                                .bg(t.card_alt_bg)
+                                                .text_size(px(10.0))
+                                                .text_color(t.fg_muted)
+                                                .child("Enter"),
+                                        )
+                                    })
                             },
                         ))
                         .into_any_element()
                 };
-                let body = div()
-                    .w_full()
-                    .min_w_0()
+                let dialog = div()
+                    .w(px(580.0))
+                    .max_w_full()
+                    .overflow_hidden()
+                    .rounded(px(15.0))
+                    .bg(t.dialog_bg)
+                    .border_1()
+                    .border_color(t.border)
+                    .shadow_lg()
+                    .p(px(10.0))
                     .flex()
                     .flex_col()
-                    .gap(px(10.0))
-                    .child(q_ent)
+                    .gap(px(8.0))
+                    .child(div().w_full().min_w(px(0.0)).child(q_ent))
                     .child(list_el)
-                    .into_any_element();
-                let footer = btn("pal-close", "Close (Esc)", BtnVariant::Secondary, false, &t)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.active_modal = None;
-                        cx.notify();
-                    }))
-                    .into_any_element();
-                modal_shell(
-                    "Find a page or action",
-                    Some("Type to filter. Enter opens the first result."),
-                    560.0,
-                    &t,
-                    body,
-                    footer,
-                )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(px(12.0))
+                            .px(px(9.0))
+                            .pt(px(8.0))
+                            .border_t_1()
+                            .border_color(t.border)
+                            .text_size(px(11.0))
+                            .text_color(t.fg_muted)
+                            .child("↑ ↓  Select")
+                            .child("Enter  Open")
+                            .child("Esc  Close"),
+                    );
+                dialog
             }
             ModalState::PathPrompt {
                 title,
@@ -358,7 +573,7 @@ impl StrataApp {
                 let tgt = *target;
                 let body = div()
                     .w_full()
-                    .min_w_0()
+                    .min_w(px(0.0))
                     .flex()
                     .flex_col()
                     .child(inp_clone.clone())
@@ -368,7 +583,7 @@ impl StrataApp {
                     .flex_row()
                     .gap(px(8.0))
                     .child(
-                        btn("pp-cancel", "Cancel", BtnVariant::Secondary, false, &t).on_click(
+                        btn("pp-cancel", "Cancel", BtnVariant::Regular, false, &t).on_click(
                             cx.listener(|this, _, _, cx| {
                                 this.active_modal = None;
                                 cx.notify();
@@ -379,7 +594,7 @@ impl StrataApp {
                         btn(
                             "pp-ok",
                             if *is_save { "Save" } else { "Open" },
-                            BtnVariant::Primary,
+                            BtnVariant::Suggested,
                             false,
                             &t,
                         )
@@ -397,7 +612,7 @@ impl StrataApp {
                 modal_shell(
                     title.clone(),
                     Some(subtitle.as_str()),
-                    540.0,
+                    500.0,
                     &t,
                     body,
                     footer,
@@ -410,29 +625,33 @@ impl StrataApp {
             ModalState::Info { .. } | ModalState::CommandPalette { .. }
         );
 
+        let mut backdrop = div()
+            .id("modal-backdrop")
+            .absolute()
+            .inset_0()
+            .bg(gpui::hsla(
+                0.0,
+                0.0,
+                0.0,
+                if t.is_light { 0.32 } else { 0.5 },
+            ))
+            .flex()
+            .items_center()
+            .justify_center()
+            .p(px(24.0))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, _, cx| {
+                    if dismiss_on_backdrop {
+                        this.close_active_modal(cx);
+                    }
+                }),
+            );
+        if is_search {
+            backdrop = backdrop.items_start().pt(px(70.0));
+        }
         Some(
-            div()
-                .id("modal-backdrop")
-                .absolute()
-                .inset_0()
-                .bg(gpui::hsla(
-                    0.0,
-                    0.0,
-                    0.0,
-                    if t.is_light { 0.40 } else { 0.62 },
-                ))
-                .flex()
-                .items_center()
-                .justify_center()
-                .p(px(24.0))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _, _, cx| {
-                        if dismiss_on_backdrop {
-                            this.close_active_modal(cx);
-                        }
-                    }),
-                )
+            backdrop
                 .child(card.on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|_, _, _, cx| {
