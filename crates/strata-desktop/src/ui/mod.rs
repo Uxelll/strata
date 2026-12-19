@@ -6,6 +6,7 @@
 //! `state`, `design_system`, `text_input`, and workspace `page_*` views.
 
 mod actions;
+mod appstream;
 mod design_system;
 mod modals;
 mod page_diagnostics;
@@ -20,6 +21,7 @@ mod page_settings;
 mod page_snapshots;
 mod page_themes;
 mod shell;
+mod software;
 mod state;
 mod text_input;
 mod workers;
@@ -60,6 +62,7 @@ pub struct StrataApp {
     pub installer_mode: bool,
     pub focused_mode: bool,
     pub sidebar_visible: bool,
+    expanded_sections: HashSet<&'static str>,
     pub console_visible: bool,
     pub console_expanded: bool,
     pub console_lines: VecDeque<String>,
@@ -114,15 +117,31 @@ pub fn run_app(
         .detach();
 
         let title = if installer_mode {
-            "StrataOS Origin — System Installer".to_string()
+            "Install StrataOS".to_string()
         } else {
-            format!("StrataOS Origin ({})", VERSION)
+            format!("StrataOS Control Center ({})", VERSION)
         };
-        let bounds = Bounds::centered(None, size(px(1280.0), px(820.0)), cx);
+        let preferred = size(px(1200.0), px(760.0));
+        // Wayland may deliver output dimensions only after the first window opens.
+        let display = cx.primary_display().or_else(|| cx.displays().into_iter().next());
+        let bounds = match display.filter(|d| {
+            let screen = d.bounds().size;
+            screen.width > px(0.0) && screen.height > px(0.0)
+        }) {
+            Some(display) => {
+                let screen = display.bounds().size;
+                let initial = size(
+                    preferred.width.min(screen.width * 0.96),
+                    preferred.height.min(screen.height * 0.88),
+                );
+                WindowBounds::Windowed(Bounds::centered(Some(display.id()), initial, cx))
+            }
+            _ => WindowBounds::Maximized(Bounds::centered(None, preferred, cx)),
+        };
 
         let win = cx.open_window(
             WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_bounds: Some(bounds),
                 titlebar: Some(gpui::TitlebarOptions {
                     title: Some(title.into()),
                     appears_transparent: false,
@@ -135,7 +154,16 @@ pub fn run_app(
                 is_minimizable: true,
                 ..Default::default()
             },
-            move |_window, cx| cx.new(|cx| StrataApp::new(cfg, initial_page, installer_mode, cx)),
+            move |window, cx| {
+                cx.new(|cx| {
+                    let app = StrataApp::new(cfg, initial_page, installer_mode, cx);
+                    // Keep shortcuts reachable at startup and after a modal input disappears.
+                    window.focus(&app.focus_handle);
+                    cx.on_focus_lost(window, |app, window, _| window.focus(&app.focus_handle))
+                        .detach();
+                    app
+                })
+            },
         );
         if win.is_err() {
             eprintln!("failed to open GPUI window");
@@ -202,6 +230,7 @@ impl StrataApp {
             installer_mode,
             focused_mode: true,
             sidebar_visible: !installer_mode,
+            expanded_sections: HashSet::new(),
             console_visible: false,
             console_expanded: false,
             console_lines: VecDeque::new(),
@@ -227,7 +256,7 @@ impl StrataApp {
             packages: PackagesState {
                 add_input: {
                     let ent = mk_input(
-                        "Declare attributes (e.g. tmux, htop, jq, kdePackages.okular)",
+                        "Package names, e.g. tmux, htop, kdePackages.okular",
                         "",
                         cx,
                     );
@@ -241,7 +270,7 @@ impl StrataApp {
                 },
                 nix_search_input: {
                     let ent = mk_input(
-                        "Search nixpkgs attribute names (e.g. okular, postgres, nerd-fonts.fira)...",
+                        "Search by name, e.g. okular or postgres",
                         "",
                         cx,
                     );
@@ -262,6 +291,9 @@ impl StrataApp {
                 verify_loading: false,
                 search_seq: 0,
                 search_loading: false,
+                detail: None,
+                detail_seq: 0,
+                installing: None,
                 last_search_query: String::new(),
                 last_search_hits: Vec::new(),
                 last_search_error: None,
@@ -310,7 +342,7 @@ impl StrataApp {
                 rec_min_free: 10,
                 rec_pre_rebuild: true,
                 rec_boot_health: true,
-                restore_snap: mk_input("Select snapshot on the left", "", cx),
+                restore_snap: mk_input("Select a snapshot first", "", cx),
                 restore_path: mk_input("Relative path (e.g. homes/user/.config)", "", cx),
                 list: Vec::new(),
                 persist_mount: None,
@@ -419,6 +451,7 @@ impl StrataApp {
                 dns: "system".into(),
                 network: crate::json::JsonValue::Object(Vec::new()),
                 profile: "desktop".into(),
+                desktop_environment: "plasma".into(),
                 palette: if is_origin_installer {
                     "origin-stone"
                 } else {
@@ -596,6 +629,48 @@ impl StrataApp {
         }
     }
 
+    fn details(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        content: impl IntoElement,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let open = self.expanded_sections.contains(id);
+        let t = self.tokens;
+        div()
+            .w_full()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .child(
+                div()
+                    .id(id)
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .px(px(18.0))
+                    .py(px(14.0))
+                    .bg(t.panel_bg)
+                    .rounded(px(12.0))
+                    .border_1()
+                    .border_color(t.hairline)
+                    .cursor_pointer()
+                    .hover(move |s| s.border_color(t.primary_border))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if !this.expanded_sections.remove(id) {
+                            this.expanded_sections.insert(id);
+                        }
+                        cx.notify();
+                    }))
+                    .child(div().text_size(px(14.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(label))
+                    .child(div().text_size(px(13.0)).text_color(t.primary).child(if open { "Hide −" } else { "Show +" })),
+            )
+            .when(open, |d| d.child(content))
+            .into_any_element()
+    }
+
     fn render_active_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         match self.active_page.as_str() {
             "overview" => self.render_page_overview(window, cx),
@@ -664,7 +739,14 @@ impl Render for StrataApp {
                     ))
             });
 
+        let compact = window.viewport_size().width < px(940.0);
+        let show_sidebar = self.sidebar_visible && !self.installer_mode && !compact;
         let sub_nav = self.render_origin_subnav(cx);
+        let scroll_id = if self.installer_mode {
+            format!("setup-step-{}", self.installer.current_step)
+        } else {
+            format!("page-{}", self.active_page)
+        };
         let page_body = self.render_active_page(window, cx);
         let modal = self.render_modal_overlay(cx);
 
@@ -682,7 +764,7 @@ impl Render for StrataApp {
                 this.refresh_shell_snapshot(cx);
                 let p = this.active_page.clone();
                 this.refresh_page_state(&p, true, cx);
-                this.set_status(true, "Refreshed active workspace state.", cx);
+                this.set_status(true, "Page refreshed.", cx);
             }))
             .on_action(cx.listener(|this, _: &CloseOverlay, _, cx| {
                 this.close_active_modal(cx);
@@ -697,7 +779,7 @@ impl Render for StrataApp {
             .font_family("Inter")
             .flex()
             .flex_col()
-            .child(self.render_header(cx))
+            .child(self.render_header(compact, cx))
             .child(
                 div()
                     .flex_1()
@@ -706,7 +788,7 @@ impl Render for StrataApp {
                     .overflow_hidden()
                     .flex()
                     .flex_row()
-                    .when(self.sidebar_visible && !self.installer_mode, |d| {
+                    .when(show_sidebar, |d| {
                         d.child(self.render_sidebar(cx))
                     })
                     .child(
@@ -721,7 +803,7 @@ impl Render for StrataApp {
                             .children(status_strip)
                             .child(
                                 div()
-                                    .id("workspace-scroll")
+                                    .id(gpui::SharedString::from(scroll_id))
                                     .flex_1()
                                     .min_h_0()
                                     .min_w_0()
@@ -730,12 +812,12 @@ impl Render for StrataApp {
                                     .flex()
                                     .flex_col()
                                     .items_center()
-                                    .px(px(24.0))
-                                    .py(px(18.0))
+                                    .px(px(if compact { 16.0 } else { 32.0 }))
+                                    .py(px(if compact { 14.0 } else { 26.0 }))
                                     .child(
                                         div()
                                             .w_full()
-                                            .max_w(px(1360.0))
+                                            .max_w(px(1200.0))
                                             .min_w_0()
                                             .flex_shrink_0()
                                             .flex()

@@ -98,6 +98,10 @@
     "titanium-amber"
     "alabaster-ink"
     "solar-parchment"
+    "ember-rose"
+    "midnight-tide"
+    "sage-paper"
+    "apricot-clay"
   ];
 
   kernels = [
@@ -167,6 +171,7 @@
     "weekly"
   ];
 
+  desktopEnvironments = [ "plasma" "gnome" ];
   audioProfiles = [
     "balanced"
     "low-latency"

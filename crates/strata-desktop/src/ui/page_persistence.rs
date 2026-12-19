@@ -171,8 +171,8 @@ impl StrataApp {
 
         let ctrl_panel = panel(&t)
             .child(section_header(
-                "Base Persistence Tier",
-                Some("Controls the built-in bind-mount set before custom rules below"),
+                "Choose a storage preset",
+                Some("Custom paths are kept in addition to the preset."),
                 Some(preset_controls),
                 &t,
             ))
@@ -181,7 +181,7 @@ impl StrataApp {
             ))
             .child(separator(&t))
             .child(section_header(
-                "Add Custom Persistent Path",
+                "Keep another file or folder",
                 Some("Bind-mount an additional directory or file from /persist"),
                 Some(div().w(px(230.0)).child(self.persist.search_input.clone()).into_any_element()),
                 &t,
@@ -439,8 +439,8 @@ impl StrataApp {
             .unwrap_or_else(|| PathBuf::from("/etc/strata/persistence.json"));
 
         let mut ledger_panel = panel(&t).child(section_header(
-            "Built-In StrataOS Persistence Ledger (/etc/strata/persistence.json)",
-            Some("Declarative OS baseline paths persisted automatically by stateless.nix"),
+            "Files saved automatically",
+            Some("System defaults from /etc/strata/persistence.json"),
             Some(
                 btn(
                     "per-toggle-builtins",
@@ -510,8 +510,8 @@ impl StrataApp {
             .flex_col()
             .gap(px(16.0))
             .child(page_header(
-                "Selective Persistence",
-                "StrataOS boots with a clean ephemeral tmpfs root (/). Only paths backed by /persist survive reboots.",
+                "What survives a restart",
+                "StrataOS resets its temporary filesystem at startup. Save the files you need under /persist.",
                 None,
                 &t,
             ))

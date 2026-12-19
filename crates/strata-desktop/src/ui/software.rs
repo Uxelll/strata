@@ -1,0 +1,446 @@
+//! Storefront details and installation. Nix remains authoritative for package availability.
+use super::design_system::{btn, btn_click, panel, section_header, BtnVariant};
+use super::StrataApp;
+use crate::config::AppConfig;
+use crate::packages::{
+    verify_declared_packages, PackageSearchHit, PackageSyncState, PackageVerifyInfo, VerifyStatus,
+};
+use crate::state::{add_packages, SaveOutcome, StateError};
+use gpui::{
+    div, img, prelude::*, px, AnyElement, Context, Image, ImageFormat, ObjectFit, StyledImage,
+};
+use std::sync::{Arc, LazyLock};
+
+pub(super) struct Featured {
+    pub name: &'static str,
+    pub attr: &'static str,
+    pub category: &'static str,
+    description: &'static str,
+    pub icon: Arc<Image>,
+    screenshots: [Arc<Image>; 2],
+}
+
+macro_rules! app {
+    ($file:literal, $name:literal, $attr:literal, $category:literal, $description:literal) => {{
+        let png = |data: &[u8]| Arc::new(Image::from_bytes(ImageFormat::Png, data.to_vec()));
+        Featured {
+            name: $name,
+            attr: $attr,
+            category: $category,
+            description: $description,
+            icon: png(include_bytes!(concat!(
+                "../../assets/software/",
+                $file,
+                ".png"
+            ))),
+            screenshots: [
+                png(include_bytes!(concat!(
+                    "../../assets/software/",
+                    $file,
+                    "0.png"
+                ))),
+                png(include_bytes!(concat!(
+                    "../../assets/software/",
+                    $file,
+                    "1.png"
+                ))),
+            ],
+        }
+    }};
+}
+
+pub(super) static FEATURED: LazyLock<Featured> = LazyLock::new(|| {
+    app!("audacity", "Audacity", "audacity", "Audio editing",
+    "Record vocals and instruments on separate tracks, remove background noise and mix a finished podcast or song. Switch to the spectrogram to see which frequencies a sound occupies.")
+});
+pub(super) static PICKS: LazyLock<[Featured; 6]> = LazyLock::new(|| {
+    [
+    app!("krita", "Krita", "krita", "Digital painting", "Sketch with pressure-sensitive brushes, build up color on separate layers and paint textures with custom brush presets. Use the timeline to turn your drawings into frame-by-frame animation."),
+    app!("blender", "Blender", "blender", "3D & animation", "Model and sculpt objects, give them materials and light the scene. Animate characters with a rig, then render the finished sequence or composite it with live footage."),
+    app!("vlc", "VLC", "vlc", "Video & music", "Play local videos, music and network streams. Switch audio tracks, adjust subtitle timing or build a playlist from a folder of media."),
+    app!("joplin", "Joplin", "joplin-desktop", "Notes & tasks", "Organize notes and to-do lists in notebooks. Write in Markdown, attach files and search your collection offline. Optional sync keeps your notes available across devices."),
+    app!("inkscape", "Inkscape", "inkscape", "Vector graphics", "Draw logos, diagrams and illustrations with editable paths, shapes and text. Save your work as SVG for sharp graphics at any scale or export a PNG for sharing."),
+    app!("kdenlive", "Kdenlive", "kdePackages.kdenlive", "Video editing", "Arrange video clips, music and narration on a multitrack timeline. Add titles and transitions, fine-tune colors and edit high-resolution footage using lightweight proxy clips."),
+]
+});
+
+#[derive(Clone)]
+pub(super) struct StoreApp {
+    pub hit: PackageSearchHit,
+    pub name: String,
+    pub summary: String,
+    description: String,
+    icon: Option<Arc<Image>>,
+    screenshots: Vec<Arc<Image>>,
+    links: Vec<String>,
+    loading: bool,
+}
+
+impl StoreApp {
+    pub fn from_hit(hit: PackageSearchHit) -> Self {
+        let data = super::appstream::lookup(&hit.attr).unwrap_or_default();
+        let pick = std::iter::once(&*FEATURED)
+            .chain(PICKS.iter())
+            .find(|app| app.attr == hit.attr);
+        let name = if data.name.is_empty() {
+            hit.attr.clone()
+        } else {
+            data.name
+        };
+        let summary = if data.summary.is_empty() {
+            hit.description.clone()
+        } else {
+            data.summary
+        };
+        let description = if data.description.is_empty() {
+            summary.clone()
+        } else {
+            data.description
+        };
+        Self {
+            hit,
+            name,
+            summary,
+            description,
+            icon: data.icon.or_else(|| pick.map(|app| app.icon.clone())),
+            screenshots: pick.map(|app| app.screenshots.to_vec()).unwrap_or_default(),
+            links: data.screenshots,
+            loading: false,
+        }
+    }
+
+    pub fn icon(&self, size: f32, t: &crate::theme::DesignTokens) -> AnyElement {
+        if let Some(icon) = &self.icon {
+            img(icon.clone()).size(px(size)).into_any_element()
+        } else {
+            div()
+                .size(px(size))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(10.))
+                .bg(t.primary_soft)
+                .text_color(t.primary)
+                .text_size(px(size * 0.4))
+                .child("◇")
+                .into_any_element()
+        }
+    }
+}
+
+impl Featured {
+    pub fn details(&self) -> StoreApp {
+        StoreApp {
+            hit: PackageSearchHit {
+                attr: self.attr.into(),
+                version: String::new(),
+                description: self.description.into(),
+                broken: false,
+                unfree: false,
+            },
+            name: self.name.into(),
+            summary: self.category.into(),
+            description: self.description.into(),
+            icon: Some(self.icon.clone()),
+            screenshots: self.screenshots.to_vec(),
+            links: Vec::new(),
+            loading: false,
+        }
+    }
+}
+
+fn save_verified(
+    cfg: &AppConfig,
+    attr: &str,
+    results: &[PackageVerifyInfo],
+) -> Result<SaveOutcome, StateError> {
+    match results {
+        [info] if info.attr == attr && info.status == VerifyStatus::Verified && !info.unfree => {
+            add_packages(cfg, &[attr.to_owned()])
+        }
+        _ => Err(StateError::InvalidInput(format!(
+            "Cannot install {attr}. Check availability and license in the pinned catalog."
+        ))),
+    }
+}
+
+impl StrataApp {
+    pub(super) fn open_store_app(&mut self, mut app: StoreApp, cx: &mut Context<Self>) {
+        self.packages.detail_seq = self.packages.detail_seq.wrapping_add(1);
+        let seq = self.packages.detail_seq;
+        if app.screenshots.is_empty() && !app.links.is_empty() {
+            app.loading = true;
+            let links = std::mem::take(&mut app.links);
+            self.run_bg(
+                move || {
+                    links
+                        .iter()
+                        .filter_map(|url| super::appstream::download(url))
+                        .collect::<Vec<_>>()
+                },
+                move |this, images, cx| {
+                    if this.packages.detail_seq == seq {
+                        if let Some(detail) = &mut this.packages.detail {
+                            detail.screenshots = images;
+                            detail.loading = false;
+                            cx.notify();
+                        }
+                    }
+                },
+                cx,
+            );
+        }
+        self.packages.detail = Some(app);
+        cx.notify();
+    }
+
+    fn install_store_app(&mut self, attr: String, cx: &mut Context<Self>) {
+        if self.packages.installing.is_some() {
+            return;
+        }
+        self.packages.installing = Some(attr.clone());
+        cx.notify();
+        let cfg = self.cfg.clone();
+        self.run_bg(
+            move || {
+                let info = verify_declared_packages(&cfg, std::slice::from_ref(&attr))
+                    .map_err(StateError::InvalidInput)?;
+                save_verified(&cfg, &attr, &info)
+            },
+            |this, result, cx| {
+                this.packages.installing = None;
+                this.finish_save(None, result, cx);
+                cx.notify();
+            },
+            cx,
+        );
+    }
+
+    pub(super) fn store_details(
+        &self,
+        app: &StoreApp,
+        builtin: bool,
+        declared: Option<PackageSyncState>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let t = self.tokens;
+        let attr = app.hit.attr.clone();
+        let restricted = app.hit.broken || app.hit.unfree;
+        let label = match (builtin, declared) {
+            (true, _) => "Built in",
+            (_, Some(PackageSyncState::Active)) => "Installed",
+            (_, Some(PackageSyncState::PendingAdd)) => "Pending rebuild",
+            (_, Some(PackageSyncState::DeclaredOnly)) => "In configuration",
+            _ if app.hit.broken => "Broken",
+            _ if app.hit.unfree => "Unfree",
+            _ if self.packages.installing.as_ref() == Some(&attr) => "Checking…",
+            _ => "Install",
+        };
+        let action = if !builtin
+            && matches!(
+                declared,
+                Some(PackageSyncState::PendingAdd | PackageSyncState::DeclaredOnly)
+            ) {
+            btn(
+                "store-rebuild",
+                "Rebuild & Switch →",
+                BtnVariant::Primary,
+                false,
+                &t,
+            )
+            .on_click(cx.listener(|this, _, _, cx| this.switch_to_page("lifecycle", cx)))
+        } else {
+            btn_click(
+                "store-install",
+                label,
+                BtnVariant::Primary,
+                builtin || restricted || declared.is_some() || self.packages.installing.is_some(),
+                &t,
+                cx.listener(move |this, _, _, cx| this.install_store_app(attr.clone(), cx)),
+            )
+        };
+        let mut subtitle = app.hit.attr.clone();
+        if !app.hit.version.is_empty() {
+            subtitle.push_str(&format!("  ·  v{}", app.hit.version));
+        }
+        let hint = if builtin || declared == Some(PackageSyncState::Active) {
+            None
+        } else if declared.is_some() {
+            Some(format!(
+                "{label}. Rebuild and switch to apply your configuration."
+            ))
+        } else if restricted {
+            Some("This package is marked broken or unfree in the pinned catalog.".to_owned())
+        } else {
+            Some("Install saves this app to your configuration. Rebuild and switch to start using it.".to_owned())
+        };
+        let header = panel(&t)
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .gap(px(16.))
+                    .child(app.icon(80., &t))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(4.))
+                            .child(div().text_size(px(25.)).child(app.name.clone()))
+                            .child(
+                                div()
+                                    .text_color(t.fg_muted)
+                                    .text_size(px(13.))
+                                    .child(subtitle),
+                            ),
+                    )
+                    .child(action.rounded_full()),
+            )
+            .when_some(hint, |d, text| {
+                d.child(div().text_size(px(13.)).text_color(t.fg_muted).child(text))
+            });
+        let gallery = div()
+            .w_full()
+            .flex()
+            .gap(px(12.))
+            .children(app.screenshots.iter().map(|shot| {
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .rounded(px(12.))
+                    .overflow_hidden()
+                    .bg(t.panel_bg)
+                    .child(
+                        img(shot.clone())
+                            .w_full()
+                            .h(px(230.))
+                            .object_fit(ObjectFit::Contain),
+                    )
+            }));
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(16.))
+            .items_start()
+            .child(
+                btn(
+                    "store-back",
+                    "← Back to Software",
+                    BtnVariant::Secondary,
+                    false,
+                    &t,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.packages.detail = None;
+                    cx.notify();
+                })),
+            )
+            .child(header)
+            .when(!app.screenshots.is_empty(), |d| {
+                d.child(section_header("Screenshots", None, None, &t))
+                    .child(gallery)
+            })
+            .when(app.screenshots.is_empty(), |d| {
+                d.child(
+                    div()
+                        .text_color(t.fg_muted)
+                        .text_size(px(13.))
+                        .child(if app.loading {
+                            "Loading screenshots…"
+                        } else {
+                            "No screenshots available."
+                        }),
+                )
+            })
+            .child(section_header("About this app", None, None, &t))
+            .child(
+                div()
+                    .w_full()
+                    .text_size(px(15.))
+                    .line_height(px(23.))
+                    .child(if app.description.is_empty() {
+                        "No description available.".to_owned()
+                    } else {
+                        app.description.clone()
+                    }),
+            )
+            .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::ConfigOverrides;
+    use crate::state::{initialize_manifest_from_template, list_packages, load_manifest};
+    use std::fs;
+    #[test]
+    fn catalog_details_preserve_nix_identity_and_flags() {
+        let hit = PackageSearchHit {
+            attr: "gimp".into(),
+            version: "3.0".into(),
+            description: "Nix summary".into(),
+            broken: true,
+            unfree: false,
+        };
+        let app = StoreApp::from_hit(hit.clone());
+        assert_eq!(app.hit, hit);
+        assert!(app.icon.is_some());
+        assert!(!app.links.is_empty());
+        assert_ne!(app.description, hit.description);
+        let fallback = StoreApp::from_hit(PackageSearchHit {
+            attr: "python3Packages.gimp".into(),
+            ..hit
+        });
+        assert_eq!(fallback.name, "python3Packages.gimp");
+        assert_eq!(fallback.description, "Nix summary");
+        assert!(fallback.links.is_empty());
+        assert!(fallback.icon.is_none());
+    }
+
+    #[test]
+    fn install_requires_exact_verified_result_and_persists_once() {
+        let dir = std::env::temp_dir().join(format!("strata-store-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("manifest.json");
+        let cfg = AppConfig::resolve_with_env(
+            &ConfigOverrides {
+                flake_dir: Some(dir.clone()),
+                manifest_path: Some(path.clone()),
+                persist_root: Some(dir.join("persist")),
+                lock_file: Some(dir.join("strata.lock")),
+                ..Default::default()
+            },
+            &Default::default(),
+        )
+        .unwrap();
+        initialize_manifest_from_template(&cfg).unwrap();
+        let before = fs::read(&path).unwrap();
+        let attr = FEATURED.attr;
+        let mut info = PackageVerifyInfo {
+            attr: attr.into(),
+            status: VerifyStatus::Broken,
+            unfree: false,
+            version: String::new(),
+            description: String::new(),
+        };
+        assert!(save_verified(&cfg, attr, &[]).is_err());
+        assert!(save_verified(&cfg, attr, std::slice::from_ref(&info)).is_err());
+        info.status = VerifyStatus::Verified;
+        assert!(save_verified(&cfg, "krita", std::slice::from_ref(&info)).is_err());
+        info.unfree = true;
+        assert!(save_verified(&cfg, attr, std::slice::from_ref(&info)).is_err());
+        assert_eq!(fs::read(&path).unwrap(), before);
+        info.unfree = false;
+        for _ in 0..2 {
+            save_verified(&cfg, attr, std::slice::from_ref(&info)).unwrap();
+            let saved = list_packages(&load_manifest(&path).unwrap());
+            assert_eq!(saved.iter().filter(|pkg| *pkg == attr).count(), 1);
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+}

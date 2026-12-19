@@ -1,4 +1,4 @@
-//! Profiles & Subsystem Features (`profiles`).
+//! Profiles & Optional features (`profiles`).
 
 use super::design_system::{
     badge, btn, callout, code_pill, empty_state, list_row, metric_tile, page_header, panel,
@@ -86,7 +86,10 @@ impl StrataApp {
                             "Active Profile: {} ({})\nDesktop Stack: {}\nDefault Scheduler: {} (effective: {})\nSchema v2 Validation: {}\n",
                             pd.title,
                             pd.id,
-                            if pd.desktop_enabled { "KDE Plasma 6 Wayland" } else { "Headless Server" },
+                            super::page_installer::desktop_label(
+                                &spec.profile,
+                                doc.get_path(&["desktop", "environment"]).and_then(|v| v.as_str()).unwrap_or("plasma"),
+                            ),
                             pd.scheduler,
                             if spec.perf_tuning { &spec.perf_scheduler } else { "disabled" },
                             if schema_errs.is_empty() { "PASSED" } else { "FAILED" }
@@ -205,11 +208,12 @@ impl StrataApp {
             ))
             .child(metric_tile(
                 "DESKTOP STACK",
-                if active_prof.desktop_enabled {
-                    "KDE Plasma 6"
-                } else {
-                    "Headless"
-                },
+                super::page_installer::desktop_label(
+                    &spec.profile,
+                    doc.get_path(&["desktop", "environment"])
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("plasma"),
+                ),
                 if active_prof.desktop_enabled {
                     "Wayland + PipeWire"
                 } else {
@@ -262,8 +266,8 @@ impl StrataApp {
         // Role Profiles Grid
         let prof_panel = panel(&t)
             .child(section_header(
-                "Hardware-Aware Role Profile",
-                Some("Tunes sched_ext BPF scheduler defaults, power governor, desktop footprint, and persistence tier"),
+                "Choose a profile",
+                Some("Each profile sets defaults for power, performance and storage."),
                 None,
                 &t,
             ))
@@ -350,7 +354,7 @@ impl StrataApp {
                                                 if pid == "server" {
                                                     this.open_confirm(
                                                         "Switch to Headless Server Profile",
-                                                        "Switching to 'server' disables KDE Plasma 6 desktop packages and display manager on next rebuild. Continue?",
+                                                        "Switching to 'server' disables desktop packages and display manager on next rebuild. Continue?",
                                                         None,
                                                         "Switch to Server",
                                                         true,
@@ -372,7 +376,7 @@ impl StrataApp {
                     })),
             );
 
-        // Subsystem Features Filter + List
+        // Optional features Filter + List
         let q = self
             .profiles
             .feature_search
@@ -449,7 +453,7 @@ impl StrataApp {
 
         let feat_body: AnyElement = if visible_feats.is_empty() {
             empty_state(
-                "No Matching Subsystem Features",
+                "No Matching Optional features",
                 "Clear the search filter or choose 'All' above.",
                 &t,
             )
@@ -546,8 +550,8 @@ impl StrataApp {
 
         let feat_panel = panel(&t)
             .child(section_header(
-                "Subsystem Features",
-                Some("Toggle optional OS modules with live dependency & persistence visibility"),
+                "Optional features",
+                Some("Check what each feature needs before turning it on."),
                 Some(
                     div()
                         .w(px(230.0))
@@ -565,14 +569,14 @@ impl StrataApp {
             .flex_col()
             .gap(px(16.0))
             .child(page_header(
-                "Profiles & Subsystem Features",
-                "Select a profile, inspect feature dependencies and export presets. Adjust performance in Configuration.",
+                "Profiles & features",
+                "Choose how you use this computer, then adjust individual features.",
                 Some(hdr_actions),
                 &t,
             ))
             .child(summary_row)
             .children(advisories.into_iter().map(|adv| {
-                callout(BadgeTone::Warn, "ADVISORY", adv, None, &t)
+                callout(BadgeTone::Warn, "Before you change profiles", adv, None, &t)
             }))
             .child(prof_panel)
             .child(feat_panel)

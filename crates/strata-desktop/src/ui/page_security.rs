@@ -118,8 +118,8 @@ impl StrataApp {
 
         let pol_panel = panel(&t)
             .child(section_header(
-                "Host Hardening & OpenSSH",
-                Some("Declarative security posture in manifest.json"),
+                "System protection and SSH",
+                Some("Review firewall and remote access settings before saving."),
                 Some(
                     btn_click(
                         "sec-save-pol",
@@ -376,7 +376,7 @@ impl StrataApp {
 
         let keys_panel = panel(&t)
             .child(section_header(
-                "Authorized SSH Public Keys",
+                "Trusted SSH keys",
                 Some("Ed25519 / RSA keys authorized for primary user"),
                 None,
                 &t,
@@ -431,7 +431,7 @@ impl StrataApp {
 
         let pw_panel = panel(&t)
             .child(section_header(
-                "Persistent User Password",
+                "Change your password",
                 Some("Hashed with yescrypt and stored isolated at /persist/secrets/<user>.passwd (mode 0600)"),
                 None,
                 &t,
@@ -528,8 +528,8 @@ impl StrataApp {
 
         let users_panel = panel(&t)
             .child(section_header(
-                "Additional Local Users (extraUsers)",
-                Some("Declarative non-primary accounts persisted in manifest.json"),
+                "Other accounts",
+                Some("Manage additional users in the system configuration."),
                 None,
                 &t,
             ))
@@ -591,7 +591,7 @@ impl StrataApp {
             .flex_col()
             .gap(px(14.0))
             .child(pw_panel)
-            .child(users_panel);
+            .child(self.details("other-accounts", "Manage additional accounts", users_panel, cx));
 
         div()
             .w_full()
@@ -599,8 +599,8 @@ impl StrataApp {
             .flex_col()
             .gap(px(16.0))
             .child(page_header(
-                "Security, OpenSSH & Passwords",
-                "Manage kernel hardening tiers, nftables firewall ports, AppArmor, USBGuard, FIDO2, OpenSSH, and 0600 yescrypt passwords.",
+                "Security & accounts",
+                "Manage sign-in, remote access and protection for this computer.",
                 None,
                 &t,
             ))

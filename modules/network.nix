@@ -30,40 +30,20 @@ let
   dotEnabled = net.dnsOverTls != "off";
   useResolved = dotEnabled || net.dnssec != "off";
 
+  providerAddresses = hostname: addresses:
+    map (address: address + lib.optionalString dotEnabled "#${hostname}") addresses;
+
   dnsServers = {
     system = [ ];
-    cloudflare =
-      if dotEnabled then [
-        "1.1.1.1#cloudflare-dns.com"
-        "1.0.0.1#cloudflare-dns.com"
-        "2606:4700:4700::1111#cloudflare-dns.com"
-        "2606:4700:4700::1001#cloudflare-dns.com"
-      ] else [
-        "1.1.1.1"
-        "1.0.0.1"
-        "2606:4700:4700::1111"
-        "2606:4700:4700::1001"
-      ];
-    quad9 =
-      if dotEnabled then [
-        "9.9.9.9#dns.quad9.net"
-        "149.112.112.112#dns.quad9.net"
-        "2620:fe::fe#dns.quad9.net"
-        "2620:fe::9#dns.quad9.net"
-      ] else [
-        "9.9.9.9"
-        "149.112.112.112"
-        "2620:fe::fe"
-        "2620:fe::9"
-      ];
-    mullvad =
-      if dotEnabled then [
-        "194.242.2.2#dns.mullvad.net"
-        "2a07:e340::2#dns.mullvad.net"
-      ] else [
-        "194.242.2.2"
-        "2a07:e340::2"
-      ];
+    cloudflare = providerAddresses "cloudflare-dns.com" [
+      "1.1.1.1" "1.0.0.1" "2606:4700:4700::1111" "2606:4700:4700::1001"
+    ];
+    quad9 = providerAddresses "dns.quad9.net" [
+      "9.9.9.9" "149.112.112.112" "2620:fe::fe" "2620:fe::9"
+    ];
+    mullvad = providerAddresses "dns.mullvad.net" [
+      "194.242.2.2" "2a07:e340::2"
+    ];
   }.${net.dns};
 
   resolvedDotSetting = {
@@ -78,9 +58,11 @@ let
     strict = "yes";
   }.${net.dnssec};
 
+  shapeDownload = net.sqm.downloadMbit > 0;
   sqmScript = pkgs.writeShellScript "90-strata-sqm" ''
     IFACE="$1"
     ACTION="$2"
+    case "$ACTION" in up|down) ;; *) exit 0 ;; esac
     [ -z "$IFACE" ] && exit 0
 
     ${lib.optionalString (net.sqm.interface != null) ''
@@ -97,8 +79,10 @@ let
     ''}
 
     TC="${pkgs.iproute2}/bin/tc"
-    IP="${pkgs.iproute2}/bin/ip"
-    IFB="ifb4''${IFACE:0:11}"
+    ${lib.optionalString shapeDownload ''
+      IP="${pkgs.iproute2}/bin/ip"
+      IFB="ifb4''${IFACE:0:11}"
+    ''}
 
     case "$ACTION" in
       up)
@@ -106,7 +90,7 @@ let
           bandwidth "${toString net.sqm.uploadMbit}Mbit" \
           rtt ${lib.escapeShellArg net.sqm.rtt} \
           diffserv4 nat dual-srchost no-split-gso
-        ${lib.optionalString (net.sqm.downloadMbit > 0) ''
+        ${lib.optionalString shapeDownload ''
           ${pkgs.kmod}/bin/modprobe ifb 2>/dev/null || true
           "$IP" link add "$IFB" type ifb 2>/dev/null || true
           "$IP" link set dev "$IFB" up
@@ -121,8 +105,10 @@ let
         ;;
       down)
         "$TC" qdisc del dev "$IFACE" root 2>/dev/null || true
-        "$TC" qdisc del dev "$IFACE" ingress 2>/dev/null || true
-        "$IP" link del "$IFB" 2>/dev/null || true
+        ${lib.optionalString shapeDownload ''
+          "$TC" qdisc del dev "$IFACE" ingress 2>/dev/null || true
+          "$IP" link del "$IFB" 2>/dev/null || true
+        ''}
         ;;
     esac
   '';

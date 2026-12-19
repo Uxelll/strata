@@ -2,7 +2,7 @@
 
 use super::design_system::{
     badge, btn, btn_click, checkbox, code_pill, empty_state, list_row, number_stepper, page_header,
-    panel, section_header, split_two_col, BadgeTone, BtnVariant,
+    panel, section_header, BadgeTone, BtnVariant,
 };
 use super::state::{ConfirmAction, WorkerMsg};
 use super::StrataApp;
@@ -33,7 +33,7 @@ impl StrataApp {
             .child(
                 btn(
                     "lc-direct-rb",
-                    "Direct Rebuild",
+                    "Rebuild without preview",
                     BtnVariant::Tonal,
                     false,
                     &t,
@@ -59,7 +59,7 @@ impl StrataApp {
             .child(
                 btn(
                     "lc-preview-rb",
-                    "Build & Preview Closure Diff",
+                    "Build preview",
                     BtnVariant::Primary,
                     false,
                     &t,
@@ -93,8 +93,8 @@ impl StrataApp {
 
         let build_panel = panel(&t)
             .child(section_header(
-                "Build & Activate NixOS Generation",
-                Some("Preview builds the closure first and shows exact package diffs before switching."),
+                "Apply your changes",
+                Some("Build a preview to see which packages will change before you switch."),
                 Some(build_btns),
                 &t,
             ))
@@ -119,7 +119,7 @@ impl StrataApp {
 
         let gens_body: AnyElement = if self.lifecycle.generations.is_empty() {
             empty_state(
-                "No System Generations",
+                "No Previous versions",
                 "No NixOS profile links found under /nix/var/nix/profiles.",
                 &t,
             )
@@ -242,12 +242,12 @@ impl StrataApp {
         let can_rollback = self.lifecycle.generations.len() >= 2;
         let gen_panel = panel(&t)
             .child(section_header(
-                "System Generations",
+                "Previous versions",
                 Some("Immutable NixOS generations under /nix/var/nix/profiles"),
                 Some(
                     btn_click(
                         "lc-rb-prev",
-                        "Rollback Previous",
+                        "Roll back one version",
                         BtnVariant::Danger,
                         !can_rollback,
                         &t,
@@ -271,7 +271,7 @@ impl StrataApp {
 
         let gc_panel = panel(&t)
             .child(section_header(
-                "Store Garbage Collection",
+                "Storage cleanup",
                 Some("Prune old generations & reclaim store space (active generation always preserved)."),
                 None,
                 &t,
@@ -320,7 +320,7 @@ impl StrataApp {
                     .child(
                         btn(
                             "lc-gc-m0",
-                            "Keep Latest N Generations",
+                            "Keep by count",
                             if self.lifecycle.clean_mode == 0 {
                                 BtnVariant::ChipActive
                             } else {
@@ -337,7 +337,7 @@ impl StrataApp {
                     .child(
                         btn(
                             "lc-gc-m1",
-                            "Keep Since Duration",
+                            "Keep by age",
                             if self.lifecycle.clean_mode == 1 {
                                 BtnVariant::ChipActive
                             } else {
@@ -391,7 +391,7 @@ impl StrataApp {
                         }),
                     ))
                     .child(
-                        btn("lc-gc-run", "Prune & Collect", BtnVariant::Danger, false, &t)
+                        btn("lc-gc-run", "Remove old versions", BtnVariant::Danger, false, &t)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 let mode = this.lifecycle.clean_mode;
                                 let keep = this.lifecycle.clean_keep.max(1) as usize;
@@ -418,10 +418,10 @@ impl StrataApp {
                                     )
                                 };
                                 this.open_confirm(
-                                    "Confirm Store Garbage Collection",
+                                    "Confirm Storage cleanup",
                                     msg,
                                     None,
-                                    "Prune & Collect",
+                                    "Remove old versions",
                                     true,
                                     ConfirmAction::CleanSystem {
                                         mode,
@@ -441,13 +441,14 @@ impl StrataApp {
             .flex_col()
             .gap(px(16.0))
             .child(page_header(
-                "System Lifecycle",
-                "Safe single-build closure preview & activation, atomic generation rollback, and Nix store GC.",
+                "Updates & rollback",
+                "Preview changes before applying them, or return to an earlier system version.",
                 None,
                 &t,
             ))
             .child(build_panel)
-            .child(split_two_col(gen_panel.into_any_element(), gc_panel.into_any_element()))
+            .child(gen_panel)
+            .child(self.details("cleanup", "Free up space by removing old versions", gc_panel, cx))
             .into_any_element()
     }
 }

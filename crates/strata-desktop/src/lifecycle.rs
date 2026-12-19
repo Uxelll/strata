@@ -279,6 +279,10 @@ pub(crate) fn canonicalize_manifest_for_diff(doc: &JsonValue) -> JsonValue {
         JsonValue::Bool(profile == "gaming"),
     );
     base.set_path(
+        &["desktop", "environment"],
+        JsonValue::String("plasma".into()),
+    );
+    base.set_path(
         &["desktop", "audioProfile"],
         JsonValue::String(
             if profile == "gaming" || profile == "workstation" {

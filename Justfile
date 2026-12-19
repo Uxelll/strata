@@ -14,7 +14,7 @@ build-themes:
 lint:
     shellcheck install.sh scripts/*.sh
 
-# Run WCAG 2.1 AA/AAA and perceptual hue audit across all 9 palettes (including Origin Stone & Origin Linen)
+# Run WCAG 2.1 AA/AAA and perceptual hue audit across all palettes
 audit-design:
     nix build .#checks.x86_64-linux.design-system --no-link
 
@@ -22,26 +22,31 @@ audit-design:
 check-origin:
     nix build .#checks.x86_64-linux.origin --no-link
 
-# Run Rust unit tests, self-test, and desktop bundle checks
-test:
-    nix build .#checks.x86_64-linux.app --no-link
-
-# Run all 11 NixOS architectural, Origin, stateless, storage, performance, security, orchestration, and desktop app checks
-check:
-    nix build \
-      .#checks.x86_64-linux.origin \
-      .#checks.x86_64-linux.stateless \
-      .#checks.x86_64-linux.storage \
-      .#checks.x86_64-linux.performance \
-      .#checks.x86_64-linux.network \
-      .#checks.x86_64-linux.security \
-      .#checks.x86_64-linux.desktop \
-      .#checks.x86_64-linux.design-system \
-      .#checks.x86_64-linux.orchestration \
-      .#checks.x86_64-linux.matrix \
-      .#checks.x86_64-linux.app \
-      --no-link
-
 # Run hyperfine startup & controller self-test latency benchmarks
 bench:
     bash scripts/bench.sh "$(nix build .#strata-desktop --no-link --print-out-paths | head -n 1)/bin/strata-desktop"
+
+# Quick local diagnostics, without building the desktop
+check-fast:
+    scripts/verify.sh check-fast
+
+# Rust core and privilege helper tests
+test-core:
+    scripts/verify.sh test-core
+
+# Application self-test, Rust suites, linkage and packaging
+test-integration:
+    scripts/verify.sh test-integration
+
+test: test-integration
+
+# Real GPUI windows in a disposable virtual display
+test-ui:
+    scripts/verify.sh test-ui
+
+# Check the packaged application and exercise its graphical workflows
+test-e2e: test-integration test-ui
+
+# All 11 host-platform Nix checks
+check:
+    scripts/verify.sh check

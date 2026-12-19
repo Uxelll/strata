@@ -20,10 +20,10 @@ StrataOS separates its native Rust control plane along strict privilege and depe
 
 ## 2. Control Center workspaces
 
-Manifest saves validate Schema v2, use locking and compare-and-swap protection, and keep a backup. The console displays current progress. The Control Center no longer writes an operation history.
+Manifest saves validate Schema v2, use locking and compare-and-swap protection, and keep a backup. Open **Activity** with Ctrl+J to view progress. Press Ctrl+K to search across all pages and actions. The Control Center no longer writes an operation history.
 
 1. **Overview** shows the current generation, manifest status, pending changes and edition controls.
-2. **System Lifecycle**:
+2. **Updates & rollback**:
    - **Single-Build Closure Preview & Activation**: Builds once into a temporary link, computes `nix store diff-closures`, presents a scrollable confirmation dialog, and activates (`switch` or `boot`) without redundant rebuilds.
    - **Store usage** shows space available under `/nix`. Use `nix flake update` in the flake directory to update inputs.
    - **System Generations, Diffs & Rollback**: Lists `/nix/var/nix/profiles/system-*-link` generations with UTC creation timestamps, NixOS labels, interactive **Diff vs Active** closure comparison, and atomic confirmation-gated rollback.
@@ -32,14 +32,14 @@ Manifest saves validate Schema v2, use locking and compare-and-swap protection, 
 4. **Packages** searches locked nixpkgs, verifies attributes and manages declared packages. Import or export package lists and rebuild to activate changes. Use `nix profile` separately for imperative packages.
 5. **Persistence**: Selects `minimal`, `workstation`, or `developer` preset, searches and filters custom declared paths alongside built-in persistence defaults (`stateless.nix` baseline), and adds/removes system or user `$HOME` persistent directories and files with path-traversal rejection.
 6. **Profiles & Features** selects a hardware role, validates compatibility, toggles features and imports or exports presets. Performance controls live in Configuration.
-7. **Design Themes** previews and applies the nine built-in palettes. Configure monitors in KDE or declare them under `desktop.monitors` in the manifest.
+7. **Themes** previews and applies the nine built-in palettes. Configure monitors in KDE or declare them under `desktop.monitors` in the manifest.
 8. **Security & SSH**: Configures kernel hardening tier (`relaxed`, `standard`, `strict`), nftables firewall + declarative TCP/UDP ports, AppArmor MAC, USBGuard, FIDO2/PC/SC keys, OpenSSH (with custom TCP port and lockout prevention), authorized public keys, declarative additional local users (`extraUsers` with `wheel` role & confirmation-gated removal), and isolated `0600` yescrypt password updates in `/persist/secrets/<user>.passwd`.
 9. **Btrfs Snapshots**: Displays live `/persist` mount usage alongside `/persist/.snapshots`, lists snapshots with UTC timestamps, creates read-only Btrfs snapshots, prunes oldest snapshots beyond retention count, configures automated snapshot schedule/retention/free-space guard (`strata.recovery.*`), and restores relative paths via CoW reflink copies.
-10. **Configuration Studio (`Setup & Config`)**: Tabbed studio providing a complete Schema v2 system setup form (with PCI GPU & PRIME auto-detection, JSON import, and Schema v2 JSON export), a raw `manifest.json` editor with live validation/formatting, and a Runtime Env configuration provenance viewer.
+10. **Configuration**: Tabbed studio providing a complete Schema v2 system setup form (with PCI GPU & PRIME auto-detection, JSON import, and Schema v2 JSON export), a raw `manifest.json` editor with live validation/formatting, and a Runtime Env configuration provenance viewer.
 11. **System Installer (6-Step Guided Wizard)**:
-   - **Step 1 — Welcome & Hardware**: Deferred live hardware readiness overview (CPU model & uarch, RAM/Swap & RAM-tiered Nix parallelism guard, UEFI/BIOS boot mode, PCI GPUs, network connectivity, kernel/compatibility warnings, and repair mode entry).
+   - **Step 1 — Welcome & Hardware**: Deferred live hardware readiness overview (CPU model & uarch, RAM/Swap & RAM-tiered Nix parallelism guard, UEFI/BIOS boot mode, PCI GPUs, network connectivity, kernel/compatibility warnings, and repair mode entry). Open **Installation tools and repair** to rescan drives or load a saved setup.
    - **Step 2 — Disk & Partitions**: Live-media-protected candidate disk selector, visual proportional **GPT + EFI ESP (512 MiB) + LUKS2 encrypted Btrfs (`/`, `/nix`, `/persist`, `/var/log`)** partition layout bar, explicit destructive-format warnings, and LUKS2 passphrase setup.
    - **Step 3 — Identity & Region**: Hostname, primary user account & live password confirmation match indicator, keyboard layout, timezone, and locale configuration.
-   - **Step 4 — Profile & Theme**: Hardware profile & persistence tier selection with detailed capability summaries and live StrataOS palette selector with color swatches.
-   - **Step 5 — Review & Confirm**: Complete target/configuration summary, inline validation blockers, Schema v2 preseed import/export (`0600`), dry-run staging toggle, and destructive wipe confirmation dialog.
+   - **Step 4 — Desktop** lets you select a profile and preview the theme. Graphical profiles offer KDE Plasma 6 or GNOME. The server profile runs without a desktop.
+   - **Step 5 — Review & Confirm**: Complete target/configuration summary, inline validation blockers, saved setup export (`0600`), dry-run staging toggle, and destructive wipe confirmation dialog.
    - **Step 6 — Install & Complete**: 5-stage live progress timeline, real elapsed timer, real per-stage timings (`Preflight`, `Disko`, `Target Prep`, `nixos-install`), expandable technical console log, actionable error recovery guidance on failure, and post-install summary with confirmation-gated `Reboot System`.

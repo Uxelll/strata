@@ -247,6 +247,8 @@
         in
         strataPackages // {
           disko = disko.packages.${system}.disko;
+          hook-python = pkgs.python3;
+          test-core = strataPackages.strata-priv-helper.overrideAttrs (_: { doCheck = true; });
           vm-test-stateless = import ./tests/vm-stateless.nix {
             inherit pkgs strataModule;
           };
@@ -313,6 +315,20 @@
           default = pkgs.mkShell {
             packages = with pkgs; [
               rustc
+              rust-analyzer
+              gdb
+              lldb
+              strace
+              lsof
+              perf
+              qemu
+              bubblewrap
+              xvfb-run
+              xdotool
+              tesseract
+              imagemagick
+              mesa
+              dejavu_fonts
               cargo
               clippy
               rustfmt
@@ -351,8 +367,12 @@
               libglvnd
               openssl
             ]);
+            STRATA_TEST_FONTS = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; };
+            STRATA_TEST_ICD = "${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.${pkgs.stdenv.hostPlatform.parsed.cpu.name}.json";
             STRATA_CONTRACT_JSON = "${pkgs.writeText "strata-contract.json" (builtins.toJSON strataLib.contract)}";
             STRATA_THEMES_JSON = "${pkgs.writeText "strata-themes.json" strataLib.assets.themesJson}";
+            STRATA_APPSTREAM = import ./nix/appstream.nix { inherit pkgs; };
+            STRATA_CURL = "${pkgs.curl}/bin/curl";
             STRATA_MANIFEST_EXAMPLE_JSON = "${./manifest.example.json}";
             STRATA_MANIFEST_ORIGIN_JSON = "${./manifest.origin.json}";
           };

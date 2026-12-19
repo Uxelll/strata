@@ -141,7 +141,12 @@ in
         type = types.bool;
         default = cfg.profile != "server";
         defaultText = lib.literalExpression ''config.strata.profile != "server"'';
-        description = "Enable the KDE Plasma 6 Wayland desktop environment.";
+        description = "Enable the graphical desktop.";
+      };
+      environment = mkOption {
+        type = types.enum contract.desktopEnvironments;
+        default = "plasma";
+        description = "Desktop environment for graphical profiles.";
       };
       profile = mkOption {
         type = types.enum [ "standard" "reduced-motion" ];
@@ -189,7 +194,7 @@ in
       palette = mkOption {
         type = types.enum contract.palettes;
         default = "obsidian-cyan";
-        description = "Active StrataOS design system palette (5 dark + 2 daylight WCAG-verified schemes).";
+        description = "Active StrataOS design system palette for the desktop and applications.";
       };
     };
 

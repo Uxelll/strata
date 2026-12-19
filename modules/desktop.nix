@@ -1,9 +1,10 @@
-# StrataOS Desktop Experience: KDE Plasma 6 Wayland, PipeWire Pro-Audio, Curated Applications,
+# StrataOS Desktop Experience: KDE Plasma 6 or GNOME, PipeWire Pro-Audio, Curated Applications,
 # Declarative Multi-Monitor Topology, and Capability-Checked VRR.
 { config, lib, pkgs, ... }:
 
 let
   cfg = config.strata;
+  plasma = cfg.desktop.environment == "plasma";
 
   monitorCmds = lib.concatMapStringsSep "\n" (m:
     let
@@ -26,7 +27,7 @@ in
     # Post-processes the binary-cached package without recompiling C++/Qt6/KF6 from source.
     # Audited on nixpkgs Plasma 6.8.2: keep until verified on a live Plasma 6 Wayland session
     # that `kconf_update_bin/gtk_theme` no longer crashes on clean stateless home directories.
-    nixpkgs.overlays = [
+    nixpkgs.overlays = lib.optionals plasma [
       (final: prev: {
         kdePackages = prev.kdePackages.overrideScope (_kfinal: kprev: {
           kde-gtk-config = final.runCommandLocal "kde-gtk-config-${kprev.kde-gtk-config.version}" {
@@ -44,17 +45,19 @@ in
     ];
 
     # ── KDE Plasma 6 Wayland Compositor & Display Manager ───────────────────
-    services.desktopManager.plasma6.enable = true;
-    services.displayManager.plasma-login-manager.enable = true;
+    services.desktopManager.plasma6.enable = plasma;
+    services.displayManager.plasma-login-manager.enable = plasma;
+    services.desktopManager.gnome.enable = !plasma;
+    services.displayManager.gdm.enable = !plasma;
 
     # Ensure /run/opengl-driver and /run/plasmalogin tmpfiles are materialized before greeter starts.
-    systemd.services.plasmalogin = {
+    systemd.services.plasmalogin = lib.mkIf plasma {
       after = [ "systemd-tmpfiles-setup.service" ];
       requires = [ "systemd-tmpfiles-setup.service" ];
     };
 
-    programs.kde-pim.enable = lib.mkIf (cfg.edition == "origin") false;
-    environment.plasma6.excludePackages = with pkgs.kdePackages; [
+    programs.kde-pim.enable = lib.mkIf (plasma && cfg.edition == "origin") false;
+    environment.plasma6.excludePackages = with pkgs.kdePackages; lib.optionals plasma ([
       plasma-browser-integration
       konsole
       oxygen
@@ -68,13 +71,13 @@ in
     ] ++ lib.optionals (cfg.edition == "origin") [
       discover
       qrca
-    ];
+    ]);
 
     # Prevent background file indexing spikes on desktop/laptop storage.
-    environment.etc."xdg/baloofilerc".text = ''
+    environment.etc."xdg/baloofilerc" = lib.mkIf plasma { text = ''
       [Basic Settings]
       Indexing-Enabled=false
-    '';
+    ''; };
 
     # ── PipeWire Low-Latency Audio & Multimedia ─────────────────────────────
     services.pulseaudio.enable = false;
@@ -116,6 +119,10 @@ in
     };
 
     # ── Wayland Native Session Environment ──────────────────────────────────
+    # A stateless home loses ~/.nix-profile until Nix runs again. Include the
+    # persistent profile directly so the first desktop index sees share/ and bin/.
+    environment.profiles = [ "$HOME/.local/state/nix/profiles/profile" ];
+
     environment.sessionVariables = {
       NIXOS_OZONE_WL = "1";
       QT_QPA_PLATFORM = "wayland;xcb";
@@ -147,10 +154,8 @@ in
     # ── XDG Desktop Portals & Sandboxed App Support ─────────────────────────
     xdg.portal = {
       enable = true;
-      extraPortals = [
-        pkgs.kdePackages.xdg-desktop-portal-kde
-        pkgs.xdg-desktop-portal-gtk
-      ];
+      extraPortals = [ pkgs.xdg-desktop-portal-gtk ]
+        ++ lib.optional plasma pkgs.kdePackages.xdg-desktop-portal-kde;
     };
 
     services.flatpak.enable = cfg.features.flatpak;
@@ -161,6 +166,7 @@ in
       firefox
       pipewire.jack
       wl-clipboard
+    ] ++ lib.optionals plasma [
       kdePackages.dolphin
       kdePackages.ark
       kdePackages.spectacle
@@ -172,7 +178,7 @@ in
     ];
 
     # ── Declarative Monitor Topology & Capability-Checked VRR Service ───────
-    systemd.user.services.strata-display-apply = {
+    systemd.user.services.strata-display-apply = lib.mkIf plasma {
       description = "StrataOS Declarative Monitor Layout & Capability-Checked VRR Engine";
       wantedBy = [ "plasma-workspace.target" "graphical-session.target" ];
       after = [ "plasma-kwin_wayland.service" "graphical-session.target" ];

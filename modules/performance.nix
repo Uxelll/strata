@@ -13,8 +13,8 @@ let
     else if cfg.profile == "laptop" then "scx_lavd"
     else "scx_bpfland";
 
-  scxEnabled = cfg.performance.tuning && effectiveScheduler != "none";
-  isLowLatency = cfg.performance.tuning && builtins.elem cfg.profile [ "desktop" "laptop" "gaming" ];
+  scxEnabled = effectiveScheduler != "none";
+  isLowLatency = builtins.elem cfg.profile [ "desktop" "laptop" "gaming" ];
 
   scxMode =
     if cfg.profile == "powersave" || cfg.profile == "laptop" then "PowerSave"
@@ -67,21 +67,16 @@ in
         ctl="${pkgs.power-profiles-daemon}/bin/powerprofilesctl"
         target="${targetPowerProfile}"
         ${lib.optionalString (cfg.profile == "laptop") ''
-          found_mains=0
-          any_online=0
           for ps in /sys/class/power_supply/*; do
             [ -r "$ps/type" ] && [ -r "$ps/online" ] || continue
-            if [ "$(cat "$ps/type")" = "Mains" ]; then
-              found_mains=1
-              if [ "$(cat "$ps/online")" = "1" ]; then
-                any_online=1
-                break
-              fi
-            fi
+            IFS= read -r kind < "$ps/type" || continue
+            [ "$kind" = "Mains" ] || continue
+            IFS= read -r online < "$ps/online" || continue
+            case "$online" in
+              0) target="power-saver" ;;
+              1) target="balanced"; break ;;
+            esac
           done
-          if [ "$found_mains" = "1" ] && [ "$any_online" = "0" ]; then
-            target="power-saver"
-          fi
         ''}
         "$ctl" set "$target" 2>/dev/null || "$ctl" set balanced 2>/dev/null || true
       '';

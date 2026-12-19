@@ -192,11 +192,11 @@ in
     };
 
     # ── Plasma Session Theme & Wallpaper Sync (Respects Runtime Theme Choice) ─
-    systemd.user.services.strata-plasma-theme-sync = lib.mkIf cfg.desktop.enable {
+    systemd.user.services.strata-plasma-theme-sync = lib.mkIf (cfg.desktop.enable && cfg.desktop.environment == "plasma") {
       description = "StrataOS KDE Plasma Theme & Wallpaper Synchronizer";
       wantedBy = [ "plasma-workspace.target" ];
       after = [ "plasma-plasmashell.service" "strata-user-seeds.service" ];
-      path = [ pkgs.kdePackages.plasma-workspace ];
+      path = [ pkgs.kdePackages.plasma-workspace pkgs.systemd pkgs.jq ];
       serviceConfig = {
         Type = "oneshot";
         RemainAfterExit = true;
@@ -223,11 +223,21 @@ in
 
         WALLPAPER="$THEME_DIR/wallpaper.svg"
         [ -f "$WALLPAPER" ] || WALLPAPER="/run/current-system/sw/share/wallpapers/StrataOS/contents/images/$THEME_ID.svg"
-        if [ -f "$WALLPAPER" ]; then
-          plasma-apply-wallpaperimage "$WALLPAPER" 2>/dev/null || true
-        fi
         plasma-apply-colorscheme "$THEME_ID" 2>/dev/null || true
         plasma-apply-desktoptheme "$PLASMA_THEME" 2>/dev/null || true
+
+        # Plasma can report success before any desktop exists. Check screen
+        # zero after applying to all desktops, including on retry.
+        for attempt in {1..15}; do
+          plasma-apply-wallpaperimage "$WALLPAPER" || true
+          sleep 1
+          if busctl --user --timeout=2s --json=short call org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell wallpaper u 0 |
+            jq -e --arg image "file://$WALLPAPER" '.data[0].Image.data == $image' >/dev/null; then
+            exit 0
+          fi
+        done
+        echo "Plasma did not confirm wallpaper $WALLPAPER" >&2
+        exit 1
       '';
     };
   };

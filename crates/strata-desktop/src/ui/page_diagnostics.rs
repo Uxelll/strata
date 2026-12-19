@@ -110,8 +110,9 @@ impl StrataApp {
             .flex_wrap()
             .gap(px(6.0))
             .child(
-                btn("dg-gc-jump", "Store GC →", BtnVariant::Tonal, false, &t).on_click(
+                btn("dg-gc-jump", "Storage cleanup →", BtnVariant::Tonal, false, &t).on_click(
                     cx.listener(|this, _, _, cx| {
+                        this.expanded_sections.insert("cleanup");
                         this.switch_to_page("lifecycle", cx);
                     }),
                 ),
@@ -125,8 +126,8 @@ impl StrataApp {
                 .flex_col()
                 .gap(px(16.0))
                 .child(page_header(
-                    "Diagnostics & Drift Auditor",
-                    "Non-blocking checks across mount topology, 0600 secrets, sched_ext, THP, PSI OOM, hardware drift, and ephemeral $HOME folders.",
+                    "Diagnostics",
+                    "Check system health and find files that could disappear after a restart.",
                     Some(toolbar),
                     &t,
                 ))
@@ -241,7 +242,7 @@ impl StrataApp {
 
         let checks_panel = panel(&t)
             .child(section_header(
-                "Subsystem Health Checks",
+                "System checks",
                 Some("Kernel, security, storage, and stateless runtime assertions"),
                 Some(filter_bar),
                 &t,
@@ -250,7 +251,7 @@ impl StrataApp {
 
         let drift_body: AnyElement = if rep.unpersisted_home.is_empty() {
             empty_state(
-                "Zero Ephemeral Home Drift",
+                "No files at risk",
                 "All top-level $HOME directories and files are covered by declarative persistence.",
                 &t,
             )
@@ -316,7 +317,7 @@ impl StrataApp {
 
         let drift_panel = panel(&t)
             .child(section_header(
-                "Ephemeral $HOME Drift",
+                "Home files at risk",
                 Some("Top-level ~/ directories and files not yet declared in /persist (reset on reboot)"),
                 None,
                 &t,
@@ -357,8 +358,8 @@ impl StrataApp {
 
         let sugg_panel = panel(&t)
             .child(section_header(
-                "Maintenance & Recommended Actions",
-                Some("Prioritized guidance and direct links to remediation tools"),
+                "Recommended actions",
+                Some("Start with the issues listed first."),
                 Some(maint_btns),
                 &t,
             ))
@@ -370,8 +371,8 @@ impl StrataApp {
             .flex_col()
             .gap(px(16.0))
             .child(page_header(
-                "Diagnostics & Drift Auditor",
-                "Non-blocking checks across mount topology, 0600 secrets, sched_ext, THP, PSI OOM, hardware drift, and ephemeral $HOME folders.",
+                "Diagnostics",
+                "Check system health and find files that could disappear after a restart.",
                 Some(toolbar),
                 &t,
             ))
@@ -379,8 +380,8 @@ impl StrataApp {
             .when(self.diag.loading, |d| {
                 d.child(loading_state("Refreshing diagnostics report...", &t))
             })
-            .child(checks_panel)
-            .child(split_two_col(drift_panel.into_any_element(), sugg_panel.into_any_element()))
+            .child(sugg_panel)
+            .child(split_two_col(checks_panel.into_any_element(), drift_panel.into_any_element()))
             .into_any_element()
     }
 }

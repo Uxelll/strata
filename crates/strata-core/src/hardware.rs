@@ -5,6 +5,7 @@
 
 use std::env;
 use std::fs;
+use std::io::{self, BufRead, BufReader};
 use std::path::Path;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -179,18 +180,17 @@ pub struct CpuInfo {
 }
 
 pub fn parse_cpuinfo_model(raw: &str) -> String {
-    for line in raw.lines() {
-        if let Some((k, v)) = line.split_once(':') {
-            let key = k.trim();
-            if key == "model name" || key == "Model" || key == "Hardware" {
-                let model = v.trim();
-                if !model.is_empty() {
-                    return model.to_string();
-                }
-            }
-        }
-    }
-    "Generic Linux Processor".to_string()
+    raw.lines()
+        .find_map(model_field)
+        .unwrap_or("Generic Linux Processor")
+        .to_owned()
+}
+
+fn model_field(line: &str) -> Option<&str> {
+    let (key, value) = line.split_once(':')?;
+    let value = value.trim();
+    (matches!(key.trim(), "model name" | "Model" | "Hardware") && !value.is_empty())
+        .then_some(value)
 }
 
 pub fn detect_x86_64_uarch_from(cpuinfo: &str) -> &'static str {
@@ -229,13 +229,37 @@ pub fn detect_x86_64_uarch_from(cpuinfo: &str) -> &'static str {
     }
 }
 
+// Linux repeats flags per processor. Stop once both first-match fields are known.
+// Without x86 flags, keep scanning for a trailing ARM Hardware field.
+fn cpuinfo_prefix(mut reader: impl BufRead, need_model: bool) -> io::Result<String> {
+    let mut raw = String::new();
+    let mut have_model = !need_model;
+    let mut have_flags = false;
+    while !(have_model && have_flags) {
+        let start = raw.len();
+        if reader.read_line(&mut raw)? == 0 {
+            break;
+        }
+        let line = &raw[start..];
+        have_model |= model_field(line).is_some();
+        have_flags |= line.starts_with("flags");
+    }
+    Ok(raw)
+}
+
+fn read_cpuinfo(need_model: bool) -> String {
+    fs::File::open("/proc/cpuinfo")
+        .and_then(|file| cpuinfo_prefix(BufReader::new(file), need_model))
+        .unwrap_or_default()
+}
+
 pub fn detect_x86_64_uarch() -> &'static str {
-    let cpuinfo = fs::read_to_string("/proc/cpuinfo").unwrap_or_default();
+    let cpuinfo = read_cpuinfo(false);
     detect_x86_64_uarch_from(&cpuinfo)
 }
 
 pub fn read_cpu_info() -> CpuInfo {
-    let cpuinfo = fs::read_to_string("/proc/cpuinfo").unwrap_or_default();
+    let cpuinfo = read_cpuinfo(true);
     CpuInfo {
         model_name: parse_cpuinfo_model(&cpuinfo),
         core_count: detect_cpu_count(),
@@ -469,6 +493,21 @@ mod tests {
         assert!((usage.used_gib - 20.0).abs() < 0.01);
         assert!((usage.avail_gib - 80.0).abs() < 0.01);
         assert!(parse_df_mib_usage("/persist", "bad").is_none());
+    }
+
+    #[test]
+    fn cpuinfo_stops_after_required_fields() {
+        let raw = "flags : avx\nmodel name : Test\nprocessor : 1\n";
+        assert_eq!(
+            cpuinfo_prefix(raw.as_bytes(), false).unwrap(),
+            "flags : avx\n"
+        );
+        assert_eq!(
+            cpuinfo_prefix(raw.as_bytes(), true).unwrap(),
+            "flags : avx\nmodel name : Test\n"
+        );
+        let arm = "Features : fp\nHardware : Board\n";
+        assert_eq!(cpuinfo_prefix(arm.as_bytes(), true).unwrap(), arm);
     }
 
     #[test]

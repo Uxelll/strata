@@ -25,7 +25,7 @@ impl StrataApp {
         };
         let active_theme = get_theme(&status.palette);
         let is_origin = status.edition == "origin";
-        let hdr_actions = div()
+        let edition_actions = div()
             .flex()
             .flex_row()
             .flex_wrap()
@@ -62,8 +62,27 @@ impl StrataApp {
                     })),
                 )
             })
+            .into_any_element();
+
+        let (headline, guidance, action, target) = if !status.manifest_exists {
+            ("Set up your system", "Create a configuration below to start tracking changes.", "Open configuration", "settings")
+        } else if !status.manifest_valid {
+            ("Check your configuration", "Fix the errors below before building a new version.", "Edit configuration", "settings")
+        } else {
+            match diff_res.as_ref().map(|d| d.pending_state) {
+                Ok(PendingState::Synced) => ("Your settings are in sync", "Your saved settings match the active system.", "Explore packages", "packages"),
+                Ok(PendingState::RebootRequired) => ("Restart to finish", "A new version is ready for your next boot. Save your work before restarting.", "View versions", "lifecycle"),
+                Ok(PendingState::RebuildNeeded) => ("Changes are ready to review", "Check the changes below, then build a preview before switching.", "Review updates", "lifecycle"),
+                Ok(PendingState::NoBaseline) => ("Set up your first build", "Build your saved configuration to establish a starting point.", "View build options", "lifecycle"),
+                Err(_) => ("Unable to compare settings", "Check the configuration file and review the error below.", "Open configuration", "settings"),
+            }
+        };
+        let hdr_actions = div()
+            .flex()
+            .flex_wrap()
+            .gap(px(10.0))
             .child(
-                btn("ov-health", "Health Audit", BtnVariant::Tonal, false, &t).on_click(
+                btn("ov-health", "Run diagnostics", BtnVariant::Tonal, false, &t).on_click(
                     cx.listener(|this, _, _, cx| {
                         this.switch_to_page("diagnostics", cx);
                         this.trigger_async_diagnostics(false, false, false, None, cx);
@@ -73,13 +92,13 @@ impl StrataApp {
             .child(
                 btn(
                     "ov-rebuild",
-                    "Rebuild & Preview",
+                    action,
                     BtnVariant::Primary,
                     false,
                     &t,
                 )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.switch_to_page("lifecycle", cx);
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.switch_to_page(target, cx);
                 })),
             )
             .into_any_element();
@@ -93,7 +112,7 @@ impl StrataApp {
             BadgeTone::Err
         };
         let s1_tile = metric_tile(
-            "1 · DESIRED MANIFEST",
+            "DEVICE",
             status.hostname.clone(),
             format!(
                 "{} · User {} · Profile {} · Kernel {}",
@@ -107,7 +126,7 @@ impl StrataApp {
                 div().px(px(12.0)).pb(px(12.0)).child(
                     btn(
                         "ov-init-manifest",
-                        "Initialize Origin manifest.json",
+                        "Create Origin configuration",
                         BtnVariant::Primary,
                         false,
                         &t,
@@ -128,20 +147,20 @@ impl StrataApp {
                     BadgeTone::Warn,
                 ),
                 PendingState::RebootRequired => {
-                    ("Staged (--boot)".into(), d.reason.clone(), BadgeTone::Warn)
+                    ("Restart needed".into(), d.reason.clone(), BadgeTone::Warn)
                 }
-                PendingState::Synced => ("0 pending".into(), d.reason.clone(), BadgeTone::Ok),
-                PendingState::NoBaseline => ("Initial".into(), d.reason.clone(), BadgeTone::Info),
+                PendingState::Synced => ("In sync".into(), d.reason.clone(), BadgeTone::Ok),
+                PendingState::NoBaseline => ("First build".into(), "No active configuration to compare yet.".into(), BadgeTone::Info),
             },
             Err(e) => ("Unavailable".into(), e.clone(), BadgeTone::Err),
         };
-        let s2_tile = metric_tile("2 · PENDING CHANGES", s2_val, s2_sub, s2_tone, &t);
+        let s2_tile = metric_tile("CONFIGURATION", s2_val, s2_sub, s2_tone, &t);
 
         let s3_tile = metric_tile(
-            "3 · ACTIVATED SYSTEM",
-            format!("Gen {}", status.current_generation),
+            "RUNNING VERSION",
+            format!("Generation {}", super::design_system::generation_label(&status.current_generation)),
             format!(
-                "Persistence: {} · {} Btrfs snapshot(s)",
+                "{} · Snapshots: {}",
                 status.persistence_preset, status.snapshot_count
             ),
             BadgeTone::Info,
@@ -167,7 +186,7 @@ impl StrataApp {
                 diff_btns = diff_btns.child(
                     btn(
                         "ov-diff-rb",
-                        "Rebuild & Switch",
+                        "View build options",
                         BtnVariant::Primary,
                         false,
                         &t,
@@ -180,7 +199,7 @@ impl StrataApp {
             if d.has_backup {
                 has_diff_action = true;
                 diff_btns = diff_btns.child(
-                    btn("ov-diff-bak", "Restore .bak", BtnVariant::Danger, false, &t).on_click(
+                    btn("ov-diff-bak", "Restore backup", BtnVariant::Danger, false, &t).on_click(
                         cx.listener(|this, _, _, cx| {
                             this.open_confirm(
                                 "Restore Backup Manifest",
@@ -197,22 +216,19 @@ impl StrataApp {
             }
         }
         let baseline_sub = match &diff_res {
-            Ok(d) => format!(
-                "Target: {} · Baseline: {}",
-                self.cfg.manifest_path.value.display(),
-                d.source.label()
-            ),
+            Ok(d) if d.pending_state == PendingState::NoBaseline => "Saved configuration".into(),
+            Ok(d) => format!("Comparing saved settings with {}", d.source.label()),
             Err(_) => format!("Target: {}", self.cfg.manifest_path.value.display()),
         };
 
         let diff_body: AnyElement = match &diff_res {
             Ok(diff) => match diff.pending_state {
                 PendingState::NoBaseline => {
-                    empty_state("No Baseline Snapshot Yet", diff.reason.clone(), &t)
+                    empty_state("No previous build", "After your first build, changes to your configuration will appear here.", &t)
                         .into_any_element()
                 }
                 PendingState::Synced => {
-                    empty_state("Manifest Synchronized", diff.reason.clone(), &t).into_any_element()
+                    empty_state("No pending changes", "You can keep using this version.", &t).into_any_element()
                 }
                 PendingState::RebootRequired if diff.changes.is_empty() => {
                     empty_state("Staged for Next Boot", diff.reason.clone(), &t).into_any_element()
@@ -267,7 +283,7 @@ impl StrataApp {
 
         let left_panel = panel(&t)
             .child(section_header(
-                "Pending Manifest Diff",
+                "Changes to review",
                 Some(&baseline_sub),
                 if has_diff_action {
                     Some(diff_btns.into_any_element())
@@ -278,7 +294,7 @@ impl StrataApp {
             ))
             .child(diff_body);
 
-        // Right Column: System Inspector + Quick Workflows
+        // Right Column: System details + Quick Workflows
         let meta_rows = [
             (
                 "Distribution",
@@ -288,6 +304,7 @@ impl StrataApp {
                 "Hostname / User",
                 format!("{} / {}", status.hostname, status.username),
             ),
+            ("Configuration file", self.cfg.manifest_path.value.display().to_string()),
             ("Hardware Profile", status.profile.clone()),
             ("Kernel Track", status.kernel_track.clone()),
             ("Persistence Tier", status.persistence_preset.clone()),
@@ -306,8 +323,8 @@ impl StrataApp {
 
         let insp_panel = panel(&t)
             .child(section_header(
-                "System Inspector",
-                Some("Resolved runtime & manifest metadata"),
+                "System details",
+                Some("Current settings and configuration paths"),
                 None,
                 &t,
             ))
@@ -341,8 +358,8 @@ impl StrataApp {
 
         let wf_panel = panel(&t)
             .child(section_header(
-                "Direct Workflows",
-                Some("Jump to common operations"),
+                "Quick links",
+                None,
                 None,
                 &t,
             ))
@@ -356,7 +373,7 @@ impl StrataApp {
                     .children(
                         [
                             ("Packages", "packages"),
-                            ("Profiles & Features", "profiles"),
+                            ("Profiles & features", "profiles"),
                             ("Persistence", "persistence"),
                             ("Themes", "themes"),
                         ]
@@ -384,8 +401,9 @@ impl StrataApp {
             .flex()
             .flex_col()
             .gap(px(14.0))
-            .child(insp_panel)
-            .child(wf_panel);
+            .child(wf_panel)
+            .child(self.details("device-info", "Device and configuration details", insp_panel, cx))
+            .child(self.details("edition", "Change or reset edition", edition_actions, cx));
 
         div()
             .w_full()
@@ -393,12 +411,8 @@ impl StrataApp {
             .flex_col()
             .gap(px(16.0))
             .child(page_header(
-                if is_origin {
-                    "StrataOS Origin"
-                } else {
-                    "System Overview"
-                },
-                "Review pending changes before rebuilding your system.",
+                headline,
+                guidance,
                 Some(hdr_actions),
                 &t,
             ))
@@ -408,7 +422,7 @@ impl StrataApp {
                 |d| {
                     d.child(callout(
                         BadgeTone::Err,
-                        "SCHEMA v2 ERROR",
+                        "Configuration errors",
                         status.manifest_errors.join("; "),
                         None,
                         &t,

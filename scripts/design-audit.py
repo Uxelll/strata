@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 StrataOS Design System & WCAG 2.1 Perceptual Contrast Auditor.
-Verifies all 7 StrataOS themes (5 dark + 2 daylight) satisfy:
+Verifies all StrataOS themes satisfy:
   - Valid 6-digit hex colors across all Base24 slots.
   - WCAG 2.1 AAA (>= 7.0:1) primary body text (base05 vs base00).
   - WCAG 2.1 AA (>= 4.5:1) across all 14 semantic & bright accent text slots
@@ -78,8 +78,8 @@ def main(json_path: str) -> int:
     print(f"Themes       : {len(themes)} (Dark + Daylight)")
     print()
 
-    if len(themes) < 9:
-        failures.append(f"themes: expected at least 9 themes (including Origin Stone & Origin Linen), got {len(themes)}")
+    if len(themes) < 13:
+        failures.append(f"themes: expected at least 13 themes (including Origin Stone & Origin Linen), got {len(themes)}")
 
     for required in ("origin-stone", "origin-linen"):
         if required not in themes:
@@ -87,8 +87,8 @@ def main(json_path: str) -> int:
 
     dark_count = sum(1 for t in themes.values() if t.get("polarity") == "dark")
     light_count = sum(1 for t in themes.values() if t.get("polarity") == "light")
-    if dark_count < 6 or light_count < 3:
-        failures.append(f"themes: expected at least 6 dark and 3 light themes, got {dark_count} dark / {light_count} light")
+    if dark_count < 8 or light_count < 5:
+        failures.append(f"themes: expected at least 8 dark and 5 light themes, got {dark_count} dark / {light_count} light")
 
     for name, theme in themes.items():
         for slot in ALL_SLOTS:
@@ -102,6 +102,13 @@ def main(json_path: str) -> int:
         fg_contrast = contrast_ratio(fg, bg)
         muted_contrast = contrast_ratio(theme["base03"], bg)
         print(f"== Theme: {name} ({polarity}, bg={bg}, fg={fg}, contrast={fg_contrast:.2f}:1) ==")
+
+        if theme["contrast"] != f"{fg_contrast:.2f}:1":
+            failures.append(f"{name}: displayed contrast differs from measured body contrast")
+        for surface in ("base00", "base01"):
+            for label in ("base03", "primary"):
+                if contrast_ratio(theme[label], theme[surface]) < 4.5:
+                    failures.append(f"{name}: {label} on {surface} falls below 4.5:1")
 
         if fg_contrast < 7.0:
             failures.append(f"{name}.base05 primary text contrast {fg_contrast:.2f} < 7.0 (WCAG AAA)")

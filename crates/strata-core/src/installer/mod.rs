@@ -75,6 +75,7 @@ pub struct InstallerWizardState {
     pub password_confirm: String,
     pub password_hash: String,
     pub profile: String,
+    pub desktop_environment: String,
     pub palette: String,
     pub encryption: bool,
     pub use_login_pw_for_luks: bool,
@@ -116,6 +117,7 @@ impl InstallerWizardState {
             password: String::new(),
             password_confirm: String::new(),
             password_hash: String::new(),
+            desktop_environment: "plasma".into(),
             profile: if has_battery { "laptop" } else { "desktop" }.into(),
             palette: if is_origin {
                 "origin-stone"
@@ -203,6 +205,12 @@ impl InstallerWizardState {
         if !editions().contains(&self.edition.as_str()) {
             errs.push(format!("Invalid edition '{}'.", self.edition));
         }
+        if !crate::contract::desktop_environments().contains(&self.desktop_environment.as_str()) {
+            errs.push(format!(
+                "Invalid desktop environment '{}'.",
+                self.desktop_environment
+            ));
+        }
         if !profiles().contains(&self.profile.as_str()) {
             errs.push(format!("Invalid profile '{}'.", self.profile));
         }
@@ -283,6 +291,13 @@ impl InstallerWizardState {
                 JsonValue::String(self.locale.trim().to_string()),
             ),
             ("profile".into(), JsonValue::String(self.profile.clone())),
+            (
+                "desktop".into(),
+                JsonValue::Object(vec![(
+                    "environment".into(),
+                    JsonValue::String(self.desktop_environment.clone()),
+                )]),
+            ),
             (
                 "keyboard".into(),
                 JsonValue::Object(vec![(
@@ -412,6 +427,11 @@ impl InstallerWizardState {
             password_confirm: password.clone(),
             password,
             password_hash,
+            desktop_environment: norm
+                .get_path(&["desktop", "environment"])
+                .and_then(JsonValue::as_str)
+                .unwrap_or("plasma")
+                .into(),
             profile: norm
                 .get("profile")
                 .and_then(|v| v.as_str())
@@ -892,10 +912,13 @@ mod tests {
         wiz.password = "login-pass-1".into();
         wiz.password_confirm = "login-pass-1".into();
 
+        assert_eq!(wiz.desktop_environment, "plasma");
+        wiz.desktop_environment = "gnome".into();
         let exported = dir.join("exported.json");
         wiz.export_preseed_file(&exported).unwrap();
 
         let (mut imported, _) = InstallerWizardState::from_preseed_file(&exported).unwrap();
+        assert_eq!(imported.desktop_environment, "gnome");
         assert!(imported.encryption);
         assert!(!imported.password_hash.is_empty());
         assert!(!imported.use_login_pw_for_luks);

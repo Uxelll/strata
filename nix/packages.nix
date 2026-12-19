@@ -162,6 +162,8 @@ POLICY
     STRATA_PRIV_HELPER_BIN = "${strata-priv-helper}/bin/strata-priv-helper";
     STRATA_CONTRACT_JSON = "${contractJson}";
     STRATA_THEMES_JSON = "${themesJson}";
+    STRATA_APPSTREAM = import ./appstream.nix { inherit pkgs; };
+    STRATA_CURL = "${pkgs.curl}/bin/curl";
     STRATA_MANIFEST_EXAMPLE_JSON = "${manifestExample}";
     STRATA_MANIFEST_ORIGIN_JSON = "${manifestOrigin}";
 

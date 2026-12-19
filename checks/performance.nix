@@ -20,6 +20,11 @@ let
   powersaveCfg = mkProf "powersave" { };
   noScxCfg = mkProf "desktop" { performance.scheduler = "none"; };
 
+  laptopPolicy = pkgs.writeShellScript "test-laptop-policy" (builtins.replaceStrings
+    [ "/sys/class/power_supply" "${pkgs.power-profiles-daemon}/bin/powerprofilesctl" ]
+    [ "$PWD/supplies" "$PWD/ctl" ]
+    laptopCfg.systemd.services.strata-power-policy.script);
+
   assertions = [
     # 1. sched_ext profile selection via scx-loader
     (desktopCfg.services.scx-loader.enable == true)
@@ -103,5 +108,27 @@ in
 assert lib.all (x: x) assertions;
 pkgs.runCommandLocal "check-strata-performance" { } ''
   test -f "${pkgs.scx-loader}/share/polkit-1/actions/org.scx.Loader.policy"
+  mkdir -p supplies/AC supplies/Dock
+  cat > ctl <<'EOF'
+  #!${pkgs.runtimeShell}
+  echo "$@" >> calls
+  [ "$2" != "$reject" ]
+  EOF
+  chmod +x ctl
+  expect() {
+    : > calls
+    ${laptopPolicy}
+    diff -u <(printf '%s\n' "$@") calls
+  }
+  echo Mains > supplies/AC/type
+  : > supplies/AC/online
+  expect "set balanced"
+  echo 0 > supplies/AC/online
+  expect "set power-saver"
+  reject=power-saver expect "set power-saver" "set balanced"
+  echo Mains > supplies/Dock/type
+  echo 1 > supplies/Dock/online
+  expect "set balanced"
+
   echo "PASS: Hardware-aware performance profiles, sched_ext, oomd, and ananicy verified." > "$out"
 ''

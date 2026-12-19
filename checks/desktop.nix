@@ -40,6 +40,13 @@ let
     };
   }).config;
 
+  gnomeCfg = (strataLib.mkStrataSystem {
+    strata = {
+      desktop.environment = "gnome";
+      storage.disk = "/dev/vda";
+    };
+  }).config;
+
   serverCfg = (strataLib.mkStrataSystem {
     strata = {
       profile = "server";
@@ -52,7 +59,28 @@ let
   activatedDoc = builtins.fromJSON activatedText;
   pkgNames = cfg: map (p: p.pname or (p.name or "")) cfg.environment.systemPackages;
 
+  # At first login ~/.nix-profile may not exist yet. Both the launcher and
+  # its Exec command must resolve from the persistent profile through PAM.
+  hasProfilePath = cfg: variable: suffix:
+    lib.any (line:
+      lib.hasPrefix "${variable} " line
+      && lib.hasInfix "@{HOME}/.local/state/nix/profiles/profile/${suffix}" line
+    ) (lib.splitString "\n" cfg.environment.etc."pam/environment".text);
+
   assertions = [
+    (lib.all (cfg: hasProfilePath cfg "PATH" "bin" && hasProfilePath cfg "XDG_DATA_DIRS" "share") [
+      deskCfg
+      gnomeCfg
+    ])
+    (activatedDoc.desktop.environment == "plasma")
+    (gnomeCfg.services.desktopManager.gnome.enable)
+    (gnomeCfg.services.displayManager.gdm.enable)
+    (!gnomeCfg.services.desktopManager.plasma6.enable)
+    (!gnomeCfg.services.displayManager.plasma-login-manager.enable)
+    (!(gnomeCfg.systemd.user.services ? strata-display-apply))
+    (!(gnomeCfg.environment.etc ? "xdg/baloofilerc"))
+    ((builtins.fromJSON gnomeCfg.environment.etc."strata/activated-manifest.json".text).desktop.environment == "gnome")
+    (!serverCfg.services.desktopManager.gnome.enable)
     # 1. Plasma 6 Wayland + plasma-login-manager enabled on desktop, disabled on server
     (deskCfg.services.desktopManager.plasma6.enable == true)
     (deskCfg.services.displayManager.plasma-login-manager.enable == true)
@@ -115,9 +143,31 @@ let
   ];
 in
 assert lib.all (x: x) assertions;
-pkgs.runCommandLocal "check-strata-desktop" { } ''
+pkgs.runCommandLocal "check-strata-desktop" { nativeBuildInputs = [ pkgs.jq ]; } ''
   kwin_seed="$(printf '%s\n' ${lib.escapeShellArg deskCfg.systemd.user.services.strata-user-seeds.script} | grep -oE '/nix/store/[0-9a-z]+-kwinrc-seed' | head -n 1)"
   test -n "$kwin_seed"
   grep -q 'NightTemperature=3700' "$kwin_seed"
+
+  # A successful wallpaper command can precede desktop creation at login.
+  export HOME="$TMPDIR/home"
+  mkdir -p "$HOME/.config/strata"
+  echo origin-stone > "$HOME/.config/strata/current-theme"
+  plasma-apply-colorscheme() { :; }
+  plasma-apply-desktoptheme() { :; }
+  plasma-apply-wallpaperimage() { echo "$1" >> attempts; }
+  sleep() { :; }
+  busctl() {
+    case "$(wc -l < attempts)" in
+      1) echo '{"data":[{}]}' ;;
+      2) echo '{"data":[{"Image":{"data":"file:///old.svg"}}]}' ;;
+      *) jq -n --arg url "file://$(tail -1 attempts)" '{data:[{Image:{data:$url}}]}' ;;
+    esac
+  }
+  sync_script=${pkgs.writeText "theme-sync.sh" deskCfg.systemd.user.services.strata-plasma-theme-sync.script}
+  (source "$sync_script")
+  test "$(wc -l < attempts)" = 3
+  grep -q '/origin-stone/wallpaper.svg$' attempts
+  busctl() { echo '{"data":[{}]}'; }
+  if (source "$sync_script"); then exit 1; fi
   echo "PASS: Desktop experience, audio profiles, Night Light, features, and shader cache quota verified." > "$out"
 ''

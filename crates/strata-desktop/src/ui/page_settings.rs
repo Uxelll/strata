@@ -130,9 +130,9 @@ impl StrataApp {
 
         let tab_bar = div().flex().flex_row().flex_wrap().gap(px(8.0)).children(
             [
-                (0usize, "Guided Setup"),
+                (0usize, "Guided setup"),
                 (1, "Raw manifest.json"),
-                (2, "Runtime Env"),
+                (2, "Environment"),
             ]
             .into_iter()
             .map(|(ix, lbl)| {
@@ -158,8 +158,8 @@ impl StrataApp {
         let body: AnyElement = match self.settings.active_tab {
             1 => panel(&t)
                 .child(section_header(
-                    "Raw manifest.json Editor",
-                    Some("Direct JSON inspection, Schema v2 contract validation, and atomic writes"),
+                    "Edit manifest.json",
+                    Some("Validate your JSON before saving changes."),
                     Some(
                         div()
                             .flex()
@@ -229,7 +229,7 @@ impl StrataApp {
                 .into_any_element(),
             2 => panel(&t)
                 .child(section_header(
-                    "Effective Runtime Paths & Environment",
+                    "Current paths and environment",
                     Some("Precedence: Session Override > STRATA_* Environment > Auto-Discovered Default"),
                     Some(
                         div()
@@ -241,7 +241,7 @@ impl StrataApp {
                                 div()
                                     .text_size(px(11.5))
                                     .text_color(t.fg_muted)
-                                    .child("Simulation (Dry-Run)"),
+                                    .child("Simulation mode"),
                             )
                             .child(toggle_switch(
                                 "st-dry-run-sw",
@@ -448,7 +448,7 @@ impl StrataApp {
                             .flex_wrap()
                             .gap(px(8.0))
                             .child(
-                                btn("st-save-setup", "Validate & Save Setup", BtnVariant::Primary, false, &t)
+                                btn("st-save-setup", "Check and save", BtnVariant::Primary, false, &t)
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         let cfg = this.cfg.clone();
                                         let mut gpus = Vec::new();
@@ -561,7 +561,7 @@ impl StrataApp {
                     )
                     .child(
                         panel(&t)
-                            .child(section_header("Identity, Localization & Role", None, None, &t))
+                            .child(section_header("Device, language and profile", None, None, &t))
                             .child(kv_row("Hostname", self.settings.hostname.clone().into_any_element(), &t))
                             .child(kv_row("Primary Username", self.settings.username.clone().into_any_element(), &t))
                             .child(kv_row("Timezone (IANA)", self.settings.timezone.clone().into_any_element(), &t))
@@ -693,8 +693,8 @@ impl StrataApp {
             .flex_col()
             .gap(px(16.0))
             .child(page_header(
-                "System Configuration Studio",
-                "Structured Schema v2 setup with progressive disclosure, raw manifest.json editor, and runtime environment provenance.",
+                "Configuration",
+                "Set up this computer, edit the configuration file or inspect the current environment.",
                 Some(tab_bar.into_any_element()),
                 &t,
             ))

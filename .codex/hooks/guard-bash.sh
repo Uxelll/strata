@@ -1,13 +1,20 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-PAYLOAD="$(cat)"
+python=python3
+if ! command -v python3 >/dev/null; then
+  root=$(git rev-parse --show-toplevel) || exit 2
+  prefix=$(nix --extra-experimental-features "nix-command flakes" build \
+    --offline --no-link --no-update-lock-file --print-out-paths "$root#hook-python") || exit 2
+  python="$prefix/bin/python3"
+fi
 
-python3 - "$PAYLOAD" <<'PY'
+"$python" - 3<&0 <<'PY'
 import json, re, sys
 
 try:
-    data = json.loads(sys.argv[1])
+    with open(3) as payload:
+        data = json.load(payload)
 except Exception:
     sys.exit(0)
 

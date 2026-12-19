@@ -13,14 +13,14 @@ StrataOS combines a guided installer and native control center with a reproducib
 1. **Origin defaults** ([module](modules/origin.nix), [example manifest](manifest.origin.json))
 - **Networking** uses the resolver supplied by your network. Both editions support custom providers and encrypted DNS.
    - **Background maintenance** keeps recovery snapshots and passive cgroup limits. Both editions run without the autonomous watcher.
-   - **Manual cleanup** is available in System Lifecycle. To prune shader caches, run `sudo systemctl start strata-shader-cache-prune.service`. Neither job runs on a schedule.
+   - **Manual cleanup** is under **System → Updates & rollback → Free up space**. To prune shader caches, run `sudo systemctl start strata-shader-cache-prune.service`. Neither job runs on a schedule.
 - **Security and recovery** include AppArmor, a firewall and snapshots before a rebuild.
 2. **Privilege-Separated Native GPUI Rust Stack ([`crates/`](crates/))**:
    - Split cleanly along Unix & security boundaries:
      - `strata-core`: zero-GUI core providing JSON parsing, Nix-generated Schema v2 contract, atomic I/O, SHA-256 compare-and-swap locking, zero-subprocess `statvfs`/PCI hardware telemetry, and modular installer pipeline.
      - `strata-priv-helper`: minimal root Polkit helper depending **only** on `strata-core` (verified zero GUI/display/GTK/Vulkan linkage via `ldd`).
      - `strata-desktop`: unprivileged GPU-accelerated native GPUI (`gpui 0.2.2` over Wayland/X11 & Vulkan/Blade) Control Center & Guided System Installer packaged hermetically with `rustPlatform.buildRustPackage` and zero GTK/GLib linkage (verified via `ldd`).
-- **Navigation** groups the control center into Home, System, Software, Security & State, and Appearance & Setup. Use Ctrl+K to jump to a workspace.
+- **Navigation** groups the control center into Home, System, Software, Protection, and Personalization. Use **Show all pages** for the complete list or **Ctrl+K** to find a page or action.
    - Protected by advisory `flock` locking + SHA-256 compare-and-swap on privileged writes, Schema v2 validation before write, atomic `.bak` backups, and graphical confirmation dialogs for destructive operations.
 3. **True Stateless Ephemeral Root ([`modules/stateless.nix`](modules/stateless.nix), [`modules/storage.nix`](modules/storage.nix))**:
    - `/` and `/tmp` are mounted as volatile `tmpfs` instances wiped clean on every reboot.
@@ -29,8 +29,8 @@ StrataOS combines a guided installer and native control center with a reproducib
 4. **Hardware-Aware Performance Engine ([`modules/performance.nix`](modules/performance.nix))**:
    - Six system role profiles (`desktop`, `laptop`, `gaming`, `workstation`, `server`, `powersave`) dynamically coordinating `sched_ext` BPF schedulers (`scx_bpfland`, `scx_lavd` in `PowerSave` mode via `services.scx-loader`, `scx_cake`, or kernel EEVDF), adaptive AC/battery power policies, `ananicy-cpp` I/O priorities, PSI-based `systemd-oomd`, and Zram swap.
 5. **WCAG 2.1 AA/AAA Dual-Polarity Desktop & Design System ([`modules/design-system.nix`](modules/design-system.nix), [`modules/desktop.nix`](modules/desktop.nix))**:
-   - KDE Plasma 6 Wayland + PipeWire pro-audio + capability-checked `kscreen-doctor` multi-monitor/VRR topology.
-   - **9 original themes** led by **Origin Stone** (dark, 15.88:1 AAA) and **Origin Linen** (daylight, 16.27:1 AAA), plus the **7 classic palettes** (`obsidian-cyan`, `nordic-aurora`, `carbon-violet`, `evergreen-mist`, `titanium-amber`, `alabaster-ink`, `solar-parchment`), achieving **15.41:1 – 17.06:1** body text contrast (WCAG AAA) across KDE, GTK 3/4, Kitty, btop, Neovim, 4K SVG wallpapers, and `strata-desktop`.
+   - Choose KDE Plasma 6 (default) or GNOME in **Step 4 → Desktop** during installation. Both use PipeWire. Declarative monitor layouts and automatic VRR use Plasma’s `kscreen-doctor`.
+   - **13 themes** include Origin Stone and Origin Linen, seven classic palettes and four new choices. Ember Rose and Midnight Tide are dark. Sage Paper and Apricot Clay are light. Each palette includes a 4K SVG wallpaper and colors for StrataOS Control, KDE, GTK, Kitty, btop and Neovim.
 
 ---
 
@@ -65,12 +65,12 @@ Use Packages for declarative software changes. Existing user profiles remain on 
 │   ├── security.nix                # Hardening tiers, AppArmor, USBGuard, FIDO2, firewall ports, OpenSSH port & fail2ban
 │   ├── cache.nix                   # Persistent GPU shader cache quota enforcer
 │   ├── design-system.nix           # Pure-Nix theme asset pack, Night Light & Two-Tier XDG seed engine
-│   ├── desktop.nix                 # KDE Plasma 6 Wayland, PipeWire latency & BT codecs, KDE Connect, fonts, VRR
+│   ├── desktop.nix                 # KDE Plasma 6 or GNOME, PipeWire latency & BT codecs, KDE Connect, fonts, VRR
 │   ├── recovery.nix                # Configurable /persist/.snapshots Btrfs schedule, retention & free-space guard
 │   ├── app.nix                     # Always installs zero-GUI strata-priv-helper + Polkit; desktop gates GUI & launchers
 │   ├── iso.nix                     # Auto-login graphical Live Installer ISO with strata-desktop, helper & disko
 │   └── design/
-│       ├── themes.nix              # 7 self-contained semantic Base24 palettes (5 dark + 2 daylight)
+│       ├── themes.nix              # 13 Base24 palettes (8 dark + 5 light)
 │       └── assets.nix              # Pure-Nix compiler & shared themes pack for KDE, GTK, Kitty, btop, Neovim, SVG
 ├── crates/                         # Privilege-separated Rust workspace (strata-core & priv-helper remain zero-crate)
 │   ├── strata-core/                # Zero-GUI core: JSON, contract, config, CAS locking, zero-subprocess statvfs/PCI telemetry (`hardware.rs`) & modular installer (`installer/{mod,disks,pipeline,ipc}.rs`)
@@ -85,7 +85,7 @@ Use Packages for declarative software changes. Existing user profiles remain on 
 │           ├── snapshot.rs         # Read-only Btrfs snapshot manager (/persist/.snapshots)
 │           ├── doctor.rs           # System health, Nix store/symlink & /etc/strata/persistence.json drift auditor
 │           ├── theme.rs            # Typed GPUI `DesignTokens` + multi-toolkit asset sync driven by Nix-generated themes.json
-│           ├── ui/                 # Modular GPUI 11-workspace Control Center (`page_*.rs`), reusable primitives (`design_system.rs`, `text_input.rs`) & 6-step Guided Installer (`page_installer.rs`)
+│           ├── ui/                 # Modular GPUI 10-page Control Center (`page_*.rs`), reusable primitives (`design_system.rs`, `text_input.rs`) & 6-step Guided Installer (`page_installer.rs`)
 │           └── main.rs             # Unprivileged GPUI entry point (`strata-desktop`)
 ├── checks/                         # 11 hermetic Nix verification derivations
 ├── tests/                          # NixOS VM stateless lifecycle test suite

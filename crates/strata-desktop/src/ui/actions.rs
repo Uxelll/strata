@@ -160,7 +160,7 @@ impl StrataApp {
         let mut rows: Vec<(String, String, String, String)> = Vec::new();
         for item in NAV_ITEMS {
             let hay =
-                format!("{} {} {}", item.title, item.group, item.keywords).to_ascii_lowercase();
+                format!("{} {} {} {}", item.id, item.title, item.group, item.keywords).to_ascii_lowercase();
             if q.is_empty() || hay.contains(&q) {
                 rows.push((
                     item.title.to_string(),
@@ -172,8 +172,8 @@ impl StrataApp {
         }
         for (title, sub, action_id) in [
             (
-                "Toggle Focused / All Workspaces",
-                "Origin Navigation",
+                "Switch between groups and all pages",
+                "Navigation",
                 "act:toggle_mode",
             ),
             (
@@ -191,8 +191,8 @@ impl StrataApp {
                 "Origin Signature Palette",
                 "act:theme_origin_linen",
             ),
-            ("Run Health Audit", "Diagnostics & Drift", "act:health"),
-            ("Build & Preview Closure", "System Lifecycle", "act:rebuild"),
+            ("Run diagnostics", "Diagnostics & Drift", "act:health"),
+            ("View build options", "Updates & rollback", "act:rebuild"),
         ] {
             if q.is_empty()
                 || title.to_ascii_lowercase().contains(&q)
@@ -282,7 +282,7 @@ impl StrataApp {
         }
         let t = self.tokens;
         let query =
-            cx.new(|cx| TextInput::new(cx, "Type workspace name or command (Enter to run)...", t));
+            cx.new(|cx| TextInput::new(cx, "Search pages and actions…", t));
         cx.subscribe(&query, |this, _, ev: &TextInputEvent, cx| match ev {
             TextInputEvent::Changed(_) => cx.notify(),
             TextInputEvent::Submit(raw) => {
@@ -307,5 +307,20 @@ impl StrataApp {
             self.console_expanded = !self.console_expanded;
         }
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn search_finds_each_page_by_title_and_legacy_id() {
+        for page in NAV_ITEMS {
+            for query in [page.id, page.title] {
+                let rows = StrataApp::command_palette_rows(query);
+                assert!(rows.iter().any(|row| row.3 == page.id), "{query}");
+            }
+        }
     }
 }

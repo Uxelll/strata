@@ -1,4 +1,4 @@
-//! Btrfs Snapshots & Automated Recovery Policy (`snapshots`).
+//! Btrfs Snapshots & Automatic snapshots (`snapshots`).
 
 use super::design_system::{
     btn, btn_click, code_pill, empty_state, eyebrow, inset_box, kv_row, list_row, number_stepper,
@@ -49,7 +49,7 @@ impl StrataApp {
 
         let top_panel = panel(&t)
             .child(section_header(
-                "Checkpoint Management",
+                "Create and manage snapshots",
                 Some("Snapshots run asynchronously with automatic privilege handling"),
                 Some(
                     div()
@@ -190,7 +190,7 @@ impl StrataApp {
 
         let rec_panel = panel(&t)
             .child(section_header(
-                "Automated Recovery Policy",
+                "Automatic snapshots",
                 Some("Scheduled systemd timer, snapshot retention, and free-space guard for /persist"),
                 Some(
                     btn("sn-rec-save", "Save Recovery Policy", BtnVariant::Primary, false, &t)
@@ -380,8 +380,8 @@ impl StrataApp {
 
         let list_panel = panel(&t)
             .child(section_header(
-                "Available Checkpoints",
-                Some("Select a snapshot to populate the Restore Inspector"),
+                "Choose a snapshot",
+                Some("Select a copy to choose what to restore."),
                 None,
                 &t,
             ))
@@ -417,8 +417,8 @@ impl StrataApp {
 
         let restore_panel = panel(&t)
             .child(section_header(
-                "CoW Path Restore Inspector",
-                Some("Reflink-copy a file or folder from a read-only snapshot back into /persist"),
+                "Restore a file or folder",
+                Some("Restore the selected path to /persist."),
                 None,
                 &t,
             ))
@@ -480,14 +480,14 @@ impl StrataApp {
             .flex_col()
             .gap(px(16.0))
             .child(page_header(
-                "Btrfs Snapshots",
-                "Create read-only CoW checkpoints of /persist, manage retention, and restore individual files or directories.",
+                "Snapshots",
+                "Create a read-only copy of /persist or recover a file from an earlier copy.",
                 None,
                 &t,
             ))
             .child(top_panel)
-            .child(rec_panel)
             .child(split_two_col(list_panel.into_any_element(), restore_panel.into_any_element()))
+            .child(self.details("schedule", "Schedule and retention settings", rec_panel, cx))
             .into_any_element()
     }
 }

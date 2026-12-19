@@ -131,9 +131,17 @@ in
       '';
     };
 
-    services.udev.extraRules = lib.mkIf (cfg.hardware.batteryChargeLimit != null) ''
-      SUBSYSTEM=="power_supply", ACTION=="add|change", TAG+="systemd", ENV{SYSTEMD_WANTS}="strata-battery-charge-limit.service"
-    '';
+    services.udev.extraRules = lib.mkMerge [
+      (lib.mkIf (cfg.hardware.batteryChargeLimit != null) ''
+        SUBSYSTEM=="power_supply", ACTION=="add|change", TAG+="systemd", ENV{SYSTEMD_WANTS}="strata-battery-charge-limit.service"
+      '')
+      # On the Nitro ANV16-41, NVIDIA runtime resume can block system suspend.
+      # Override nixpkgs' bind-time "auto" after its PRIME rules, keeping system sleep intact.
+      (lib.mkIf isHybrid (lib.mkAfter ''
+        ACTION=="add|bind", SUBSYSTEM=="pci", ATTR{vendor}=="0x10de", ATTR{class}=="0x030000|0x030200", \
+          ATTR{[dmi/id]sys_vendor}=="Acer", ATTR{[dmi/id]product_name}=="Nitro ANV16-41", TEST=="power/control", ATTR{power/control}="on"
+      ''))
+    ];
 
     # ── Hypervisor Guest Integrations ───────────────────────────────────────
     services.qemuGuest.enable = lib.mkDefault (virt == "kvm" || virt == "qemu");

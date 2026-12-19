@@ -1,6 +1,4 @@
-# 9 Perceptually Uniform, WCAG 2.1 AA/AAA Verified StrataOS & StrataOS Origin Palettes.
-# Self-contained Base24 definitions (6 Dark Architectural + 3 Daylight High-Contrast,
-# led by the calm signature Origin Stone and Origin Linen palettes).
+# Base24 palettes shared by the desktop and application toolkits.
 let
   mkTheme = { name, scheme, slug, polarity, family, contrast, description, surfaces, accents, primary ? accents.blue }:
     surfaces // {
@@ -107,7 +105,7 @@ in
     slug = "StrataObsidianCyan";
     polarity = "dark";
     family = "Architectural Slate & Electric Cyan";
-    contrast = "15.41:1";
+    contrast = "15.56:1";
     description = "Flagship high-contrast obsidian slate paired with precision electric cyan.";
     primary = "#22d3ee";
     surfaces = {
@@ -146,14 +144,14 @@ in
     slug = "StrataNordicAurora";
     polarity = "dark";
     family = "Polar Slate & Boreal Teal";
-    contrast = "16.50:1";
+    contrast = "16.30:1";
     description = "Calm polar slate engineered for extended software engineering sessions.";
     primary = "#2dd4bf";
     surfaces = {
       base00 = "#0f172a";
       base01 = "#1e293b";
       base02 = "#273549";
-      base03 = "#7c8ba1";
+      base03 = "#93a4bd";
       base04 = "#94a3b8";
       base05 = "#f1f5f9";
       base06 = "#f8fafc";
@@ -185,7 +183,7 @@ in
     slug = "StrataCarbonViolet";
     polarity = "dark";
     family = "Deep Carbon & Luminous Iris";
-    contrast = "16.82:1";
+    contrast = "16.63:1";
     description = "Studio-grade neutral carbon canvas with luminous iris and cobalt accents.";
     primary = "#c084fc";
     surfaces = {
@@ -224,7 +222,7 @@ in
     slug = "StrataEvergreenMist";
     polarity = "dark";
     family = "Basalt Slate & Alpine Jade";
-    contrast = "15.47:1";
+    contrast = "15.41:1";
     description = "Organic basalt slate with crisp alpine jade and mint accents.";
     primary = "#4ade80";
     surfaces = {
@@ -263,7 +261,7 @@ in
     slug = "StrataTitaniumAmber";
     polarity = "dark";
     family = "Industrial Titanium & Precision Amber";
-    contrast = "15.88:1";
+    contrast = "15.70:1";
     description = "Instrumentation-inspired titanium dark theme with high-visibility amber.";
     primary = "#f59e0b";
     surfaces = {
@@ -341,7 +339,7 @@ in
     slug = "StrataSolarParchment";
     polarity = "light";
     family = "Editorial Ivory & Ultramarine Ink";
-    contrast = "15.65:1";
+    contrast = "15.78:1";
     description = "Soft editorial daylight theme engineered for long-form reading and documentation.";
     primary = "#4338ca";
     surfaces = {
@@ -371,6 +369,162 @@ in
       bright_cyan = "#0e7490";
       bright_blue = "#1d4ed8";
       bright_magenta = "#6d28d9";
+    };
+  };
+
+  "ember-rose" = mkTheme {
+    name = "Ember Rose";
+    scheme = "Strata Ember Rose";
+    slug = "StrataEmberRose";
+    polarity = "dark";
+    family = "Mulberry & Rose";
+    contrast = "15.99:1";
+    description = "Rose highlights and warm white text on a deep plum background.";
+    primary = "#ff90a6";
+    surfaces = {
+      base00 = "#190f17";
+      base01 = "#271820";
+      base02 = "#412734";
+      base03 = "#b095a3";
+      base04 = "#d1bbc5";
+      base05 = "#fae9ed";
+      base06 = "#fff1f4";
+      base07 = "#fff8fa";
+      base10 = "#120b11";
+      base11 = "#0b060a";
+    };
+    accents = {
+      red = "#ff8585";
+      orange = "#ffa275";
+      yellow = "#f7ce76";
+      green = "#97d49d";
+      cyan = "#72d6cf";
+      blue = "#93baff";
+      magenta = "#d9a4ff";
+      bronze = "#e5a078";
+      bright_red = "#ffacac";
+      bright_yellow = "#ffe29a";
+      bright_green = "#b9efba";
+      bright_cyan = "#9ef0ea";
+      bright_blue = "#b7d1ff";
+      bright_magenta = "#eac6ff";
+    };
+  };
+
+  "midnight-tide" = mkTheme {
+    name = "Midnight Tide";
+    scheme = "Strata Midnight Tide";
+    slug = "StrataMidnightTide";
+    polarity = "dark";
+    family = "Ocean Blue & Periwinkle";
+    contrast = "16.12:1";
+    description = "Deep marine panels with cool blue controls and sea-glass details.";
+    primary = "#82adff";
+    surfaces = {
+      base00 = "#061422";
+      base01 = "#0d2335";
+      base02 = "#18364c";
+      base03 = "#89a8bf";
+      base04 = "#b3cada";
+      base05 = "#e1f1ff";
+      base06 = "#eff8ff";
+      base07 = "#f7fcff";
+      base10 = "#04101b";
+      base11 = "#020912";
+    };
+    accents = {
+      red = "#ff868f";
+      orange = "#ffa673";
+      yellow = "#f5d579";
+      green = "#73dfac";
+      cyan = "#55dce8";
+      blue = "#82adff";
+      magenta = "#bca2ff";
+      bronze = "#d49b73";
+      bright_red = "#ffaab2";
+      bright_yellow = "#ffe9a6";
+      bright_green = "#a3f5cb";
+      bright_cyan = "#95f1f8";
+      bright_blue = "#b3ceff";
+      bright_magenta = "#d8c4ff";
+    };
+  };
+
+  "sage-paper" = mkTheme {
+    name = "Sage Paper";
+    scheme = "Strata Sage Paper";
+    slug = "StrataSagePaper";
+    polarity = "light";
+    family = "Eucalyptus & Moss";
+    contrast = "14.45:1";
+    description = "Pale green paper with pine accents and dark olive text.";
+    primary = "#216343";
+    surfaces = {
+      base00 = "#f1f6ee";
+      base01 = "#e2ecdf";
+      base02 = "#cbdcc9";
+      base03 = "#4e6556";
+      base04 = "#354d3e";
+      base05 = "#15261c";
+      base06 = "#0d1e14";
+      base07 = "#07140c";
+      base10 = "#eaf1e6";
+      base11 = "#d6e4d3";
+    };
+    accents = {
+      red = "#af2938";
+      orange = "#9b450e";
+      yellow = "#806000";
+      green = "#216343";
+      cyan = "#00676e";
+      blue = "#2259a3";
+      magenta = "#754496";
+      bronze = "#875132";
+      bright_red = "#962335";
+      bright_yellow = "#694e00";
+      bright_green = "#155531";
+      bright_cyan = "#005960";
+      bright_blue = "#17478f";
+      bright_magenta = "#693283";
+    };
+  };
+
+  "apricot-clay" = mkTheme {
+    name = "Apricot Clay";
+    scheme = "Strata Apricot Clay";
+    slug = "StrataApricotClay";
+    polarity = "light";
+    family = "Peach & Terracotta";
+    contrast = "15.04:1";
+    description = "Warm peach panels and burnt orange controls with espresso lettering.";
+    primary = "#a13e20";
+    surfaces = {
+      base00 = "#fff3e9";
+      base01 = "#f8e5d6";
+      base02 = "#eaced0";
+      base03 = "#785946";
+      base04 = "#5c4034";
+      base05 = "#2d1b16";
+      base06 = "#21120e";
+      base07 = "#160906";
+      base10 = "#fbeadd";
+      base11 = "#f2daca";
+    };
+    accents = {
+      red = "#b62742";
+      orange = "#a13e20";
+      yellow = "#815900";
+      green = "#286338";
+      cyan = "#006470";
+      blue = "#2f539e";
+      magenta = "#863886";
+      bronze = "#67371d";
+      bright_red = "#991f38";
+      bright_yellow = "#704800";
+      bright_green = "#18562a";
+      bright_cyan = "#005361";
+      bright_blue = "#234183";
+      bright_magenta = "#722b71";
     };
   };
 }

@@ -58,9 +58,16 @@ let
     strata = {
       profile = "laptop";
       network.macRandomization = true;
+      network.sqm = {
+        enable = true;
+        interface = "wlan0";
+        connection = "Home";
+      };
       storage.disk = "/dev/vda";
     };
   }).config;
+
+  dispatcher = cfg: cfg.environment.etc."NetworkManager/dispatcher.d/90-strata-sqm".source;
 
   assertions = [
     # 1. Adaptive Wi-Fi power saving & MAC randomization
@@ -113,5 +120,40 @@ let
 in
 assert lib.all (x: x) assertions;
 pkgs.runCommandLocal "check-strata-network" { } ''
+  # Exercise the generated dispatcher without touching real links.
+  mkdir bin
+  cat > bin/tc <<'EOF'
+  #!${pkgs.runtimeShell}
+  echo "''${0##*/} $*" >> calls
+  EOF
+  chmod +x bin/tc
+  ln -s tc bin/ip
+  ln -s tc bin/modprobe
+  prepare() {
+    sed -e "s|${pkgs.iproute2}/bin|$PWD/bin|g" \
+        -e "s|${pkgs.kmod}/bin|$PWD/bin|g" "$1" > dispatch
+    : > calls
+  }
+  prepare ${dispatcher laptopNetCfg}
+  bash dispatch wlan0 down
+  export CONNECTION_ID=Home
+  bash dispatch eth0 down
+  bash dispatch wlan0 dhcp4-change
+  test ! -s calls
+  bash dispatch wlan0 up
+  bash dispatch wlan0 down
+  diff -u - calls <<'EOF'
+  tc qdisc replace dev wlan0 root cake bandwidth 50Mbit rtt 50ms diffserv4 nat dual-srchost no-split-gso
+  tc qdisc del dev wlan0 root
+  EOF
+
+  prepare ${dispatcher netCfg}
+  bash dispatch wlan0 down
+  diff -u - calls <<'EOF'
+  tc qdisc del dev wlan0 root
+  tc qdisc del dev wlan0 ingress
+  ip link del ifb4wlan0
+  EOF
+
   echo "PASS: Networking stack (DNS, BBR, CAKE SQM, DSCP/WMM QoS) verified." > "$out"
 ''

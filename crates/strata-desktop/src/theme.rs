@@ -1,5 +1,5 @@
 //! StrataOS Multi-Toolkit Runtime Theme Engine & Minimalist Technical Workbench GPUI Design System.
-//! Preserves all 7 WCAG 2.1 AA/AAA dual-polarity palettes (5 Dark Architectural + 2 Daylight),
+//! Loads the audited dark and light palettes,
 //! maps them into typed GPUI `DesignTokens`, and synchronizes palettes across KDE Plasma 6,
 //! desktop GTK 3/4 configs, Kitty, btop, and Neovim.
 
@@ -19,12 +19,12 @@ const THEMES_JSON: &str = include_str!(env!("STRATA_THEMES_JSON"));
 
 pub const SP_XS: f32 = 4.0;
 pub const SP_SM: f32 = 8.0;
-pub const SP_MD: f32 = 12.0;
-pub const SP_LG: f32 = 16.0;
+pub const SP_MD: f32 = 14.0;
+pub const SP_LG: f32 = 20.0;
 pub const SP_XL: f32 = 24.0;
 pub const R_SM: f32 = 4.0;
-pub const R_MD: f32 = 6.0;
-pub const R_LG: f32 = 10.0;
+pub const R_MD: f32 = 9.0;
+pub const R_LG: f32 = 15.0;
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct ThemeMeta {
@@ -39,6 +39,7 @@ pub struct ThemeMeta {
     pub surface_alt: &'static str,
     pub muted: &'static str,
     pub primary: &'static str,
+    pub swatches: [&'static str; 7],
     #[serde(default = "default_contrast")]
     pub contrast: &'static str,
     #[serde(default)]
@@ -49,7 +50,7 @@ fn default_contrast() -> &'static str {
     "15.41:1"
 }
 
-/// Typed GPUI design tokens derived dynamically from any of the 7 dual-polarity
+/// Typed GPUI design tokens derived dynamically from any of the dual-polarity
 /// WCAG 2.1 AA/AAA StrataOS palettes.
 #[derive(Clone, Copy, Debug)]
 pub struct DesignTokens {
@@ -172,7 +173,7 @@ pub fn tokens_for_theme(meta: &ThemeMeta) -> DesignTokens {
         panel_bg,
         inset_bg,
         sidebar_bg: surface,
-        header_bg: surface,
+        header_bg: panel_bg,
         console_bg: inset_bg,
         fg,
         fg_muted,
@@ -579,7 +580,17 @@ mod tests {
 
     #[test]
     fn test_theme_catalogue_and_tokens() {
-        assert_eq!(theme_catalogue().len(), 9);
+        assert_eq!(theme_catalogue().len(), 13);
+        assert!(theme_catalogue().iter().map(|t| t.id).eq(palettes().iter().copied()));
+        for (id, mode) in [
+            ("ember-rose", "dark"),
+            ("midnight-tide", "dark"),
+            ("sage-paper", "light"),
+            ("apricot-clay", "light"),
+        ] {
+            assert_eq!(get_theme(id).id, id);
+            assert_eq!(get_theme(id).mode, mode);
+        }
         for t in theme_catalogue() {
             let tok = tokens_for_theme(t);
             assert_eq!(tok.is_light, t.mode == "light");

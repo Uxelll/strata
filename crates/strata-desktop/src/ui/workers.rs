@@ -57,26 +57,31 @@ impl StrataApp {
     ) where
         F: FnOnce() -> Result<SaveOutcome, StateError> + Send + 'static,
     {
-        self.run_bg(
-            op,
-            move |this, res, cx| match res {
-                Ok(out) => {
-                    if let Some(ent) = clear_target {
-                        ent.update(cx, |i, cx| i.clear(cx));
-                    }
-                    this.mark_all_dirty();
-                    this.refresh_shell_snapshot(cx);
-                    let p = this.active_page.clone();
-                    this.refresh_page_state(&p, true, cx);
-                    this.set_status(true, out.message, cx);
+        self.run_bg(op, move |this, res, cx| this.finish_save(clear_target, res, cx), cx);
+    }
+
+    pub(super) fn finish_save(
+        &mut self,
+        clear_target: Option<Entity<TextInput>>,
+        res: Result<SaveOutcome, StateError>,
+        cx: &mut Context<Self>,
+    ) {
+        match res {
+            Ok(out) => {
+                if let Some(ent) = clear_target {
+                    ent.update(cx, |i, cx| i.clear(cx));
                 }
-                Err(e) => {
-                    let msg = e.to_string();
-                    this.set_status(false, msg, cx);
-                }
-            },
-            cx,
-        );
+                self.mark_all_dirty();
+                self.refresh_shell_snapshot(cx);
+                let p = self.active_page.clone();
+                self.refresh_page_state(&p, true, cx);
+                self.set_status(true, out.message, cx);
+            }
+            Err(e) => {
+                let msg = e.to_string();
+                self.set_status(false, msg, cx);
+            }
+        }
     }
 
     pub fn run_action<F>(
@@ -246,7 +251,11 @@ impl StrataApp {
         let cfg = self.cfg.clone();
         cx.notify();
         self.run_bg(
-            move || search_nixpkgs(&cfg, &trimmed, 30),
+            move || {
+                search_nixpkgs(&cfg, &trimmed, 30).map(|hits| {
+                    hits.into_iter().map(super::software::StoreApp::from_hit).collect::<Vec<_>>()
+                })
+            },
             move |this, res, cx| {
                 if this.packages.search_seq != seq {
                     return;

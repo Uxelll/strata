@@ -5,7 +5,7 @@ use crate::doctor::DiagnosticsReport;
 use crate::installer::PreflightReport;
 use crate::json::JsonValue;
 use crate::lifecycle::{ClosureBuildPreview, ManifestDiffReport, SystemStatusReport};
-use crate::packages::{PackageSearchHit, PackageSyncReport, PackageVerifyInfo};
+use crate::packages::{PackageSyncReport, PackageVerifyInfo};
 use crate::ProgressEvent;
 use gpui::Entity;
 use std::collections::{HashMap, HashSet};
@@ -27,28 +27,28 @@ pub const NAV_ITEMS: &[NavItem] = &[
     NavItem {
         id: "overview",
         title: "Overview",
-        group: "SYSTEM",
+        group: "System",
         icon_glyph: "◉",
         keywords: "status diff pending manifest summary telemetry services hardware",
     },
     NavItem {
         id: "lifecycle",
-        title: "Lifecycle",
-        group: "SYSTEM",
+        title: "Updates & rollback",
+        group: "System",
         icon_glyph: "↻",
-        keywords: "rebuild switch boot flake generations rollback gc clean",
+        keywords: "lifecycle rebuild switch boot flake generations rollback gc clean",
     },
     NavItem {
         id: "diagnostics",
         title: "Diagnostics",
-        group: "SYSTEM",
+        group: "System",
         icon_glyph: "⚑",
         keywords: "doctor health audit drift fix home nix storage",
     },
     NavItem {
         id: "packages",
         title: "Packages",
-        group: "DECLARATIVE STATE",
+        group: "Apps & appearance",
         icon_glyph: "◫",
         keywords:
             "extraPackages software nix install add remove search verify import export",
@@ -56,52 +56,52 @@ pub const NAV_ITEMS: &[NavItem] = &[
     NavItem {
         id: "persistence",
         title: "Persistence",
-        group: "DECLARATIVE STATE",
+        group: "Data & recovery",
         icon_glyph: "◈",
         keywords: "persist ephemeral tmpfs bind mount preset",
     },
     NavItem {
         id: "profiles",
-        title: "Profiles & Features",
-        group: "DECLARATIVE STATE",
+        title: "Profiles & features",
+        group: "Apps & appearance",
         icon_glyph: "⊞",
         keywords: "desktop laptop gaming workstation server sched_ext performance validate",
     },
     NavItem {
         id: "themes",
-        title: "Design Themes",
-        group: "ENVIRONMENT",
+        title: "Themes",
+        group: "Apps & appearance",
         icon_glyph: "◐",
         keywords: "palette dark light daylight wcag colors obsidian alabaster",
     },
     NavItem {
         id: "security",
         title: "Security & SSH",
-        group: "ENVIRONMENT",
+        group: "Administration",
         icon_glyph: "⛨",
         keywords: "hardening firewall nftables openssh keys password yescrypt extraUsers",
     },
     NavItem {
         id: "snapshots",
-        title: "Btrfs Snapshots",
-        group: "STORAGE & PROVISIONING",
+        title: "Snapshots",
+        group: "Data & recovery",
         icon_glyph: "◷",
-        keywords: "checkpoint cow backup prune restore persist recovery",
+        keywords: "btrfs checkpoint cow backup prune restore persist recovery",
     },
     NavItem {
         id: "settings",
         title: "Configuration",
-        group: "STORAGE & PROVISIONING",
+        group: "Administration",
         icon_glyph: "⚙",
         keywords: "setup raw json manifest studio runtime env hardware network sqm qos performance scheduler shader cache gamemode",
     },
 ];
 
 pub const NAV_GROUPS: &[&str] = &[
-    "SYSTEM",
-    "DECLARATIVE STATE",
-    "ENVIRONMENT",
-    "STORAGE & PROVISIONING",
+    "System",
+    "Apps & appearance",
+    "Data & recovery",
+    "Administration",
 ];
 
 #[derive(Clone, Copy)]
@@ -127,7 +127,7 @@ pub const ORIGIN_PILLARS: &[OriginPillar] = &[
     OriginPillar {
         id: "home",
         title: "Home",
-        subtitle: "System status & changes",
+        subtitle: "Status and changes",
         icon_glyph: "◉",
         default_page: "overview",
         tabs: &[OriginSubTab {
@@ -138,28 +138,28 @@ pub const ORIGIN_PILLARS: &[OriginPillar] = &[
     OriginPillar {
         id: "system",
         title: "System",
-        subtitle: "Updates, snapshots & health",
+        subtitle: "Updates and recovery",
         icon_glyph: "↻",
         default_page: "lifecycle",
         tabs: &[
             OriginSubTab {
                 page_id: "lifecycle",
-                label: "Updates & Generations",
+                label: "Updates & rollback",
             },
             OriginSubTab {
                 page_id: "snapshots",
-                label: "Btrfs Snapshots",
+                label: "Snapshots",
             },
             OriginSubTab {
                 page_id: "diagnostics",
-                label: "Health Audit",
+                label: "Diagnostics",
             },
         ],
     },
     OriginPillar {
         id: "software",
         title: "Software",
-        subtitle: "Declared packages",
+        subtitle: "Find and manage apps",
         icon_glyph: "◫",
         default_page: "packages",
         tabs: &[OriginSubTab {
@@ -169,8 +169,8 @@ pub const ORIGIN_PILLARS: &[OriginPillar] = &[
     },
     OriginPillar {
         id: "security_state",
-        title: "Security & State",
-        subtitle: "Security, network & /persist",
+        title: "Protection",
+        subtitle: "Access and saved files",
         icon_glyph: "⛨",
         default_page: "security",
         tabs: &[
@@ -180,14 +180,14 @@ pub const ORIGIN_PILLARS: &[OriginPillar] = &[
             },
             OriginSubTab {
                 page_id: "persistence",
-                label: "Persistence (/persist)",
+                label: "Persistence",
             },
         ],
     },
     OriginPillar {
         id: "setup",
-        title: "Appearance & Setup",
-        subtitle: "Themes, profiles & manifest",
+        title: "Personalization",
+        subtitle: "Themes and settings",
         icon_glyph: "◐",
         default_page: "themes",
         tabs: &[
@@ -197,11 +197,11 @@ pub const ORIGIN_PILLARS: &[OriginPillar] = &[
             },
             OriginSubTab {
                 page_id: "profiles",
-                label: "Profiles & Hardware",
+                label: "Profiles & features",
             },
             OriginSubTab {
                 page_id: "settings",
-                label: "Manifest & Config",
+                label: "Configuration",
             },
         ],
     },
@@ -351,8 +351,11 @@ pub struct PackagesState {
     pub verify_loading: bool,
     pub search_seq: u64,
     pub search_loading: bool,
+    pub(super) detail: Option<super::software::StoreApp>,
+    pub(super) detail_seq: u64,
+    pub(super) installing: Option<String>,
     pub last_search_query: String,
-    pub last_search_hits: Vec<PackageSearchHit>,
+    pub(super) last_search_hits: Vec<super::software::StoreApp>,
     pub last_search_error: Option<String>,
 }
 
@@ -505,6 +508,7 @@ pub struct InstallerState {
     pub timezone: Entity<TextInput>,
     pub dns: String,
     pub network: JsonValue,
+    pub desktop_environment: String,
     pub profile: String,
     pub palette: String,
     pub gpus_cache: Vec<String>,
@@ -516,6 +520,19 @@ pub struct InstallerState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_page_is_reachable_in_both_navigation_modes() {
+        for item in NAV_ITEMS {
+            assert!(NAV_GROUPS.contains(&item.group), "{}", item.id);
+            let links = ORIGIN_PILLARS
+                .iter()
+                .flat_map(|pillar| pillar.tabs)
+                .filter(|tab| tab.page_id == item.id)
+                .count();
+            assert_eq!(links, 1, "{}", item.id);
+        }
+    }
 
     #[test]
     fn test_origin_pillars_cover_essential_workspaces() {

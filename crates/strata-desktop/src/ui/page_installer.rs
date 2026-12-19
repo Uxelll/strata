@@ -10,19 +10,27 @@ use super::StrataApp;
 use crate::contract::{dns_modes, palettes, profiles};
 use crate::installer::{stage_dry_run_install, InstallerWizardState, PreflightReport};
 use crate::state::profile_detail_for;
-use crate::theme::{get_theme, hex_color};
+use crate::theme::get_theme;
 use crate::ProgressEvent;
 use gpui::{div, prelude::*, px, AnyElement, App, Context, Window};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-const WIZARD_STEPS: &[&str] = &[
-    "1 · Welcome",
-    "2 · Disk & Encryption",
-    "3 · Account & Region",
-    "4 · Profile & Theme",
-    "5 · Review",
-    "6 · Install",
+pub(super) fn desktop_label(profile: &str, environment: &str) -> &'static str {
+    match (profile, environment) {
+        ("server", _) => "Headless Server",
+        (_, "gnome") => "GNOME",
+        _ => "KDE Plasma 6",
+    }
+}
+
+const WIZARD_STEPS: &[(&str, &str, &str)] = &[
+    ("Welcome", "Welcome to StrataOS", "Check your hardware before choosing a drive. You’ll review the plan before installation starts."),
+    ("Drive", "Choose where to install", "The selected drive will be erased during installation. Back up anything you want to keep."),
+    ("Account", "Set up your account", "Choose a login, password, keyboard layout and time zone."),
+    ("Desktop", "Make it yours", "Choose a profile, desktop and color theme. The server profile runs without a desktop."),
+    ("Review", "Check your choices", "Review the target drive and account. Use Edit to change a selection before continuing."),
+    ("Install", "Installation status", "Follow the current operation or open the log for details."),
 ];
 
 impl StrataApp {
@@ -52,6 +60,7 @@ impl StrataApp {
                 self.installer.edition = loaded.edition.clone();
                 self.installer.preseed_imported = true;
                 self.installer.profile = loaded.profile.clone();
+                self.installer.desktop_environment = loaded.desktop_environment.clone();
                 self.installer.palette = loaded.palette.clone();
                 self.installer.encryption = loaded.encryption;
                 self.installer.use_login_pw_luks = loaded.use_login_pw_for_luks;
@@ -115,6 +124,7 @@ impl StrataApp {
             password_confirm: self.installer.pw2.read(cx).text().to_string(),
             password_hash: self.installer.pw_hash_cache.clone(),
             profile: self.installer.profile.clone(),
+            desktop_environment: self.installer.desktop_environment.clone(),
             palette: self.installer.palette.clone(),
             encryption: self.installer.encryption,
             use_login_pw_for_luks: self.installer.use_login_pw_luks,
@@ -167,9 +177,9 @@ impl StrataApp {
         self.installer.job_ok = Some(ok);
         if ok {
             self.installer.job_percent = 100;
-            self.installer.job_phase = "Installation Completed Successfully".into();
+            self.installer.job_phase = "Installation complete".into();
         } else {
-            self.installer.job_phase = "Installation Interrupted or Failed".into();
+            self.installer.job_phase = "Installation did not finish".into();
         }
         self.installer.job_detail = summary.to_string();
         self.installer.job_summary = summary.to_string();
@@ -189,7 +199,7 @@ impl StrataApp {
             .gap(px(8.0))
             .child(btn_click(
                 "in-rescan",
-                "Re-Scan Hardware",
+                "Rescan hardware",
                 BtnVariant::Tonal,
                 self.installer.loading || self.installer.job_active,
                 &t,
@@ -203,7 +213,7 @@ impl StrataApp {
             ))
             .child(btn_click(
                 "in-imp",
-                "Import Preseed...",
+                "Load saved setup…",
                 BtnVariant::Secondary,
                 self.installer.job_active,
                 &t,
@@ -217,7 +227,7 @@ impl StrataApp {
             ))
             .child(btn_click(
                 "in-rep",
-                "Repair Target",
+                "Repair installation",
                 BtnVariant::Secondary,
                 self.installer.job_active,
                 &t,
@@ -231,7 +241,7 @@ impl StrataApp {
                         "Confirm Target Repair",
                         msg,
                         Some("Does not reformat disks. Only use if partitioning already succeeded.".into()),
-                        "Repair Target",
+                        "Repair installation",
                         false,
                         ConfirmAction::RepairTarget { target_root: root },
                         cx,
@@ -240,43 +250,30 @@ impl StrataApp {
             ))
             .into_any_element();
 
-        let stepper = panel(&t).p(px(10.0)).child(
-            div()
-                .w_full()
-                .min_w_0()
-                .flex()
-                .flex_row()
-                .flex_wrap()
-                .gap(px(6.0))
-                .children(WIZARD_STEPS.iter().enumerate().map(|(ix, &lbl)| {
-                    let cur = self.installer.current_step;
-                    let is_done = (ix < cur) || (ix == 5 && self.installer.job_ok == Some(true));
-                    let variant = if ix == cur {
-                        BtnVariant::ChipActive
-                    } else if is_done {
-                        BtnVariant::Tonal
-                    } else {
-                        BtnVariant::ChipIdle
-                    };
-                    let locked = self.installer.job_active && ix != 5;
-                    let text = if is_done && ix != cur {
-                        format!("✓ {}", lbl)
-                    } else {
-                        lbl.to_string()
-                    };
-                    btn_click(
-                        format!("in-step-{}", ix),
-                        text,
-                        variant,
-                        locked,
-                        &t,
-                        cx.listener(move |this, _, _, cx| {
-                            this.installer.current_step = ix;
-                            cx.notify();
-                        }),
-                    )
-                })),
-        );
+        let current = self.installer.current_step;
+        let (_, title, hint) = WIZARD_STEPS[current];
+        let stepper = div()
+            .w_full()
+            .flex()
+            .flex_wrap()
+            .gap(px(8.0))
+            .children(WIZARD_STEPS.iter().enumerate().map(|(ix, &(label, _, _))| {
+                let active = ix == current;
+                let variant = if active { BtnVariant::ChipActive } else { BtnVariant::ChipIdle };
+                btn_click(
+                    format!("in-step-{ix}"),
+                    format!("{}  {label}", ix + 1),
+                    variant,
+                    self.installer.job_active && !active,
+                    &t,
+                    cx.listener(move |this, _, _, cx| {
+                        this.installer.current_step = ix;
+                        cx.notify();
+                    }),
+                )
+                .flex_1()
+                .min_w(px(115.0))
+            }));
 
         let step_body: AnyElement = match self.installer.current_step {
             0 => self.render_installer_step1(cx),
@@ -293,42 +290,15 @@ impl StrataApp {
             .flex()
             .flex_col()
             .gap(px(16.0))
-            .child(page_header(
-                "StrataOS Origin System Installer",
-                "Guided installation with automatic hardware detection, live-media protection, optional full-disk encryption, and verified UEFI boot setup.",
-                Some(hdr_btns),
-                &t,
-            ))
             .child(stepper)
+            .child(page_header(title, hint, None, &t))
             .child(step_body)
+            .child(self.details("setup-tools", "Installation tools and repair", hdr_btns, cx))
             .into_any_element()
     }
 
     fn render_installer_step1(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let t = self.tokens;
-        let welcome_hero = inset_box(&t)
-            .child(eyebrow("WELCOME TO STRATAOS ORIGIN", &t))
-            .child(
-                div()
-                    .w_full()
-                    .min_w_0()
-                    .text_size(px(15.0))
-                    .font_weight(gpui::FontWeight::BOLD)
-                    .text_color(t.fg)
-                    .child("A lightweight desktop with built-in rollbacks"),
-            )
-            .child(
-                div()
-                    .w_full()
-                    .min_w_0()
-                    .text_size(px(12.0))
-                    .line_height(px(18.0))
-                    .text_color(t.fg_muted)
-                    .child(
-                        "StrataOS keeps your operating system clean on every boot while preserving your files, apps, and settings safely on Btrfs with instant snapshots. This wizard guides you through choosing a disk, creating your account, picking a theme, and verifying installation.",
-                    ),
-            );
-
         let hw_panel = if let Some(ref pf) = self.installer.preflight {
             let gpu_main = if pf.gpu_details.is_empty() {
                 "Framebuffer".to_string()
@@ -396,7 +366,7 @@ impl StrataApp {
                     &t,
                 ))
                 .child(metric_tile(
-                    "TARGET DISKS",
+                    "DRIVES",
                     format!("{} available", elig_n),
                     format!("{} detected in {}ms", pf.disks.len(), pf.preflight_ms),
                     if elig_n > 0 {
@@ -428,12 +398,12 @@ impl StrataApp {
                     if pf.is_root {
                         "Running as root (direct installation ready)".into()
                     } else if pf.has_passwordless_sudo {
-                        "Unprivileged UI · passwordless sudo ready for install backend".into()
+                        "Administrator access is available through passwordless sudo.".into()
                     } else if pf.can_elevate {
-                        "Unprivileged UI · administrator prompt (pkexec) ready for install backend"
+                        "You’ll be asked for administrator permission when installation starts."
                             .into()
                     } else {
-                        "Non-root (Dry-Run & Preseed only; sudo/pkexec required for live install)"
+                        "You can test or save a plan. Installing requires sudo or pkexec."
                             .into()
                     },
                 ),
@@ -443,7 +413,7 @@ impl StrataApp {
                     net_det,
                 ),
                 (
-                    "Source Flake",
+                    "System files",
                     if pf.flake_found { "ok" } else { "fail" },
                     format!(
                         "{} ({})",
@@ -477,12 +447,21 @@ impl StrataApp {
 
             panel(&t)
                 .child(section_header(
-                    "System Readiness Check",
-                    Some("Automatically probed hardware, UEFI mode, network connectivity, and available drives"),
+                    "Hardware check",
+                    Some("Check warnings before continuing."),
                     None,
                     &t,
                 ))
                 .child(tiles)
+                .when(elig_n == 0, |d| {
+                    d.child(callout(
+                        BadgeTone::Warn,
+                        "No available drive",
+                        "Connect a drive and choose Rescan hardware in Installation tools below. Open the drive list to see why a drive is locked.",
+                        None,
+                        &t,
+                    ))
+                })
                 .children(rows.into_iter().map(|(k, st, val)| {
                     list_row(&t).child(
                         div()
@@ -500,7 +479,7 @@ impl StrataApp {
                 }))
         } else {
             panel(&t)
-                .child(section_header("System Readiness Check", None, None, &t))
+                .child(section_header("Hardware check", None, None, &t))
                 .child(loading_state(
                     "Scanning hardware, PCI devices, firmware, and drives...",
                     &t,
@@ -513,13 +492,18 @@ impl StrataApp {
             .flex()
             .flex_col()
             .gap(px(14.0))
-            .child(welcome_hero)
             .child(hw_panel)
             .child(
                 div().w_full().flex().flex_row().justify_end().child(
                     btn(
                         "in-s1-next",
-                        "Continue to Disk & Encryption →",
+                        if self.installer.preflight.as_ref().is_some_and(|p| {
+                            !p.disks.iter().any(|d| d.eligible())
+                        }) {
+                            "Inspect drives →"
+                        } else {
+                            "Choose a drive →"
+                        },
                         BtnVariant::Primary,
                         false,
                         &t,
@@ -605,7 +589,7 @@ impl StrataApp {
                 .into_any_element(),
             Some(_) => empty_state(
                 "No Target Drives Found",
-                "No eligible storage drives were detected under /sys/block. Connect a drive and click Re-Scan Hardware.",
+                "No eligible storage drives were detected under /sys/block. Connect a drive and click Rescan hardware.",
                 &t,
             )
             .into_any_element(),
@@ -614,8 +598,8 @@ impl StrataApp {
 
         let disks_panel = panel(&t)
             .child(section_header(
-                "Choose Target Drive",
-                Some("Select the drive to erase and install StrataOS onto. Your running Live USB/OS drive is automatically locked for safety."),
+                "Installation drive",
+                Some("The drive running this session is locked for safety."),
                 None,
                 &t,
             ))
@@ -790,7 +774,7 @@ impl StrataApp {
                     .child(
                         btn(
                             "in-s2-next",
-                            "Continue to Account & Region →",
+                            "Set up account →",
                             BtnVariant::Primary,
                             false,
                             &t,
@@ -908,7 +892,7 @@ impl StrataApp {
                     .child(
                         btn(
                             "in-s3-next",
-                            "Continue to Profile & Theme →",
+                            "Choose profile and theme →",
                             BtnVariant::Primary,
                             false,
                             &t,
@@ -1015,7 +999,7 @@ impl StrataApp {
             .flex_col()
             .gap(px(10.0))
             .child(edition_row)
-            .child(eyebrow("1 · CHOOSE SYSTEM ROLE", &t))
+            .child(eyebrow("SYSTEM PROFILE", &t))
             .child(
                 div()
                     .w_full()
@@ -1044,6 +1028,30 @@ impl StrataApp {
                         }))
                     })),
             )
+            .when(detail.desktop_enabled, |col| {
+                col.child(eyebrow("DESKTOP ENVIRONMENT", &t)).child(
+                    div().flex().flex_wrap().gap(px(6.0)).children(
+                        crate::contract::desktop_environments().iter().map(|&env| {
+                            let variant = if self.installer.desktop_environment == env {
+                                BtnVariant::ChipActive
+                            } else {
+                                BtnVariant::ChipIdle
+                            };
+                            btn(
+                                format!("in-desktop-{env}"),
+                                desktop_label(&self.installer.profile, env),
+                                variant,
+                                false,
+                                &t,
+                            )
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.installer.desktop_environment = env.into();
+                                cx.notify();
+                            }))
+                        }),
+                    ),
+                )
+            })
             .child(
                 inset_box(&t)
                     .child(eyebrow(
@@ -1066,11 +1074,10 @@ impl StrataApp {
                             .text_color(t.fg_muted)
                             .child(format!(
                                 "Desktop: {} · Scheduler: {} · Power: {} · Persistence: {}",
-                                if detail.desktop_enabled {
-                                    "KDE Plasma 6"
-                                } else {
-                                    "Headless Server"
-                                },
+                                desktop_label(
+                                    &self.installer.profile,
+                                    &self.installer.desktop_environment,
+                                ),
                                 detail.scheduler,
                                 detail.power_policy,
                                 detail.recommended_persistence
@@ -1092,7 +1099,7 @@ impl StrataApp {
             .flex()
             .flex_col()
             .gap(px(10.0))
-            .child(eyebrow("2 · CHOOSE COLOR THEME (LIVE PREVIEW)", &t))
+            .child(eyebrow("COLOR THEME", &t))
             .child(
                 div()
                     .w_full()
@@ -1106,7 +1113,7 @@ impl StrataApp {
                         let pv = p.to_string();
                         btn(
                             format!("in-pa-{}", p),
-                            p,
+                            get_theme(p).name,
                             if active {
                                 BtnVariant::ChipActive
                             } else {
@@ -1140,27 +1147,13 @@ impl StrataApp {
                             .text_color(t.fg_muted)
                             .child(th.description),
                     )
-                    .child(
-                        div()
-                            .w_full()
-                            .h(px(22.0))
-                            .rounded(px(5.0))
-                            .overflow_hidden()
-                            .flex()
-                            .flex_row()
-                            .border_1()
-                            .border_color(t.hairline_strong)
-                            .child(div().flex_1().bg(hex_color(th.bg0)))
-                            .child(div().flex_1().bg(hex_color(th.surface)))
-                            .child(div().flex_1().bg(hex_color(th.primary)))
-                            .child(div().flex_1().bg(hex_color(th.fg0))),
-                    ),
+                    .child(super::design_system::theme_preview(th)),
             );
 
         let prof_panel = panel(&t)
             .child(section_header(
-                "System Role & Appearance",
-                Some("Pick how you use this machine and preview its WCAG AAA color theme live"),
+                "Profile & theme",
+                Some("Select a color theme to preview it in this installer."),
                 None,
                 &t,
             ))
@@ -1195,7 +1188,7 @@ impl StrataApp {
                     .child(
                         btn(
                             "in-s4-next",
-                            "Continue to Review →",
+                            "Review choices →",
                             BtnVariant::Primary,
                             false,
                             &t,
@@ -1221,7 +1214,7 @@ impl StrataApp {
             Ok(()) => callout(
                 BadgeTone::Ok,
                 "✓ Ready to Install",
-                "All settings passed validation. Review the summary below and click Install StrataOS when ready.",
+                "Your choices passed validation. Check the drive name before you confirm.",
                 None,
                 &t,
             ),
@@ -1273,8 +1266,13 @@ impl StrataApp {
             ),
             ("DNS Resolver", wiz.dns_mode.clone(), 2),
             (
-                "Role & Color Theme",
-                format!("{} · {}", wiz.profile, wiz.palette),
+                "Role, Desktop & Theme",
+                format!(
+                    "{} · {} · {}",
+                    wiz.profile,
+                    desktop_label(&wiz.profile, &wiz.desktop_environment),
+                    wiz.palette
+                ),
                 3,
             ),
             (
@@ -1298,10 +1296,10 @@ impl StrataApp {
 
         let rev_panel = panel(&t)
             .child(section_header(
-                "Review Your Installation Plan",
+                "Installation plan",
                 Some("Double-check your selected drive and settings — the target drive will be completely erased"),
                 Some(
-                    btn("in-exp", "Export Preseed...", BtnVariant::Secondary, false, &t).on_click(
+                    btn("in-exp", "Save setup…", BtnVariant::Secondary, false, &t).on_click(
                         cx.listener(|this, _, _, cx| {
                             let wiz = this.read_installer_wizard_state(cx);
                             let mounts = std::fs::read_to_string("/proc/mounts").unwrap_or_default();
@@ -1364,7 +1362,7 @@ impl StrataApp {
                                 this.installer.current_step = 3;
                                 cx.notify();
                             })))
-                            .child(btn("in-dry-stage", "Test Plan (Dry-Run)", BtnVariant::Tonal, false, &t).on_click(cx.listener(|this, _, _, cx| {
+                            .child(btn("in-dry-stage", "Test plan", BtnVariant::Tonal, false, &t).on_click(cx.listener(|this, _, _, cx| {
                                 let wiz = this.read_installer_wizard_state(cx);
                                 let cfg = this.cfg.clone();
                                 this.run_action(
@@ -1402,12 +1400,13 @@ impl StrataApp {
                                 return;
                             }
                             let plan_detail = format!(
-                                "Target Drive:     {} (ALL DATA WILL BE ERASED)\nTarget Root:      {}\nComputer / User:  {} / {}\nSystem Profile:   {}\nColor Theme:      {}\nLUKS2 Encryption: {}\nLocalization:     {}, keymap={}, tz={}\nDNS Policy:       {}\nSimulation Mode:  {}",
+                                "Target Drive:     {} (ALL DATA WILL BE ERASED)\nTarget Root:      {}\nComputer / User:  {} / {}\nSystem Profile:   {} · {}\nColor Theme:      {}\nLUKS2 Encryption: {}\nLocalization:     {}, keymap={}, tz={}\nDNS Policy:       {}\nSimulation Mode:  {}",
                                 wiz.disk,
                                 wiz.target_root.display(),
                                 wiz.hostname,
                                 wiz.username,
                                 wiz.profile,
+                                desktop_label(&wiz.profile, &wiz.desktop_environment),
                                 wiz.palette,
                                 if wiz.encryption { "Enabled" } else { "Disabled" },
                                 wiz.locale,
@@ -1608,7 +1607,7 @@ impl StrataApp {
                                 "Confirm Target Repair",
                                 format!("Repair machine-id and re-run nixos-install bootloader setup on '{}'?", root.display()),
                                 None,
-                                "Repair Target",
+                                "Repair installation",
                                 false,
                                 ConfirmAction::RepairTarget { target_root: root },
                                 cx,

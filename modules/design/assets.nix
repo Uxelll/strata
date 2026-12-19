@@ -1,5 +1,5 @@
 # Pure-Nix Design Asset Compiler for StrataOS (Zero Import-From-Derivation).
-# Deterministically compiles all 7 StrataOS palettes into:
+# Deterministically compiles all StrataOS palettes into:
 #   - KDE Plasma 6 .colors schemes ($out/colors/<slug>.colors)
 #   - GTK 3 & GTK 4 CSS palettes ($out/gtk/<name>.css)
 #   - Kitty terminal palettes ($out/kitty/<name>.conf)
@@ -237,29 +237,45 @@ let
       <rect x="0" y="1890" width="3840" height="2" fill="${c theme "base02"}" fill-opacity="0.75"/>
       <rect x="0" y="1892" width="3840" height="268" fill="${c theme "base02"}" fill-opacity="0.38"/>
     </svg>
-    '' else ''
+    '' else
+    let
+      accent = theme.primary;
+      # Alternating silhouettes keep the upper desktop clear for windows.
+      dunes = builtins.elem name [ "apricot-clay" "solar-parchment" "ember-rose" "titanium-amber" ];
+      peaks = builtins.elem name [ "sage-paper" "evergreen-mist" "nordic-aurora" ];
+      ridge = if dunes then "M0 1480 C1200 2000 2150 620 3840 1160"
+        else if peaks then "M0 1490 L840 1070 1620 1430 2730 790 3840 1300"
+        else "M0 1320 C1360 610 2140 2150 3840 930";
+      sunX = if peaks then "2530" else if dunes then "2860" else "1060";
+    in ''
     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 3840 2160" width="3840" height="2160">
       <defs>
-        <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
-          <stop offset="0%" stop-color="${c theme "base11"}"/>
-          <stop offset="55%" stop-color="${c theme "base00"}"/>
-          <stop offset="100%" stop-color="${c theme "base01"}"/>
+        <linearGradient id="sky" x2="0%" y2="100%">
+          <stop stop-color="${theme.base11}"/>
+          <stop offset="0.62" stop-color="${theme.base00}"/>
+          <stop offset="1" stop-color="${theme.base02}"/>
         </linearGradient>
-        <linearGradient id="stratum1" x1="0%" y1="0%" x2="100%" y2="0%">
-          <stop offset="0%" stop-color="${c theme "base0D"}" stop-opacity="0.18"/>
-          <stop offset="100%" stop-color="${c theme "base0C"}" stop-opacity="0.04"/>
+        <radialGradient id="glow">
+          <stop stop-color="${accent}" stop-opacity="0.32"/>
+          <stop offset="1" stop-color="${accent}" stop-opacity="0"/>
+        </radialGradient>
+        <linearGradient id="slope" x2="75%" y2="65%">
+          <stop stop-color="${accent}" stop-opacity="0.52"/>
+          <stop offset="1" stop-color="${theme.base01}"/>
         </linearGradient>
-        <linearGradient id="stratum2" x1="0%" y1="100%" x2="100%" y2="0%">
-          <stop offset="0%" stop-color="${c theme "base0E"}" stop-opacity="0.15"/>
-          <stop offset="100%" stop-color="${c theme "base0B"}" stop-opacity="0.05"/>
+        <linearGradient id="sun" x2="0%" y2="100%">
+          <stop stop-color="${if dunes then theme.base09 else theme.base0C}"/>
+          <stop offset="1" stop-color="${accent}" stop-opacity="0.25"/>
         </linearGradient>
       </defs>
-      <rect width="3840" height="2160" fill="url(#bg)"/>
-      <path d="M0,1520 Q960,1340 1920,1480 T3840,1320 L3840,2160 L0,2160 Z" fill="url(#stratum1)"/>
-      <path d="M0,1740 Q1120,1580 2140,1690 T3840,1540 L3840,2160 L0,2160 Z" fill="url(#stratum2)"/>
-      <path d="M0,1920 Q1280,1810 2560,1890 T3840,1790 L3840,2160 L0,2160 Z" fill="${c theme "base02"}" fill-opacity="0.45"/>
-      <circle cx="3120" cy="540" r="240" fill="${c theme "base0D"}" fill-opacity="0.08"/>
-      <circle cx="3120" cy="540" r="140" fill="${c theme "base0C"}" fill-opacity="0.10"/>
+      <rect width="3840" height="2160" fill="url(#sky)"/>
+      <circle cx="${sunX}" cy="870" r="1430" fill="url(#glow)"/>
+      <circle cx="${sunX}" cy="870" r="260" fill="url(#sun)" opacity="0.8"/>
+      <path d="${ridge} V2160 H0 Z" fill="url(#slope)"/>
+      <path d="${ridge}" fill="none" stroke="${accent}" stroke-opacity="0.55" stroke-width="3"/>
+      <path d="M0 1660 Q900 1070 2020 1510 T3840 1320 V2160 H0 Z" fill="${theme.base02}" opacity="0.85"/>
+      <path d="M0 1500 Q980 2060 2270 1580 T3840 1520 V2160 H0 Z" fill="url(#slope)"/>
+      <path d="M0 1740 Q820 1530 1930 1840 T3840 1690 V2160 H0 Z" fill="${theme.base10}" opacity="0.88"/>
     </svg>
   '';
 
@@ -289,6 +305,7 @@ let
       surface_alt = theme.base02;
       muted = theme.base03;
       inherit (theme) base00 base05 base0D base0C;
+      swatches = [ theme.base08 theme.base09 theme.base0A theme.base0B theme.base0C theme.base0D theme.base0E ];
     }
   ) contract.palettes;
 

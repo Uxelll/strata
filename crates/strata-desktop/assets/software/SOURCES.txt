@@ -1,0 +1,23 @@
+App icons and screenshots from the respective projects via Flathub AppStream and the Audacity manual. Artwork and trademarks belong to their respective owners.
+
+audacity1.png https://manual.audacityteam.org/m/images/6/61/spectrogramview_spectrogram_display.png
+audacity.png https://dl.flathub.org/media/org/audacityteam/Audacity/4f611ff783630fd884cc53fd9d962407/icons/128x128/org.audacityteam.Audacity.png
+audacity0.png https://dl.flathub.org/media/org/audacityteam/Audacity/4f611ff783630fd884cc53fd9d962407/screenshots/image-1_752x555@1.png
+blender.png https://dl.flathub.org/media/org/blender/Blender/01beb69fc29f78483cfd73d724fc8fc8/icons/128x128/org.blender.Blender.png
+blender0.png https://dl.flathub.org/media/org/blender/Blender/01beb69fc29f78483cfd73d724fc8fc8/screenshots/image-1_752x423@1.png
+blender1.png https://dl.flathub.org/media/org/blender/Blender/01beb69fc29f78483cfd73d724fc8fc8/screenshots/image-2_752x423@1.png
+inkscape.png https://dl.flathub.org/media/org/inkscape/Inkscape/d06b79da7ad6df73032683fbcf8c4d56/icons/128x128/org.inkscape.Inkscape.png
+inkscape0.png https://dl.flathub.org/media/org/inkscape/Inkscape/d06b79da7ad6df73032683fbcf8c4d56/screenshots/image-1_752x462@1.png
+inkscape1.png https://dl.flathub.org/media/org/inkscape/Inkscape/d06b79da7ad6df73032683fbcf8c4d56/screenshots/image-2_752x461@1.png
+joplin.png https://dl.flathub.org/media/net/cozic/joplin_desktop/5991ca25fd535982a426198af20dc33e/icons/128x128/net.cozic.joplin_desktop.png
+joplin0.png https://dl.flathub.org/media/net/cozic/joplin_desktop/5991ca25fd535982a426198af20dc33e/screenshots/image-1_752x458@1.png
+joplin1.png https://dl.flathub.org/media/net/cozic/joplin_desktop/5991ca25fd535982a426198af20dc33e/screenshots/image-2_752x607@1.png
+kdenlive.png https://dl.flathub.org/media/org/kde/kdenlive.desktop/7857254a05677ecb995ff77ef549db66/icons/128x128/org.kde.kdenlive.desktop.png
+kdenlive0.png https://dl.flathub.org/media/org/kde/kdenlive.desktop/7857254a05677ecb995ff77ef549db66/screenshots/image-1_752x445@1.png
+kdenlive1.png https://dl.flathub.org/media/org/kde/kdenlive.desktop/7857254a05677ecb995ff77ef549db66/screenshots/image-2_752x429@1.png
+krita.png https://dl.flathub.org/media/org/kde/krita/fd8997858cedcfabc3b4278d54d5cb47/icons/128x128/org.kde.krita.png
+krita0.png https://dl.flathub.org/media/org/kde/krita/fd8997858cedcfabc3b4278d54d5cb47/screenshots/image-1_752x408@1.png
+krita1.png https://dl.flathub.org/media/org/kde/krita/fd8997858cedcfabc3b4278d54d5cb47/screenshots/image-2_752x408@1.png
+vlc.png https://dl.flathub.org/media/org/videolan/VLC/c1c97dde88a22efc4a61b9737d318570/icons/128x128/org.videolan.VLC.png
+vlc0.png https://dl.flathub.org/media/org/videolan/VLC/c1c97dde88a22efc4a61b9737d318570/screenshots/image-1_orig.png
+vlc1.png https://dl.flathub.org/media/org/videolan/VLC/c1c97dde88a22efc4a61b9737d318570/screenshots/image-2_orig.png

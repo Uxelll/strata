@@ -54,3 +54,8 @@ Default to execution over interrogation—check code, tests, contracts, and git 
 * **Final report:** inspect the full diff first, then report concisely: (1) outcome and acceptance criteria met (distinguish *implementation complete* from *verification incomplete*; verification is not authorization to deploy), (2) exact commands run and any skipped checks with risks, (3) consequential assumptions or deferred debt, and (4) at most one concrete, optional follow-up if you spotted out-of-scope fragility.
 
 *(Maintenance: audit and prune this file whenever upgrading to a newer model—remove any rule the model already follows reliably or that tooling now enforces.)*
+
+## Active debugging
+* Use `nix develop` for the pinned tools. Reproduce failures first, then run `just check-fast` and the relevant targeted test after meaningful edits. Investigate logs and fix regressions before moving on.
+* Use `just test-core` for core/helper changes, `just test-integration` for packaging and desktop self-tests, and `just test-ui` for graphical changes. Inspect the rendered results and exercise the changed workflow, including failures and reloads where relevant.
+* Run `just check` before completion. Use disposable VMs for boot, installer and recovery testing. Never target host disks or the live desktop. Report exactly which runtime paths ran and which remain unverified.

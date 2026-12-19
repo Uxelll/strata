@@ -39,6 +39,7 @@ let
     desktop = {
       inherit (cfg.desktop)
         profile
+        environment
         audioProfile
         kdeConnect
         nightLight

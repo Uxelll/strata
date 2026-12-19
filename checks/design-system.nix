@@ -21,7 +21,7 @@ pkgs.runCommandLocal "check-strata-design-system" {
   echo ":: Running WCAG 2.1 AA/AAA & Perceptual Hue Audit..."
   python3 ${auditScript} ${auditInputJson}
 
-  echo ":: Verifying compiled toolkit assets for all 9 palettes (including Origin Stone & Origin Linen)..."
+  echo ":: Verifying compiled toolkit assets for all palettes..."
   for id in ${lib.concatStringsSep " " palettes}; do
     dir="${themesPack}/share/strata/themes/$id"
     for f in kde.colors gtk.css kitty.conf btop.theme nvim.lua wallpaper.svg; do

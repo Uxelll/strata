@@ -5,6 +5,7 @@ use super::design_system::{
     section_header, BadgeTone, BtnVariant,
 };
 use super::state::{ConfirmAction, PathTarget};
+use super::software::{Featured, FEATURED, PICKS};
 use super::StrataApp;
 use crate::lifecycle::check_flake_inputs;
 use crate::packages::{
@@ -72,6 +73,14 @@ impl StrataApp {
             .as_ref()
             .map(|s| s.pkg_sync.clone())
             .unwrap_or_else(|| compute_package_sync_for_config(&self.cfg, &doc));
+        if let Some(app) = &self.packages.detail {
+            return self.store_details(
+                app,
+                builtin_package_group(&doc, &app.hit.attr).is_some(),
+                declared_set.contains(&app.hit.attr).then(|| sync.state_for(&app.hit.attr)),
+                cx,
+            );
+        }
         let overlap_set: HashSet<String> = redundant_builtin_packages(&doc, &all_pkgs)
             .into_iter()
             .collect();
@@ -87,7 +96,7 @@ impl StrataApp {
                 if self.packages.verify_loading {
                     "Verifying..."
                 } else {
-                    "Verify Attributes"
+                    "Verify names"
                 },
                 BtnVariant::Tonal,
                 self.packages.verify_loading,
@@ -136,39 +145,23 @@ impl StrataApp {
             .into_any_element();
 
         // Search and declarations
-        let mut discover_panel = panel(&t)
-            .child(section_header(
-                "Declare & Search Nixpkgs",
-                Some("Add system packages to manifest.json or search locked nixpkgs"),
-                Some(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .flex_wrap()
-                        .items_center()
-                        .gap(px(6.0))
-                        .child(code_pill(nixpkgs_pill, &t))
-                        .into_any_element(),
-                ),
-                &t,
-            ))
+        let manual_entry = panel(&t)
             .child(
                 div()
                     .w_full()
-                    .min_w_0()
                     .flex()
-                    .flex_row()
                     .flex_wrap()
                     .gap(px(8.0))
                     .child(div().flex_1().min_w(px(220.0)).child(self.packages.add_input.clone()))
                     .child(
-                        btn("pkg-add-btn", "Add to Manifest", BtnVariant::Primary, false, &t)
+                        btn("pkg-add-btn", "Add to configuration", BtnVariant::Primary, false, &t)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.action_add_declared_packages(cx);
                             })),
                     ),
-            )
-            .child(super::design_system::separator(&t))
+            );
+
+        let mut discover_panel = panel(&t)
             .child(
                 div()
                     .w_full()
@@ -180,8 +173,8 @@ impl StrataApp {
                     .child(div().flex_1().min_w(px(220.0)).child(self.packages.nix_search_input.clone()))
                     .child(btn_click(
                         "pkg-nix-search",
-                        if self.packages.search_loading { "Searching..." } else { "Search Nixpkgs" },
-                        BtnVariant::Tonal,
+                        if self.packages.search_loading { "Searching..." } else { "Search" },
+                        BtnVariant::Primary,
                         self.packages.search_loading,
                         &t,
                         cx.listener(|this, _, _, cx| {
@@ -214,13 +207,13 @@ impl StrataApp {
         } else if !self.packages.last_search_query.is_empty() && !self.packages.search_loading {
             discover_panel = discover_panel
                 .child(div().text_size(px(11.5)).text_color(t.fg_muted).child(format!(
-                    "Found {} matching derivation(s) for '{}' (locked flake revision).",
+                    "{} results for “{}”",
                     self.packages.last_search_hits.len(),
                     self.packages.last_search_query
                 )))
                 .when(self.packages.last_search_hits.is_empty(), |d| {
                     d.child(empty_state(
-                        "No Nixpkgs Derivations Found",
+                        "No matching packages",
                         "Try a broader attribute or explicit scope prefix like `kdePackages.` or `python3Packages.rich`.",
                         &t,
                     ))
@@ -236,17 +229,29 @@ impl StrataApp {
                             .flex()
                             .flex_col()
                             .gap(px(6.0))
-                            .children(self.packages.last_search_hits.iter().enumerate().map(|(ix, hit)| {
+                            .children(self.packages.last_search_hits.iter().enumerate().map(|(ix, app)| {
+                                let hit = &app.hit;
                                 let attr_add = hit.attr.clone();
                                 let is_decl = declared_set.contains(&hit.attr);
+                                let detail = app.clone();
                                 list_row(&t)
                                     .child(
                                         div()
+                                            .id(("store-result", ix))
+                                            .cursor_pointer()
                                             .flex_1()
                                             .min_w(px(220.0))
                                             .flex()
-                                            .flex_col()
-                                            .gap(px(3.0))
+                                            .gap(px(12.0))
+                                            .items_center()
+                                            .rounded(px(10.0))
+                                            .hover(|style| style.bg(t.hover_wash))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.open_store_app(detail.clone(), cx);
+                                            }))
+                                            .child(app.icon(48., &t))
+                                            .child(div().flex_1().min_w_0().flex().flex_col().gap(px(3.0))
+                                            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(app.name.clone()))
                                             .child(
                                                 div()
                                                     .w_full()
@@ -273,9 +278,10 @@ impl StrataApp {
                                                         d.child(badge("DECLARED", BadgeTone::Ok, &t))
                                                     }),
                                             )
-                                            .when(!hit.description.is_empty(), |d| {
-                                                d.child(div().w_full().min_w_0().text_size(px(11.5)).text_color(t.fg_muted).child(hit.description.clone()))
-                                            }),
+                                            .when(!app.summary.is_empty(), |d| {
+                                                d.child(div().w_full().min_w_0().text_size(px(11.5)).text_color(t.fg_muted).child(app.summary.clone()))
+                                            }))
+                                            .child(div().text_color(t.primary).child("›")),
                                     )
                                     .child(
                                         div()
@@ -306,6 +312,86 @@ impl StrataApp {
                             })),
                     )
                 });
+        }
+
+        if self.packages.last_search_query.is_empty() && !self.packages.search_loading {
+            let card = |app: &'static Featured| {
+                div()
+                    .id(app.attr)
+                    .cursor_pointer()
+                    .hover(|style| style.bg(t.hover_wash))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.open_store_app(app.details(), cx);
+                    }))
+            };
+            let waveform = div().flex().items_center().gap(px(4.0)).children(
+                [12., 24., 44., 28., 60., 86., 56., 36., 18., 32., 66., 48., 24., 14.]
+                    .into_iter()
+                    .map(|height| {
+                        div()
+                            .w(px(6.0))
+                            .h(px(height))
+                            .rounded_full()
+                            .bg(if height > 40.0 { t.primary } else { t.ok_fg })
+                    }),
+            );
+            let featured = card(&FEATURED)
+                .w_full()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .justify_between()
+                .gap(px(16.0))
+                .rounded(px(16.0))
+                .p(px(20.0))
+                .bg(t.primary_soft)
+                .child(gpui::img(FEATURED.icon.clone()).size(px(72.0)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(210.0))
+                        .flex()
+                        .flex_col()
+                        .gap(px(5.0))
+                        .child(super::design_system::eyebrow("FEATURED  /  AUDIO", &t))
+                        .child(div().text_size(px(26.0)).font_weight(gpui::FontWeight::BOLD).child(FEATURED.name))
+                        .child(div().text_size(px(13.0)).child("Record a podcast, trim a track or mix your next song.")),
+                )
+                .child(waveform);
+
+            let cards = div().w_full().flex().flex_wrap().gap(px(10.0)).children(
+                PICKS.iter().map(|app| {
+                    card(app)
+                        .flex_1()
+                        .min_w(px(240.0))
+                        .flex()
+                        .items_center()
+                        .gap(px(12.0))
+                        .p(px(12.0))
+                        .rounded(px(14.0))
+                        .bg(t.inset_bg)
+                        .child(gpui::img(app.icon.clone()).size(px(48.0)))
+                        .child(
+                            div()
+                                .flex_1()
+                                .flex()
+                                .flex_col()
+                                .gap(px(3.0))
+                                .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(app.name))
+                                .child(div().text_size(px(12.0)).text_color(t.fg_muted).child(app.category)),
+                        )
+                        .child(div().text_color(t.fg_muted).child("›"))
+                }),
+            );
+            discover_panel = discover_panel
+                .child(featured)
+                .child(section_header(
+                    "Explore apps",
+                    None,
+                    Some(code_pill(nixpkgs_pill, &t).into_any_element()),
+                    &t,
+                ))
+                .child(cards);
         }
 
         // Declared packages
@@ -349,14 +435,14 @@ impl StrataApp {
         let inv_body: AnyElement = if visible_pkgs.is_empty() {
             empty_state(
                 if all_pkgs.is_empty() {
-                    "No Extra Packages Declared"
+                    "No packages added yet"
                 } else {
                     "No Matching Packages"
                 },
                 if all_pkgs.is_empty() {
-                    "Enter nixpkgs attributes, search nixpkgs above, or import a list."
+                    "Search above, enter an exact name or import a list."
                 } else {
-                    "No declared extraPackages match the current text filter."
+                    "Try a different name or clear the filter."
                 },
                 &t,
             )
@@ -490,8 +576,8 @@ impl StrataApp {
 
         let mut inv_panel = panel(&t)
             .child(section_header(
-                "Configured extraPackages",
-                Some("Declarative packages in manifest.json with sync status and Nix verification"),
+                "Your packages",
+                Some("Compare your saved selection with the packages on this system."),
                 Some(
                     div()
                         .flex()
@@ -690,7 +776,7 @@ impl StrataApp {
             let rm_all = sync.pending_remove.clone();
             panel(&t)
                 .child(section_header(
-                    "Pending Removals (Still Active Until Rebuild)",
+                    "Removing on the next rebuild",
                     Some(&format!(
                         "Removed from manifest.json compared to {}",
                         sync.baseline_label
@@ -749,14 +835,15 @@ impl StrataApp {
             .flex_col()
             .gap(px(16.0))
             .child(page_header(
-                "Declarative Packages",
-                "Search locked nixpkgs, verify package names and review pending changes.",
+                "Software",
+                "Search for software, then rebuild your system to apply the changes.",
                 Some(hdr_actions),
                 &t,
             ))
             .child(discover_panel)
-            .child(inv_panel)
+            .child(self.details("add-by-name", "Add packages by exact name", manual_entry, cx))
             .children(pending_rm_panel)
+            .child(inv_panel)
             .into_any_element()
     }
 }

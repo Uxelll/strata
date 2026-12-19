@@ -381,6 +381,13 @@ pub fn validate_manifest(doc: &JsonValue) -> Result<(), Vec<String>> {
     }
     check_enum(
         doc,
+        &["desktop", "environment"],
+        crate::contract::desktop_environments(),
+        "desktop.environment",
+        &mut errors,
+    );
+    check_enum(
+        doc,
         &["desktop", "audioProfile"],
         audio_profiles(),
         "desktop.audioProfile",
@@ -1414,7 +1421,7 @@ mod tests {
               "hostname": "strata",
               "username": "alice",
               "storage": { "disk": "/dev/vda", "encryption": false, "tpm2Unlock": true, "btrfsAutoBalance": "yes" },
-              "desktop": { "audioProfile": "ultra", "nightLight": { "enable": true, "temperature": 1200 } },
+              "desktop": { "environment": "unknown", "audioProfile": "ultra", "nightLight": { "enable": true, "temperature": 1200 } },
               "hardware": { "batteryChargeLimit": 25 },
               "security": { "allowedTcpPorts": ["080"], "allowedUdpPorts": ["500-100"], "auditd": "strict", "ssh": { "port": 70000 } },
               "features": { "virtualization": "yes" },
@@ -1427,6 +1434,7 @@ mod tests {
         let errs = validate_manifest(&bad).unwrap_err();
         assert!(errs.iter().any(|e| e.contains("tpm2Unlock")));
         assert!(errs.iter().any(|e| e.contains("storage.btrfsAutoBalance")));
+        assert!(errs.iter().any(|e| e.contains("desktop.environment")));
         assert!(errs.iter().any(|e| e.contains("audioProfile")));
         assert!(errs.iter().any(|e| e.contains("nightLight.temperature")));
         assert!(errs.iter().any(|e| e.contains("batteryChargeLimit")));

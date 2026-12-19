@@ -1,11 +1,11 @@
-//! Workspace 9: Dual-Polarity WCAG 2.1 AAA Design Themes (`themes`).
+//! Workspace 9: Dual-Polarity WCAG 2.1 AAA Themes (`themes`).
 
 use super::design_system::{
     badge, btn, code_pill, page_header, panel, panel_active, section_header, BadgeTone, BtnVariant,
 };
 use super::StrataApp;
 use crate::theme::{
-    apply_theme, current_theme_id, get_theme, hex_color, theme_catalogue, ThemeMeta,
+    apply_theme, current_theme_id, get_theme, theme_catalogue, ThemeMeta,
 };
 use gpui::{div, prelude::*, px, AnyElement, Context, Window};
 
@@ -47,13 +47,13 @@ impl StrataApp {
                             .font_weight(gpui::FontWeight::BOLD)
                             .text_color(t.fg)
                             .child(format!(
-                                "Active Palette: {} ({}) · {} polarity · WCAG AAA {}",
+                                "{} ({}) · {} · contrast {}",
                                 active_meta.name, active_meta.id, active_meta.mode, active_meta.contrast
                             )),
                     ),
             )
             .child(div().text_size(px(12.0)).text_color(t.fg_muted).child(
-                "Apply Live previews immediately across GPUI and syncs your user session without editing manifest.json. Apply & Persist commits to manifest.json.",
+                "Apply now changes your user session. Apply and save also updates your system configuration.",
             ));
 
         let origin_palettes: Vec<&ThemeMeta> = theme_catalogue()
@@ -71,19 +71,7 @@ impl StrataApp {
 
         let render_card = |m: &'static ThemeMeta, is_active: bool, cx: &mut Context<Self>| {
             let tid = m.id;
-            let swatch_bar = div()
-                .w_full()
-                .h(px(22.0))
-                .rounded(px(6.0))
-                .overflow_hidden()
-                .border_1()
-                .border_color(t.hairline_strong)
-                .flex()
-                .flex_row()
-                .child(div().flex_1().h_full().bg(hex_color(m.bg0)))
-                .child(div().flex_1().h_full().bg(hex_color(m.surface)))
-                .child(div().flex_1().h_full().bg(hex_color(m.primary)))
-                .child(div().flex_1().h_full().bg(hex_color(m.fg0)));
+            let swatch_bar = super::design_system::theme_preview(m);
 
             let card = if is_active {
                 panel_active(&t)
@@ -149,7 +137,7 @@ impl StrataApp {
                                 .child(
                                     btn(
                                         format!("thm-live-{}", m.id),
-                                        "Apply Live",
+                                        "Apply now",
                                         BtnVariant::Tonal,
                                         false,
                                         &t,
@@ -174,7 +162,7 @@ impl StrataApp {
                                 .child(
                                     btn(
                                         format!("thm-persist-{}", m.id),
-                                        "Apply & Persist",
+                                        "Apply and save",
                                         BtnVariant::Primary,
                                         false,
                                         &t,
@@ -206,8 +194,8 @@ impl StrataApp {
             .flex_col()
             .gap(px(10.0))
             .child(section_header(
-                "StrataOS Origin Signature Palettes",
-                Some("Calm mineral dark & gallery-linen daylight surfaces engineered specifically for StrataOS Origin (15.88:1 – 16.27:1 WCAG AAA)"),
+                "Origin",
+                Some("Stone for a dark desktop or Linen for a light one."),
                 Some(code_pill(format!("{} signature", origin_palettes.len()), &t).into_any_element()),
                 &t,
             ))
@@ -231,8 +219,8 @@ impl StrataApp {
             .flex_col()
             .gap(px(10.0))
             .child(section_header(
-                "Classic Dark Architectural Palettes",
-                Some("Low-glare dark surfaces (15.41:1 – 16.82:1 body contrast)"),
+                "Dark themes",
+                Some("Deep backgrounds with bright accents for low light."),
                 Some(code_pill(format!("{} themes", dark_palettes.len()), &t).into_any_element()),
                 &t,
             ))
@@ -256,8 +244,8 @@ impl StrataApp {
             .flex_col()
             .gap(px(10.0))
             .child(section_header(
-                "Classic Daylight High-Contrast Palettes",
-                Some("True paper-white & editorial ivory daylight palettes (15.65:1 – 17.06:1 contrast)"),
+                "Light themes",
+                Some("Paper, sage and clay backgrounds for bright rooms."),
                 Some(code_pill(format!("{} themes", light_palettes.len()), &t).into_any_element()),
                 &t,
             ))
@@ -277,8 +265,8 @@ impl StrataApp {
             .flex_col()
             .gap(px(16.0))
             .child(page_header(
-                "Design Themes",
-                "Nine mathematically verified WCAG 2.1 AAA palettes — led by Origin Stone and Origin Linen — synchronized across GPUI, KDE Plasma 6, Kitty, btop, and Neovim.",
+                "Themes",
+                "Choose a palette for your desktop and supported apps.",
                 None,
                 &t,
             ))

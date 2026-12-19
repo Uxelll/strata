@@ -43,12 +43,12 @@ impl StrataApp {
                             .flex()
                             .flex_col()
                             .p(px(10.0))
-                            .rounded(px(6.0))
+                            .rounded(px(9.0))
                             .bg(t.inset_bg)
                             .border_1()
                             .border_color(t.hairline)
                             .font_family("JetBrains Mono")
-                            .text_size(px(11.5))
+                            .text_size(px(12.5))
                             .text_color(t.fg_muted)
                             .child(div().w_full().min_w_0().flex_shrink_0().child(det.clone()))
                     }))
@@ -99,12 +99,12 @@ impl StrataApp {
                     .flex()
                     .flex_col()
                     .p(px(12.0))
-                    .rounded(px(6.0))
+                    .rounded(px(9.0))
                     .bg(t.inset_bg)
                     .border_1()
                     .border_color(t.hairline)
                     .font_family("JetBrains Mono")
-                    .text_size(px(11.5))
+                    .text_size(px(12.5))
                     .text_color(t.fg)
                     .child(div().w_full().min_w_0().flex_shrink_0().child(body.clone()))
                     .into_any_element();
@@ -157,7 +157,7 @@ impl StrataApp {
                                     .flex_1()
                                     .min_w(px(180.0))
                                     .font_family("JetBrains Mono")
-                                    .text_size(px(11.5))
+                                    .text_size(px(12.5))
                                     .text_color(t.fg_muted)
                                     .child(preview.store_path.display().to_string()),
                             ),
@@ -172,12 +172,12 @@ impl StrataApp {
                             .flex()
                             .flex_col()
                             .p(px(10.0))
-                            .rounded(px(6.0))
+                            .rounded(px(9.0))
                             .bg(t.inset_bg)
                             .border_1()
                             .border_color(t.hairline)
                             .font_family("JetBrains Mono")
-                            .text_size(px(11.5))
+                            .text_size(px(12.5))
                             .text_color(t.fg)
                             .child(div().w_full().min_w_0().flex_shrink_0().child(summary_body)),
                     )
@@ -245,8 +245,8 @@ impl StrataApp {
                 let q_ent = query.clone();
                 let list_el: AnyElement = if rows.is_empty() {
                     empty_state(
-                        "No Matching Workspaces or Actions",
-                        "Try searching for overview, packages, profiles, themes, snapshots, or installer.",
+                        "No matches",
+                        "Try “packages”, “themes” or “snapshots”.",
                         &t,
                     )
                     .into_any_element()
@@ -260,7 +260,7 @@ impl StrataApp {
                         .flex()
                         .flex_col()
                         .gap(px(4.0))
-                        .children(rows.into_iter().take(12).enumerate().map(
+                        .children(rows.into_iter().enumerate().map(
                             |(ix, (title, sub, act_id, target))| {
                                 let is_first = ix == 0;
                                 div()
@@ -269,8 +269,8 @@ impl StrataApp {
                                     .min_w_0()
                                     .flex_shrink_0()
                                     .px(px(10.0))
-                                    .py(px(8.0))
-                                    .rounded(px(6.0))
+                                    .py(px(11.0))
+                                    .rounded(px(9.0))
                                     .border_1()
                                     .border_color(if is_first {
                                         t.primary_border
@@ -308,7 +308,7 @@ impl StrataApp {
                                             .gap(px(6.0))
                                             .child(
                                                 div()
-                                                    .text_size(px(11.5))
+                                                    .text_size(px(12.5))
                                                     .text_color(t.fg_muted)
                                                     .child(sub),
                                             )
@@ -339,8 +339,8 @@ impl StrataApp {
                     }))
                     .into_any_element();
                 modal_shell(
-                    "Command Palette",
-                    Some("Ctrl+K · Press Enter to run the top match"),
+                    "Find a page or action",
+                    Some("Type to filter. Enter opens the first result."),
                     560.0,
                     &t,
                     body,

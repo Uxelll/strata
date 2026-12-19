@@ -13,7 +13,7 @@ use super::state::{
 use super::StrataApp;
 
 impl StrataApp {
-    pub(super) fn render_header(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_header(&self, compact: bool, cx: &mut Context<Self>) -> AnyElement {
         let t = self.tokens;
         let is_origin = self
             .cached_shell
@@ -22,7 +22,7 @@ impl StrataApp {
             .unwrap_or(true);
 
         let page_title = if self.installer_mode {
-            "System Installer"
+            "Installation"
         } else if self.focused_mode {
             origin_pillar_for_page(&self.active_page)
                 .map(|p| p.title)
@@ -49,11 +49,11 @@ impl StrataApp {
                         BadgeTone::Warn,
                     ),
                     crate::lifecycle::PendingState::RebootRequired => {
-                        ("Reboot staged".into(), BadgeTone::Warn)
+                        ("Restart needed".into(), BadgeTone::Warn)
                     }
                     crate::lifecycle::PendingState::Synced => ("Synced".into(), BadgeTone::Ok),
                     crate::lifecycle::PendingState::NoBaseline => {
-                        ("Baseline".into(), BadgeTone::Info)
+                        ("No baseline".into(), BadgeTone::Info)
                     }
                 },
                 Err(_) => ("Check error".into(), BadgeTone::Err),
@@ -66,7 +66,9 @@ impl StrataApp {
             .min_w_0()
             .flex_shrink_0()
             .overflow_hidden()
-            .h(px(46.0))
+            .min_h(px(60.0))
+            .py(px(10.0))
+            .flex_wrap()
             .px(px(14.0))
             .bg(t.header_bg)
             .border_b_1()
@@ -83,7 +85,7 @@ impl StrataApp {
                     .flex_row()
                     .items_center()
                     .gap(px(8.0))
-                    .when(!self.installer_mode, |d| {
+                    .when(!self.installer_mode && !compact, |d| {
                         d.child(
                             design_system::icon_btn("hdr-sidebar-toggle", "☰", &t).on_click(
                                 cx.listener(|this, _, _, cx| {
@@ -100,23 +102,23 @@ impl StrataApp {
                             .items_center()
                             .gap(px(7.0))
                             .child(
+                                div().flex().flex_col().gap(px(3.0)).children(
+                                    [22.0, 17.0, 12.0].into_iter().map(|width| {
+                                        div().w(px(width)).h(px(4.0)).rounded(px(2.0)).bg(t.primary)
+                                    }),
+                                ),
+                            )
+                            .child(
                                 div()
-                                    .text_size(px(12.5))
+                                    .text_size(px(16.0))
                                     .font_weight(gpui::FontWeight::BOLD)
                                     .text_color(t.fg)
-                                    .child(if is_origin {
-                                        "StrataOS Origin"
-                                    } else {
-                                        "StrataOS"
-                                    }),
+                                    .child(if is_origin { "StrataOS Origin" } else { "StrataOS" }),
                             )
-                            .when(!is_origin, |d| {
-                                d.child(badge("STANDARD", BadgeTone::Muted, &t))
-                            })
                             .child(div().text_size(px(12.0)).text_color(t.fg_muted).child("/"))
                             .child(
                                 div()
-                                    .text_size(px(12.5))
+                                    .text_size(px(14.0))
                                     .font_weight(gpui::FontWeight::MEDIUM)
                                     .text_color(t.fg_muted)
                                     .child(page_title),
@@ -128,9 +130,9 @@ impl StrataApp {
                     div()
                         .id("hdr-cmd-palette")
                         .flex_1()
-                        .max_w(px(300.0))
-                        .min_w(px(90.0))
-                        .h(px(30.0))
+                        .max_w(px(364.0))
+                        .min_w(px(170.0))
+                        .h(px(36.0))
                         .px(px(10.0))
                         .overflow_hidden()
                         .rounded(px(6.0))
@@ -155,9 +157,9 @@ impl StrataApp {
                                 .whitespace_nowrap()
                                 .text_size(px(12.0))
                                 .text_color(t.fg_muted)
-                                .child("Search workspaces or actions..."),
+                                .child(if compact { "All pages" } else { "Find a page or action" }),
                         )
-                        .child(design_system::code_pill("Ctrl+K", &t).text_size(px(10.0))),
+                        .child(design_system::code_pill("Ctrl+K", &t).text_size(px(11.0))),
                 )
             })
             .child(
@@ -167,7 +169,7 @@ impl StrataApp {
                     .flex_row()
                     .items_center()
                     .gap(px(8.0))
-                    .when(self.installer_mode, |d| {
+                    .when(self.installer_mode && !compact, |d| {
                         let mem = read_memory_telemetry().format_compact();
                         d.child(design_system::code_pill(mem, &t))
                     })
@@ -182,10 +184,10 @@ impl StrataApp {
                                         .set(false, strata_core::config::Origin::Override);
                                     this.set_status(true, "Simulation (Dry-Run) disabled.", cx);
                                 }))
-                                .child(badge("SIMULATION · EXIT", BadgeTone::Warn, &t)),
+                                .child(badge("Exit simulation", BadgeTone::Warn, &t)),
                         )
                     })
-                    .when(!self.installer_mode, |d| {
+                    .when(!self.installer_mode && !compact, |d| {
                         d.child(
                             div()
                                 .id("hdr-sync-pill")
@@ -197,20 +199,20 @@ impl StrataApp {
                         )
                     })
                     .child(
-                        design_system::icon_btn("hdr-console-toggle", ">_", &t).on_click(
+                        btn("hdr-console-toggle", "Activity", BtnVariant::ChipIdle, false, &t).on_click(
                             cx.listener(|this, _, _, cx| {
                                 this.toggle_console(cx);
                             }),
                         ),
                     )
                     .child(
-                        design_system::icon_btn("hdr-refresh", "↻", &t).on_click(
+                        btn("hdr-refresh", "Refresh", BtnVariant::ChipIdle, false, &t).on_click(
                             cx.listener(|this, _, _, cx| {
                                 this.mark_all_dirty();
                                 this.refresh_shell_snapshot(cx);
                                 let p = this.active_page.clone();
                                 this.refresh_page_state(&p, true, cx);
-                                this.set_status(true, "Refreshed active workspace state.", cx);
+                                this.set_status(true, "Page refreshed.", cx);
                             }),
                         ),
                     ),
@@ -270,7 +272,7 @@ impl StrataApp {
                 )
                 .child(
                     div()
-                        .text_size(px(11.0))
+                        .text_size(px(12.0))
                         .text_color(t.fg_muted)
                         .child(pillar.subtitle),
                 )
@@ -280,15 +282,10 @@ impl StrataApp {
 
     pub(super) fn render_sidebar(&self, cx: &mut Context<Self>) -> AnyElement {
         let t = self.tokens;
-        let is_origin = self
-            .cached_shell
-            .as_ref()
-            .map(|s| s.status.edition == "origin")
-            .unwrap_or(true);
         let meta_txt = match &self.cached_shell {
             Some(s) => format!(
                 "{} · {} · gen {}",
-                s.status.hostname, s.status.profile, s.status.current_generation
+                s.status.hostname, s.status.profile, super::design_system::generation_label(&s.status.current_generation)
             ),
             None => "Loading...".into(),
         };
@@ -335,8 +332,8 @@ impl StrataApp {
                         .id(gpui::SharedString::from(format!("pillar-{}", pillar.id)))
                         .w_full()
                         .px(px(10.0))
-                        .py(px(8.0))
-                        .rounded(px(7.0))
+                        .py(px(12.0))
+                        .rounded(px(11.0))
                         .cursor_pointer()
                         .bg(if active { t.primary_soft } else { t.sidebar_bg })
                         .border_1()
@@ -388,7 +385,7 @@ impl StrataApp {
                                                 .min_w_0()
                                                 .overflow_hidden()
                                                 .whitespace_nowrap()
-                                                .text_size(px(12.5))
+                                                .text_size(px(14.0))
                                                 .font_weight(if active {
                                                     gpui::FontWeight::SEMIBOLD
                                                 } else {
@@ -403,7 +400,7 @@ impl StrataApp {
                                                 .min_w_0()
                                                 .overflow_hidden()
                                                 .whitespace_nowrap()
-                                                .text_size(px(10.5))
+                                                .text_size(px(12.0))
                                                 .text_color(t.fg_muted)
                                                 .child(pillar.subtitle),
                                         ),
@@ -435,7 +432,7 @@ impl StrataApp {
                                 .px(px(8.0))
                                 .pt(px(10.0))
                                 .pb(px(4.0))
-                                .text_size(px(10.0))
+                                .text_size(px(11.0))
                                 .font_weight(gpui::FontWeight::BOLD)
                                 .text_color(t.fg_muted)
                                 .child(group),
@@ -453,7 +450,7 @@ impl StrataApp {
                                 .id(gpui::SharedString::from(format!("nav-{}", item.id)))
                                 .w_full()
                                 .px(px(9.0))
-                                .py(px(6.0))
+                                .py(px(9.0))
                                 .rounded(px(6.0))
                                 .cursor_pointer()
                                 .bg(if active { t.primary_soft } else { t.sidebar_bg })
@@ -502,7 +499,7 @@ impl StrataApp {
                                                 .min_w_0()
                                                 .overflow_hidden()
                                                 .whitespace_nowrap()
-                                                .text_size(px(12.5))
+                                                .text_size(px(14.0))
                                                 .font_weight(if active {
                                                     gpui::FontWeight::SEMIBOLD
                                                 } else {
@@ -519,7 +516,7 @@ impl StrataApp {
         };
 
         div()
-            .w(px(236.0))
+            .w(px(244.0))
             .flex_shrink_0()
             .h_full()
             .bg(t.sidebar_bg)
@@ -540,40 +537,10 @@ impl StrataApp {
                     .child(
                         div()
                             .flex()
-                            .flex_row()
-                            .items_center()
                             .justify_between()
-                            .gap(px(6.0))
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_row()
-                                    .items_center()
-                                    .gap(px(7.0))
-                                    .child(
-                                        div()
-                                            .size(px(8.0))
-                                            .rounded(px(999.0))
-                                            .bg(t.primary),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(px(13.0))
-                                            .font_weight(gpui::FontWeight::BOLD)
-                                            .text_color(t.fg)
-                                            .child(if is_origin {
-                                                "StrataOS Origin"
-                                            } else {
-                                                "StrataOS"
-                                            }),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(10.0))
-                                    .text_color(t.fg_muted)
-                                    .child(VERSION),
-                            ),
+                            .items_center()
+                            .child(div().text_size(px(14.0)).font_weight(gpui::FontWeight::BOLD).child("This device"))
+                            .child(design_system::code_pill(VERSION, &t)),
                     )
                     .child(
                         div()
@@ -581,7 +548,7 @@ impl StrataApp {
                             .min_w_0()
                             .overflow_hidden()
                             .whitespace_nowrap()
-                            .text_size(px(11.0))
+                            .text_size(px(12.0))
                             .text_color(t.fg_muted)
                             .child(meta_txt),
                     ),
@@ -591,7 +558,7 @@ impl StrataApp {
                 div()
                     .flex_shrink_0()
                     .px(px(10.0))
-                    .py(px(8.0))
+                    .py(px(12.0))
                     .border_t_1()
                     .border_color(t.hairline)
                     .flex()
@@ -603,9 +570,9 @@ impl StrataApp {
                         btn(
                             "sb-mode-toggle",
                             if self.focused_mode {
-                                "All Workspaces"
+                                "Show all pages"
                             } else {
-                                "Origin Focused"
+                                "Show groups"
                             },
                             BtnVariant::ChipIdle,
                             false,
@@ -637,7 +604,7 @@ impl StrataApp {
             .border_t_1()
             .border_color(t.hairline)
             .px(px(14.0))
-            .py(px(6.0))
+            .py(px(9.0))
             .flex()
             .flex_col()
             .gap(px(6.0))
@@ -738,7 +705,7 @@ impl StrataApp {
                     div()
                         .id("console-log-scroll")
                         .w_full()
-                        .h(px(150.0))
+                        .h(px(180.0))
                         .overflow_y_scroll()
                         .p(px(8.0))
                         .rounded(px(6.0))
@@ -746,7 +713,7 @@ impl StrataApp {
                         .border_1()
                         .border_color(t.hairline)
                         .font_family("JetBrains Mono")
-                        .text_size(px(11.0))
+                        .text_size(px(12.0))
                         .text_color(t.fg)
                         .flex()
                         .flex_col()
@@ -755,7 +722,7 @@ impl StrataApp {
                             d.child(
                                 div()
                                     .text_color(t.fg_muted)
-                                    .child("Operation logs appear here."),
+                                    .child("Details will appear here when an operation starts."),
                             )
                         })
                         .children(

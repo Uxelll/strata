@@ -7,7 +7,7 @@
           {
             "type": "command",
             "command": "bash -c 'exec \"$(git rev-parse --show-toplevel 2>/dev/null || pwd)/.codex/hooks/guard-bash.sh\"'",
-            "timeout": 10
+            "timeout": 60
           }
         ]
       }
@@ -18,7 +18,7 @@
           {
             "type": "command",
             "command": "bash -c 'exec \"$(git rev-parse --show-toplevel 2>/dev/null || pwd)/.codex/hooks/stop-verify.sh\"'",
-            "timeout": 180
+            "timeout": 1800
           }
         ]
       }

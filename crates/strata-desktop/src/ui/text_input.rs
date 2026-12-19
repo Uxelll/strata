@@ -1307,9 +1307,9 @@ impl Render for TextInput {
             .bg(t.inset_bg)
             .border_1()
             .border_color(border)
-            .rounded(px(6.0))
+            .rounded(px(crate::theme::R_MD))
             .text_color(t.fg)
-            .text_size(px(12.5))
+            .text_size(px(14.0))
             .line_height(px(20.0));
 
         if self.mono {
@@ -1324,7 +1324,7 @@ impl Render for TextInput {
                 .h(px(self.height_px))
                 .p(px(10.0))
                 .overflow_scroll()
-                .text_size(px(11.5))
+                .text_size(px(13.0))
                 .line_height(px(17.0))
                 .child(MultiLineTextElement { input: cx.entity() })
                 .into_any_element();
@@ -1333,7 +1333,7 @@ impl Render for TextInput {
         outer
             .min_h(px(self.height_px))
             .px(px(10.0))
-            .py(px(5.0))
+            .py(px(8.0))
             .flex()
             .items_center()
             .overflow_hidden()
