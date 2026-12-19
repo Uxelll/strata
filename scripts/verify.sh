@@ -28,7 +28,7 @@ verify() {
       shellcheck tests/*.sh scripts/*.sh .codex/hooks/*.sh .githooks/pre-push
       bash tests/verification.sh
       cargo metadata --format-version 1 --no-deps --locked --offline >/dev/null
-      python3 -c 'import ast; ast.parse(open("tests/desktop.py").read())'
+      python3 -c 'import ast, pathlib; [ast.parse(p.read_text(), str(p)) for p in pathlib.Path("tests").glob("*.py")]'
       nix-instantiate --parse flake.nix >/dev/null
       ;;
     test-core) "${build[@]}" .#test-core ;;
