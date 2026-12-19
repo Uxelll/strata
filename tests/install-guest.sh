@@ -21,7 +21,8 @@ if [[ $phase == install ]]; then
   test "$status" = 2
   systemctl stop display-manager.service
   flake=/etc/strata/flake
-  umask 077
+  # Keep the secret plan private without restricting the installed Nix store.
+  install -m 600 /dev/null /run/plan.json
   password="$password" jq --argjson encrypted "$encrypted" \
     '.storage.disk="/dev/vda" | .storage.encryption=$encrypted | .password=env.password' \
     "$flake/manifest.origin.json" > /run/plan.json
