@@ -67,7 +67,15 @@ let
   strata-priv-helper = pkgs.rustPlatform.buildRustPackage {
     pname = "strata-priv-helper";
     version = "2.0.0";
-    src = workspaceSrc;
+    # Cargo resolves the whole workspace, but GUI implementation changes
+    # cannot affect the core/helper packages or their tests.
+    src = lib.cleanSourceWith {
+      src = workspaceSrc;
+      filter = path: _type:
+        let desktop = toString ../crates/strata-desktop + "/";
+        in !lib.hasPrefix desktop (toString path)
+          || toString path == desktop + "Cargo.toml";
+    };
 
     cargoLock = {
       lockFile = ../Cargo.lock;
@@ -126,6 +134,40 @@ POLICY
     };
   };
 
+  # Compile the locked dependency graph once for both the tested and shipped
+  # desktop. Only manifests and the local xattr patch affect this build.
+  desktopDeps = pkgs.rustPlatform.buildRustPackage {
+    pname = "strata-desktop-deps";
+    version = "2.0.0";
+    src = lib.fileset.toSource {
+      root = ../.;
+      fileset = lib.fileset.unions [
+        ../Cargo.toml
+        ../Cargo.lock
+        ../crates/strata-core/Cargo.toml
+        ../crates/strata-desktop/Cargo.toml
+        ../crates/strata-priv-helper/Cargo.toml
+        ../crates/xattr-compat
+      ];
+    };
+    cargoLock.lockFile = ../Cargo.lock;
+    nativeBuildInputs = [ pkgs.pkg-config pkgs.cmake pkgs.makeWrapper pkgs.coreutils ];
+    buildInputs = gpuiRuntimeLibs;
+    postUnpack = ''
+      mkdir -p "$sourceRoot"/crates/strata-{core,desktop,priv-helper}/src
+      touch "$sourceRoot"/crates/strata-{core,desktop}/src/lib.rs
+      touch "$sourceRoot"/crates/strata-{desktop,priv-helper}/src/main.rs
+    '';
+    cargoBuildFlags = [ "-p" "strata-desktop" "--lib" ];
+    doCheck = false;
+    installPhase = ''
+      # Never export placeholder workspace artifacts, even with identical mtimes.
+      cargo clean --offline --release --target ${pkgs.stdenv.hostPlatform.rust.rustcTarget} -p strata-core -p strata-desktop
+      mv target "$out"
+    '';
+    dontFixup = true;
+  };
+
   # Unprivileged Native GPUI Desktop Control Center & Graphical Installer (`strata-desktop`).
   # Compiled hermetically via `buildRustPackage` with zero GTK/GLib dependencies.
   strata-desktop = pkgs.rustPlatform.buildRustPackage {
@@ -138,6 +180,16 @@ POLICY
     };
 
     cargoBuildFlags = [ "-p" "strata-desktop" ];
+    preBuild = ''
+      # Do not preserve store hardlinks between distinct Cargo lock files.
+      cp -r ${desktopDeps} target
+      chmod -R u+w target
+      # The vendor hook copies locked sources with fresh mtimes. Give all
+      # restored artifacts one later timestamp so Cargo sees a coherent build.
+      touch "$TMPDIR/deps-stamp"
+      find target -type f -exec touch -r "$TMPDIR/deps-stamp" {} +
+    '';
+    passthru.dependencies = desktopDeps;
     cargoTestFlags = [ "-p" "strata-desktop" ];
     # Skip compiling the GPUI test binary during normal package installation (`install.sh` /
     # `nixos-install`) to cut release build time nearly in half. Full unit tests still execute

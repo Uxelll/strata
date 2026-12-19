@@ -1,0 +1,157 @@
+name: Strata
+
+on:
+  pull_request:
+  push:
+    branches: [chore/agent-guardrails]
+    tags: ['v[0-9]*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: strata-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  profiles:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [iso, matrix, desktop, other]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - run: scripts/verify.sh check-fast
+        if: matrix.group == 'iso'
+      - name: Evaluate Origin ISO
+        if: matrix.group == 'iso'
+        run: nix eval --no-update-lock-file --raw .#origin-iso.drvPath
+      - name: Check NixOS profiles
+        if: matrix.group != 'iso'
+        env:
+          GROUP: ${{ matrix.group }}
+        run: |
+          # Keep expensive evaluations separate; new checks default to other.
+          profiles=$(nix eval --no-update-lock-file --json .#checks.x86_64-linux --apply builtins.attrNames |
+            jq -er --arg group "$GROUP" '.[] | select(. != "app") |
+              select((if . == "matrix" then "matrix"
+                      elif . == "desktop" or . == "performance" then "desktop"
+                      else "other" end) == $group)')
+          while read -r check; do
+            echo "Checking $check"
+            nix build --no-update-lock-file --no-link -L ".#checks.x86_64-linux.$check"
+          done <<< "$profiles"
+
+  app:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    env:
+      BUILD_ISO: ${{ github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/') }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+        with:
+          extra_nix_config: |
+            keep-outputs = false
+            keep-derivations = false
+      - name: Identify locked dependencies and reclaim hosted runner space
+        id: deps
+        run: |
+          df -h / /nix
+          # Leave extra room for SquashFS and the split copy on image runs.
+          reserve=40
+          if [[ "$BUILD_ISO" == true ]]; then reserve=65; fi
+          free=$(df -BG --output=avail /nix | tail -1 | tr -dc '0-9')
+          if (( free <= reserve )); then
+            sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup &
+            cleanup=$!
+          fi
+          deps=$(nix eval --raw --no-update-lock-file .#packages.x86_64-linux.strata-desktop.dependencies.outPath)
+          if [[ -n "${cleanup:-}" ]]; then wait "$cleanup"; fi
+          echo "key=${deps##*/}" >> "$GITHUB_OUTPUT"
+          df -h / /nix
+      - name: Reuse Nix application outputs
+        uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
+        with:
+          # One immutable snapshot per dependency graph and GitHub cache scope.
+          # Nix validates application derivations on every source change.
+          primary-key: strata-v3-${{ steps.deps.outputs.key }}
+          save: ${{ env.BUILD_ISO != 'true' }}
+          gc-max-store-size: 0
+      - name: Rust tests, package checks and desktop self-test
+        run: |
+          nix build --no-update-lock-file -L --cores "$(nproc)" --max-jobs 1 \
+            --out-link "$RUNNER_TEMP/app-check" .#checks.x86_64-linux.app
+      - name: Keep tested and production packages during garbage collection
+        run: |
+          nix build --no-update-lock-file --out-link "$RUNNER_TEMP/desktop-deps" \
+            .#packages.x86_64-linux.strata-desktop.dependencies
+          drv=$(nix eval --raw --no-update-lock-file .#checks.x86_64-linux.app.drvPath)
+          nix-store -q --references "$drv" | grep -E -- '-strata-(desktop|priv-helper)-.*\.drv$' > "$RUNNER_TEMP/packages"
+          while read -r pkg; do
+            nix-store --realise "$pkg" --add-root "$RUNNER_TEMP/$(basename "$pkg").root"
+          done < "$RUNNER_TEMP/packages"
+      - name: Build preloaded Origin ISO
+        if: env.BUILD_ISO == 'true'
+        run: |
+          df -h / /nix
+          nix store gc
+          df -h / /nix
+          nix build --no-update-lock-file -L --max-jobs 1 --cores "$(nproc)" .#origin-iso
+      - name: Split ISO and generate checksums
+        if: env.BUILD_ISO == 'true'
+        run: |
+          df -h / /nix
+          mkdir image
+          cd image
+          iso=(../result/iso/*.iso)
+          test "${#iso[@]}" -eq 1
+          split -b 1900M -d "${iso[0]}" strata-origin.iso.part-
+          sha256sum "${iso[0]}" | awk '{print $1 "  strata-origin.iso"}' > SHA256SUMS
+          sha256sum strata-origin.iso.part-* >> SHA256SUMS
+      - name: Report disk headroom
+        if: always()
+        run: df -h / /nix
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: env.BUILD_ISO == 'true'
+        with:
+          name: origin-iso
+          path: image/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  release:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [profiles, app]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: origin-iso
+      - name: Verify and publish release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NOTES: Download SHA256SUMS and all parts into an empty directory. Run `cat strata-origin.iso.part-* > strata-origin.iso` then `sha256sum -c SHA256SUMS` before flashing.
+        run: |
+          tail -n +2 SHA256SUMS | sha256sum -c -
+          digest=$(cat strata-origin.iso.part-* | sha256sum)
+          test "${digest%% *}  strata-origin.iso" = "$(head -1 SHA256SUMS)"
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --notes "$NOTES" \
+            SHA256SUMS strata-origin.iso.part-*
