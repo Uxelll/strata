@@ -107,6 +107,21 @@ impl StrataApp {
             left
         };
 
+        let left = left.when(self.cfg.dry_run.value, |left| {
+            left.child(
+                status_badge("Exit simulation", BadgeTone::Warn, &t)
+                    .id("exit-simulation")
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if this.cfg.dry_run.value && this.active_modal.is_none()
+                            && !this.worker_busy && !this.installer.job_active
+                        {
+                            this.execute_palette_target("act:toggle_dry_run", cx);
+                        }
+                    })),
+            )
+        });
+
         let right = if self.installer_mode {
             div()
                 .w_full()

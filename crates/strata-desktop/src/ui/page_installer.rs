@@ -858,10 +858,15 @@ impl StrataApp {
         }))
         .into_any_element();
 
+        let (tone, protection) = if self.installer.encryption {
+            (BadgeTone::Info, "LUKS2 encryption (Argon2id)")
+        } else {
+            (BadgeTone::Warn, "Disk encryption is off. Data will be stored unencrypted.")
+        };
         let layout_note = notice(
-            BadgeTone::Info,
+            tone,
             "Partition layout",
-            "EFI Boot (1 GiB FAT32) · LUKS2 encryption (Argon2id) · Btrfs with zstd, /nix, /persist, and snapshots. Root / is an ephemeral RAM tmpfs and swap uses compressed zram.",
+            format!("{protection} · EFI Boot (1 GiB FAT32) · Btrfs with zstd, /nix, /persist, and snapshots. Root / is an ephemeral RAM tmpfs and swap uses compressed zram."),
             None,
             &t,
         );

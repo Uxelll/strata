@@ -31,7 +31,7 @@ def launch(**env):
             app.wait()
 
 
-def capture(window, name, expected, *, light=False, size="1200x760", crop=None):
+def capture(window, name, expected, *, light=False, size="1200x760", crop=None, absent=None):
     """Wait for a meaningful render, retaining the last frame on failure.
 
     A crop limits OCR to a region of interest (for example, a centered modal
@@ -47,10 +47,10 @@ def capture(window, name, expected, *, light=False, size="1200x760", crop=None):
             "magick", path, "-colorspace", "gray", "-format", "%wx%h %[fx:mean]", "info:"
         ).split()
         if crop:
-            run("magick", path, "-crop", crop, "+repage", ocr_path)
+            run("magick", path, "-crop", crop, "+repage", "-resize", "400%", ocr_path)
         text = " ".join(run("tesseract", ocr_path, "stdout", "--psm", "11", "quiet").lower().split())
         brightness_ok = float(brightness) > 0.65 if light else float(brightness) < 0.4
-        if expected in text and geometry == size and brightness_ok:
+        if expected in text and (not absent or absent not in text) and geometry == size and brightness_ok:
             print(f"{name}: {geometry}, mean {brightness}, found {expected!r}", flush=True)
             return
         if time.monotonic() >= deadline:
@@ -70,10 +70,17 @@ def main():
     if Path.home() != Path("/home/test") or not Path("/shots").is_dir():
         raise RuntimeError("Use just test-ui")
     os.chmod("/run/test", 0o700)
-    with launch() as window:
+    themes = Path.home() / "themes"
+    linen = themes / "origin-linen"
+    linen.mkdir(parents=True)
+    (linen / "gtk.css").write_text("/* full palette */")
+    (linen / "gnome-gtk.css").write_text("/* accent only */")
+    with launch(XDG_CURRENT_DESKTOP="GNOME", STRATA_THEMES_DIR=str(themes)) as window:
         capture(window, "overview", "first build")
         search("zzzzzz")
         capture(window, "empty-search", "no matches", crop="620x340+290+70")
+        x("key", "ctrl+j")
+        capture(window, "modal-preserved", "no matches", crop="620x340+290+70")
         x("key", "Escape")
         for page, heading in [
             ("lifecycle", "generations"), ("diagnostics", "system health"),
@@ -99,13 +106,32 @@ def main():
         else:
             raise RuntimeError("Applying Linen did not save the local theme")
 
+    for version in ("gtk-3.0", "gtk-4.0"):
+        gtk = Path.home() / ".config" / version
+        assert (gtk / "gtk.css").read_text() == "/* accent only */"
+        settings = (gtk / "settings.ini").read_text().splitlines()
+        assert "gtk-theme-name=Adwaita" in settings
+        assert "gtk-icon-theme-name=Adwaita" in settings
+
     with launch(STRATA_PAGE="themes") as window:
         capture(window, "reloaded", "signature themes", light=True)
         x("windowsize", "--sync", window, "900", "640")
         capture(window, "compact", "signature themes", light=True, size="900x640")
 
-    with launch(STRATA_INSTALLER_MODE="1") as window:
+    with launch(STRATA_INSTALLER_MODE="1", STRATA_DRY_RUN="1") as window:
         capture(window, "installer", "no available drive", light=True)
+        badge = "84x15+15+18"
+        capture(window, "simulation", "exit simulation", light=True, crop=badge)
+        x("mousemove", "--window", window, "85", "26", "click", "1")
+        capture(window, "simulation-exited", "disabled", light=True)
+        assert float(run("magick", "/shots/simulation-exited.png", "-crop", badge,
+                         "-format", "%[fx:standard_deviation]", "info:")) < 0.01
+        x("mousemove", "--window", window, "620", "600", "click", "--repeat", "18", "5")
+        capture(window, "drive-footer", "installation tools and repair", light=True)
+        x("mousemove", "--window", window, "867", "650", "click", "1")
+        capture(window, "encrypted", "argon2", light=True)
+        x("mousemove", "--window", window, "895", "578", "click", "1")
+        capture(window, "unencrypted", "disk encryption is off", light=True, absent="argon2")
 
 
 if __name__ == "__main__":

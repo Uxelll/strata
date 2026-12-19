@@ -750,9 +750,9 @@ impl StrataApp {
     fn close_overlays(&mut self, cx: &mut Context<Self>) {
         self.menu_open = false;
         self.sidebar_open = false;
+        cx.notify();
         if self.console_visible {
             self.console_visible = false;
-            cx.notify();
             return;
         }
         self.close_active_modal(cx);

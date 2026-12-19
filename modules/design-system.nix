@@ -298,6 +298,28 @@ in
           done
           touch "$marker"
         fi
+
+        # Match the user's actual palette, which may differ from the system one.
+        marker="$HOME/.config/strata/gtk-accent-v1"
+        if [ "${cfg.desktop.environment}" = "gnome" ] && [ ! -e "$marker" ]; then
+          for target in "$HOME/.config/gtk-3.0/gtk.css" "$HOME/.config/gtk-4.0/gtk.css"; do
+            [ -f "$target" ] && [ ! -L "$target" ] || continue
+            for palette in ${strataThemesPack}/share/strata/themes/*/; do
+              if cmp -s "$palette/gtk.css" "$target"; then
+                tmp=$(mktemp "$target.XXXXXX")
+                trap 'rm -f "$tmp"' EXIT
+                cat "$palette/gnome-gtk.css" > "$tmp"
+                chmod --reference="$target" "$tmp"
+                mv -T "$tmp" "$target"
+                trap - EXIT
+                break
+              else
+                [ "$?" = 1 ] || exit 1
+              fi
+            done
+          done
+          touch "$marker"
+        fi
       '';
     };
 

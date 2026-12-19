@@ -266,7 +266,7 @@ impl StrataApp {
     }
 
     pub(super) fn open_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.installer_mode {
+        if self.installer_mode || self.active_modal.is_some() {
             return;
         }
         let t = self.tokens;
@@ -292,8 +292,11 @@ impl StrataApp {
     }
 
     pub(super) fn toggle_console(&mut self, cx: &mut Context<Self>) {
+        // A staged closure belongs to its dialog until activation or cancellation.
+        if self.active_modal.is_some() {
+            return;
+        }
         if !self.console_visible {
-            self.active_modal = None;
             self.menu_open = false;
             self.sidebar_open = false;
             self.console_visible = true;

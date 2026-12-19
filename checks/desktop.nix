@@ -203,11 +203,18 @@ pkgs.runCommandLocal "check-strata-desktop" { nativeBuildInputs = [ pkgs.jq ]; }
   EOF
   cp legacy "$gtk3"
   ln -s "$PWD/legacy" "$gtk4"
+  themes=${(import ../modules/design/assets.nix { inherit lib; }).mkThemesPack pkgs}/share/strata/themes
+  css3="$HOME/.config/gtk-3.0/gtk.css"
+  css4="$HOME/.config/gtk-4.0/gtk.css"
+  cp "$themes/alabaster-ink/gtk.css" "$css3"
+  echo '/* custom */' > "$css4"
   sed 's|/etc/xdg/[^"]*|/dev/null|g' \
     ${pkgs.writeText "gnome-seeds.sh" gnomeCfg.systemd.user.services.strata-user-seeds.script} > seeds.sh
   bash seeds.sh
   grep -qx 'gtk-cursor-theme-name=Adwaita' "$gtk3"
   test -L "$gtk4"
+  cmp "$themes/alabaster-ink/gnome-gtk.css" "$css3"
+  grep -q custom "$css4"
   rm "$gtk4"
   cp legacy custom
   echo 'gtk-font-name=Custom 12' >> custom
