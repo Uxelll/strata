@@ -1,0 +1,4 @@
+[inputs.mangohud]
+url = "git+https://github.com/flightlessmango/MangoHud?rev=992103e4fb744897826de04ea00a2f71e7018214"
+type = "fetch"
+submodules = true
