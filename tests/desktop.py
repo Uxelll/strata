@@ -31,9 +31,14 @@ def launch(**env):
             app.wait()
 
 
-def capture(window, name, expected, *, light=False, size="1200x760"):
-    """Wait for a meaningful render, retaining the last frame on failure."""
+def capture(window, name, expected, *, light=False, size="1200x760", crop=None, absent=None):
+    """Wait for a meaningful render, retaining the last frame on failure.
+
+    A crop limits OCR to a region of interest (for example, a centered modal
+    dialog) while still retaining the complete screenshot for inspection.
+    """
     path = f"/shots/{name}.png"
+    ocr_path = f"/shots/{name}-ocr.png" if crop else path
     deadline = time.monotonic() + 18
     while True:
         time.sleep(0.45)
@@ -41,9 +46,11 @@ def capture(window, name, expected, *, light=False, size="1200x760"):
         geometry, brightness = run(
             "magick", path, "-colorspace", "gray", "-format", "%wx%h %[fx:mean]", "info:"
         ).split()
-        text = " ".join(run("tesseract", path, "stdout", "--psm", "11", "quiet").lower().split())
+        if crop:
+            run("magick", path, "-crop", crop, "+repage", "-resize", "400%", ocr_path)
+        text = " ".join(run("tesseract", ocr_path, "stdout", "--psm", "11", "quiet").lower().split())
         brightness_ok = float(brightness) > 0.65 if light else float(brightness) < 0.4
-        if expected in text and geometry == size and brightness_ok:
+        if expected in text and (not absent or absent not in text) and geometry == size and brightness_ok:
             print(f"{name}: {geometry}, mean {brightness}, found {expected!r}", flush=True)
             return
         if time.monotonic() >= deadline:
@@ -63,23 +70,34 @@ def main():
     if Path.home() != Path("/home/test") or not Path("/shots").is_dir():
         raise RuntimeError("Use just test-ui")
     os.chmod("/run/test", 0o700)
-    with launch() as window:
+    themes = Path.home() / "themes"
+    linen = themes / "origin-linen"
+    linen.mkdir(parents=True)
+    (linen / "gtk.css").write_text("/* full palette */")
+    (linen / "gnome-gtk.css").write_text("/* accent only */")
+    with launch(XDG_CURRENT_DESKTOP="GNOME", STRATA_THEMES_DIR=str(themes)) as window:
         capture(window, "overview", "first build")
         search("zzzzzz")
-        capture(window, "empty-search", "no matches")
+        capture(window, "empty-search", "no matches", crop="620x340+290+70")
+        x("key", "ctrl+j")
+        capture(window, "modal-preserved", "no matches", crop="620x340+290+70")
         x("key", "Escape")
         for page, heading in [
-            ("lifecycle", "rollback"), ("diagnostics", "system health"),
-            ("packages", "search for software"), ("persistence", "survives"),
-            ("profiles", "choose how you use"), ("security", "accounts"),
-            ("snapshots", "read-only"), ("settings", "set up this computer"),
-            ("themes", "choose a palette"),
+            ("lifecycle", "generations"), ("diagnostics", "system health"),
+            ("packages", "installed apps"), ("persistence", "survives"),
+            ("profiles", "how do you use"), ("security", "device protection"),
+            ("snapshots", "read-only"), ("settings", "advanced settings"),
+            ("themes", "signature themes"),
         ]:
             search(page)
             x("key", "Return")
             capture(window, page, heading)
-        # The second signature card's local Apply now button at 1200x760.
-        x("mousemove", "--window", window, "945", "724", "click", "1")
+        # The second signature card selects Origin Linen and previews it live.
+        x("mousemove", "--window", window, "950", "390", "click", "1")
+        time.sleep(0.5)
+        capture(window, "light", "origin linen", light=True)
+        # Persist the preview from the page's action row.
+        x("mousemove", "--window", window, "1115", "196", "click", "1")
         theme = Path.home() / ".config/strata/current-theme"
         for _ in range(50):
             if theme.exists() and theme.read_text().strip() == "origin-linen":
@@ -87,15 +105,33 @@ def main():
             time.sleep(0.1)
         else:
             raise RuntimeError("Applying Linen did not save the local theme")
-        capture(window, "light", "choose a palette", light=True)
+
+    for version in ("gtk-3.0", "gtk-4.0"):
+        gtk = Path.home() / ".config" / version
+        assert (gtk / "gtk.css").read_text() == "/* accent only */"
+        settings = (gtk / "settings.ini").read_text().splitlines()
+        assert "gtk-theme-name=Adwaita" in settings
+        assert "gtk-icon-theme-name=Adwaita" in settings
 
     with launch(STRATA_PAGE="themes") as window:
-        capture(window, "reloaded", "origin linen", light=True)
+        capture(window, "reloaded", "signature themes", light=True)
         x("windowsize", "--sync", window, "900", "640")
-        capture(window, "compact", "choose a palette", light=True, size="900x640")
+        capture(window, "compact", "signature themes", light=True, size="900x640")
 
-    with launch(STRATA_INSTALLER_MODE="1") as window:
+    with launch(STRATA_INSTALLER_MODE="1", STRATA_DRY_RUN="1") as window:
         capture(window, "installer", "no available drive", light=True)
+        badge = "84x15+15+18"
+        capture(window, "simulation", "exit simulation", light=True, crop=badge)
+        x("mousemove", "--window", window, "85", "26", "click", "1")
+        capture(window, "simulation-exited", "disabled", light=True)
+        assert float(run("magick", "/shots/simulation-exited.png", "-crop", badge,
+                         "-format", "%[fx:standard_deviation]", "info:")) < 0.01
+        x("mousemove", "--window", window, "620", "600", "click", "--repeat", "18", "5")
+        capture(window, "drive-footer", "installation tools and repair", light=True)
+        x("mousemove", "--window", window, "867", "650", "click", "1")
+        capture(window, "encrypted", "argon2", light=True)
+        x("mousemove", "--window", window, "895", "578", "click", "1")
+        capture(window, "unencrypted", "disk encryption is off", light=True, absent="argon2")
 
 
 if __name__ == "__main__":

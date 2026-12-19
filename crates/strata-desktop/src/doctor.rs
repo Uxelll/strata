@@ -794,32 +794,90 @@ fn detect_uefi_secure_boot() -> Option<bool> {
     parse_efi_secure_boot_var(&raw)
 }
 
+// Compare the base file with the values emitted by modules/network.nix.
+// Drop-ins and per-link runtime settings can override these assignments.
+fn check_resolver(doc: &JsonValue, path: &Path, checks: &mut Vec<CheckItem>) {
+    let config = std::cell::LazyCell::new(|| fs::read_to_string(path));
+    for (field, key, name, fallback) in [
+        ("dnsOverTls", "DNSOverTLS", "dns_over_tls", "opportunistic"),
+        ("dnssec", "DNSSEC", "dnssec", "allow-downgrade"),
+    ] {
+        let Some(mode) = doc.get_path(&["network", field]).and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let expected = match mode {
+            "strict" => "yes",
+            m if m == fallback => fallback,
+            _ => continue,
+        };
+        let (status, detail) = match &*config {
+            Ok(text) => {
+                let mut resolve = false;
+                let mut value = None;
+                for line in text.lines().map(str::trim) {
+                    if line.starts_with('[') {
+                        resolve = line == "[Resolve]";
+                    } else if resolve {
+                        if let Some((k, v)) = line.split_once('=') {
+                            if k.trim() == key {
+                                value = Some(v.trim());
+                            }
+                        }
+                    }
+                }
+                let observed = match value {
+                    Some("yes") => "yes",
+                    Some("no") => "no",
+                    Some(v) if v == fallback => fallback,
+                    Some("") | None => "unset",
+                    _ => "unrecognized",
+                };
+                (
+                    if observed == expected { "ok" } else { "warn" },
+                    format!(
+                        "{}: {key}={observed}; expected {expected} for network.{field}={mode}",
+                        path.display()
+                    ),
+                )
+            }
+            Err(error) => (
+                "warn",
+                format!("Cannot verify {key} in {}: {error}", path.display()),
+            ),
+        };
+        checks.push(CheckItem {
+            category: "network",
+            name: name.into(),
+            status,
+            detail,
+        });
+    }
+}
+
 fn evaluate_expanded_subsystem_checks(
     doc: &JsonValue,
     persist_root: &Path,
     checks: &mut Vec<CheckItem>,
 ) {
-    if persist_root.exists() {
+    if let Some(m) = crate::hardware::read_mount_usage(persist_root) {
         let min_free = doc
             .get_path(&["recovery", "minFreePercent"])
             .and_then(|v| v.as_i64())
             .unwrap_or(10) as u8;
-        if let Some(m) = crate::hardware::read_mount_usage(persist_root) {
-            let free_pct = 100u8.saturating_sub(m.used_percent);
-            checks.push(CheckItem {
-                category: "storage",
-                name: "persist_free_space".into(),
-                status: if free_pct < min_free { "warn" } else { "ok" },
-                detail: format!(
-                    "{} has {}% free capacity ({:.1} / {:.1} GiB used, snapshot floor {}%)",
-                    persist_root.display(),
-                    free_pct,
-                    m.used_gib,
-                    m.total_gib,
-                    min_free
-                ),
-            });
-        }
+        let free_pct = 100u8.saturating_sub(m.used_percent);
+        checks.push(CheckItem {
+            category: "storage",
+            name: "persist_free_space".into(),
+            status: if free_pct < min_free { "warn" } else { "ok" },
+            detail: format!(
+                "{} has {}% free capacity ({:.1} / {:.1} GiB used, snapshot floor {}%)",
+                persist_root.display(),
+                free_pct,
+                m.used_gib,
+                m.total_gib,
+                min_free
+            ),
+        });
     }
 
     if doc
@@ -857,25 +915,7 @@ fn evaluate_expanded_subsystem_checks(
         });
     }
 
-    if let Some(dot) = doc
-        .get_path(&["network", "dnsOverTls"])
-        .and_then(|v| v.as_str())
-    {
-        if dot != "off" {
-            let conf = fs::read_to_string("/etc/systemd/resolved.conf").unwrap_or_default();
-            let active = conf.contains("DNSOverTLS=");
-            checks.push(CheckItem {
-                category: "network",
-                name: "dns_over_tls".into(),
-                status: if active { "ok" } else { "warn" },
-                detail: if active {
-                    format!("systemd-resolved DNS-over-TLS configured (mode={})", dot)
-                } else {
-                    format!("network.dnsOverTls='{}' declared; /etc/systemd/resolved.conf not active yet", dot)
-                },
-            });
-        }
-    }
+    check_resolver(doc, Path::new("/etc/systemd/resolved.conf"), checks);
 
     if doc
         .get_path(&["network", "tailscale"])
@@ -1262,6 +1302,64 @@ mod tests {
     use crate::config::ConfigOverrides;
     use crate::state::initialize_manifest_from_template;
     use std::collections::BTreeMap;
+
+    #[test]
+    fn resolver_checks_match_last_resolve_assignment_and_recover_after_reload() {
+        let dir = env::temp_dir().join(format!("strata-resolver-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("resolved.conf");
+        let inspect = |tls: &str, dnssec: &str| {
+            let doc = JsonValue::parse(&format!(
+                r#"{{"network":{{"dnsOverTls":"{tls}","dnssec":"{dnssec}"}}}}"#
+            ))
+            .unwrap();
+            let mut checks = Vec::new();
+            check_resolver(&doc, &path, &mut checks);
+            checks
+        };
+        assert!(inspect("off", "off").is_empty());
+        let missing = inspect("strict", "strict");
+        assert_eq!(missing.len(), 2);
+        assert!(missing.iter().all(|c| c.status == "warn"));
+        for (text, tls, sec) in [
+            ("[Resolve]\n#DNSOverTLS=yes\n;DNSSEC=yes", "warn", "warn"),
+            ("[Other]\nDNSOverTLS=yes\nDNSSEC=yes", "warn", "warn"),
+            (
+                "[Resolve]\nDNSOverTLS=yes\nDNSOverTLS=no\nDNSSEC=yes",
+                "warn",
+                "ok",
+            ),
+            (
+                "[Resolve]\n DNSOverTLS = yes \nDNSSEC=yes\nDNSSEC=",
+                "ok",
+                "warn",
+            ),
+            (
+                "[Resolve]\nDNSOverTLS=yes\nDNSSEC=yes\n[Other]\nDNSSEC=no",
+                "ok",
+                "ok",
+            ),
+        ] {
+            fs::write(&path, text).unwrap();
+            let results = inspect("strict", "strict");
+            assert_eq!(results[0].name, "dns_over_tls");
+            assert_eq!(results[1].name, "dnssec");
+            assert_eq!((results[0].status, results[1].status), (tls, sec), "{text}");
+        }
+        fs::write(
+            &path,
+            "[Resolve]\nDNSOverTLS=opportunistic\nDNSSEC=allow-downgrade",
+        )
+        .unwrap();
+        assert!(inspect("strict", "strict")
+            .iter()
+            .all(|c| c.status == "warn"));
+        let relaxed = inspect("opportunistic", "allow-downgrade");
+        assert_eq!(relaxed.len(), 2);
+        assert!(relaxed.iter().all(|c| c.status == "ok"));
+        assert_eq!(inspect("off", "strict")[0].name, "dnssec");
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn test_doctor_detects_and_remediates_secret_mode_and_home_drift() {

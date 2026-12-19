@@ -172,11 +172,6 @@ impl StrataApp {
         }
         for (title, sub, action_id) in [
             (
-                "Switch between groups and all pages",
-                "Navigation",
-                "act:toggle_mode",
-            ),
-            (
                 "Toggle Simulation (Dry-Run) Mode",
                 "Safe Preview",
                 "act:toggle_dry_run",
@@ -191,8 +186,8 @@ impl StrataApp {
                 "Origin Signature Palette",
                 "act:theme_origin_linen",
             ),
-            ("Run diagnostics", "Diagnostics & Drift", "act:health"),
-            ("View build options", "Updates & rollback", "act:rebuild"),
+            ("Run diagnostics", "Diagnostics & drift", "act:health"),
+            ("Review pending updates", "Updates and rollback", "act:rebuild"),
         ] {
             if q.is_empty()
                 || title.to_ascii_lowercase().contains(&q)
@@ -206,19 +201,8 @@ impl StrataApp {
 
     pub(super) fn execute_palette_target(&mut self, target: &str, cx: &mut Context<Self>) {
         self.active_modal = None;
+        self.console_visible = false;
         match target {
-            "act:toggle_mode" => {
-                self.focused_mode = !self.focused_mode;
-                self.set_status(
-                    true,
-                    if self.focused_mode {
-                        "Switched to StrataOS Origin Focused navigation."
-                    } else {
-                        "Switched to All Workspaces (Advanced) navigation."
-                    },
-                    cx,
-                );
-            }
             "act:toggle_dry_run" => {
                 let next = !self.cfg.dry_run.value;
                 self.cfg
@@ -266,6 +250,11 @@ impl StrataApp {
     }
 
     pub(super) fn close_active_modal(&mut self, cx: &mut Context<Self>) {
+        if self.console_visible && self.active_modal.is_none() {
+            self.console_visible = false;
+            cx.notify();
+            return;
+        }
         if let Some(modal) = self.active_modal.take() {
             if let ModalState::ClosurePreview { preview, .. } = modal {
                 cancel_closure_preview(&preview);
@@ -277,7 +266,7 @@ impl StrataApp {
     }
 
     pub(super) fn open_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.installer_mode {
+        if self.installer_mode || self.active_modal.is_some() {
             return;
         }
         let t = self.tokens;
@@ -294,17 +283,26 @@ impl StrataApp {
         })
         .detach();
         let fh = query.read(cx).focus_handle.clone();
+        self.menu_open = false;
+        self.sidebar_open = false;
+        self.console_visible = false;
         self.active_modal = Some(ModalState::CommandPalette { query });
         window.focus(&fh);
         cx.notify();
     }
 
     pub(super) fn toggle_console(&mut self, cx: &mut Context<Self>) {
+        // A staged closure belongs to its dialog until activation or cancellation.
+        if self.active_modal.is_some() {
+            return;
+        }
         if !self.console_visible {
+            self.menu_open = false;
+            self.sidebar_open = false;
             self.console_visible = true;
             self.console_expanded = true;
         } else {
-            self.console_expanded = !self.console_expanded;
+            self.console_visible = false;
         }
         cx.notify();
     }

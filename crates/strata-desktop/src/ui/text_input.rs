@@ -268,7 +268,7 @@ impl TextInput {
             masked: false,
             multiline: false,
             mono: false,
-            height_px: 32.0,
+            height_px: 36.0,
             tokens,
         }
     }
@@ -1267,11 +1267,8 @@ impl Render for TextInput {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let focused = self.focus_handle.is_focused(window);
         let t = self.tokens;
-        let border = if focused {
-            t.primary
-        } else {
-            t.hairline_strong
-        };
+        let border = if focused { t.accent } else { t.border_strong };
+        let bg = if focused { t.view_bg } else { t.view_bg };
 
         let mut outer = div()
             .key_context("TextInput")
@@ -1304,13 +1301,13 @@ impl Render for TextInput {
             .w_full()
             .min_w_0()
             .overflow_hidden()
-            .bg(t.inset_bg)
+            .bg(bg)
             .border_1()
             .border_color(border)
-            .rounded(px(crate::theme::R_MD))
+            .rounded(px(9.0))
             .text_color(t.fg)
-            .text_size(px(14.0))
-            .line_height(px(20.0));
+            .text_size(px(13.0))
+            .line_height(px(19.0));
 
         if self.mono {
             outer = outer.font_family("JetBrains Mono");
@@ -1331,9 +1328,9 @@ impl Render for TextInput {
         }
 
         outer
-            .min_h(px(self.height_px))
-            .px(px(10.0))
-            .py(px(8.0))
+            .h(px(self.height_px))
+            .px(px(11.0))
+            .py(px(7.0))
             .flex()
             .items_center()
             .overflow_hidden()

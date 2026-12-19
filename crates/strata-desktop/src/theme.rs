@@ -55,14 +55,40 @@ fn default_contrast() -> &'static str {
 #[derive(Clone, Copy, Debug)]
 pub struct DesignTokens {
     pub is_light: bool,
+    // Adwaita-style semantic surfaces.
+    pub window_bg: Hsla,
+    pub view_bg: Hsla,
+    pub sidebar_bg: Hsla,
+    pub headerbar_bg: Hsla,
+    pub card_bg: Hsla,
+    pub card_alt_bg: Hsla,
+    pub popover_bg: Hsla,
+    pub dialog_bg: Hsla,
+    pub fg_secondary: Hsla,
+    pub border: Hsla,
+    pub border_strong: Hsla,
+    pub hover: Hsla,
+    pub active: Hsla,
+    pub accent: Hsla,
+    pub accent_hover: Hsla,
+    pub accent_soft: Hsla,
+    pub accent_softer: Hsla,
+    pub accent_border: Hsla,
+    pub accent_fg: Hsla,
+    pub success: Hsla,
+    pub success_soft: Hsla,
+    pub warning: Hsla,
+    pub warning_soft: Hsla,
+    pub error: Hsla,
+    pub error_soft: Hsla,
+    // Compatibility aliases used by the existing presentation modules.
     pub bg: Hsla,
     pub surface: Hsla,
     pub surface_alt: Hsla,
     pub panel_bg: Hsla,
     pub inset_bg: Hsla,
-    pub sidebar_bg: Hsla,
-    pub header_bg: Hsla,
     pub console_bg: Hsla,
+    pub header_bg: Hsla,
     pub fg: Hsla,
     pub fg_muted: Hsla,
     pub fg_on_primary: Hsla,
@@ -132,75 +158,174 @@ pub fn hex_u32_alpha(hex: u32, alpha: f32) -> Hsla {
     rgba((hex << 8) | a).into()
 }
 
-/// Computes the complete GPUI design system palette from any StrataOS `ThemeMeta`.
+fn relative_luminance(hex: &str) -> f32 {
+    let v = parse_hex_rgb_u32(hex);
+    let channel = |shift: u32| {
+        let c = ((v >> shift) & 0xff) as f32 / 255.0;
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
+}
+
+fn contrast_ratio(a: f32, b: f32) -> f32 {
+    let (hi, lo) = if a > b { (a, b) } else { (b, a) };
+    (hi + 0.05) / (lo + 0.05)
+}
+
+/// Computes the GPUI presentation palette from a StrataOS `ThemeMeta`.
+/// GNOME-style neutral Adwaita surfaces are shared by every theme; the selected
+/// palette supplies polarity and the accent color, while status colors stay
+/// semantically accessible in both light and dark modes.
 pub fn tokens_for_theme(meta: &ThemeMeta) -> DesignTokens {
     let is_light = meta.mode == "light";
-    let (ok_fg_hex, warn_fg_hex, err_fg_hex) = if is_light {
-        (0x047857u32, 0x946205u32, 0xb91c1cu32)
+    let c = |hex: u32| -> Hsla { rgb(hex).into() };
+    let (window_bg, view_bg, sidebar_bg, headerbar_bg, card_bg, card_alt_bg, popover_bg, dialog_bg) =
+        if is_light {
+            (
+                c(0xf5f5f4),
+                c(0xffffff),
+                c(0xeaeae8),
+                c(0xfbfbfa),
+                c(0xffffff),
+                c(0xf0f0ee),
+                c(0xffffff),
+                c(0xfafafa),
+            )
+        } else {
+            (
+                c(0x222226),
+                c(0x1b1b1e),
+                c(0x2a2a2e),
+                c(0x2e2e32),
+                c(0x2c2c30),
+                c(0x36363b),
+                c(0x3a3a3f),
+                c(0x2c2c30),
+            )
+        };
+    let fg: Hsla = rgb(if is_light { 0x242426u32 } else { 0xffffffu32 }).into();
+    let fg_secondary: Hsla = rgb(if is_light { 0x4a4a4fu32 } else { 0xc9c9cdu32 }).into();
+    let fg_muted: Hsla = rgb(if is_light { 0x6b6b72u32 } else { 0xa6a6adu32 }).into();
+    let border = if is_light {
+        hsla(0.0, 0.0, 0.0, 0.10)
     } else {
-        (0x34d399u32, 0xfbbf24u32, 0xf87171u32)
+        hsla(0.0, 0.0, 1.0, 0.105)
+    };
+    let border_strong = if is_light {
+        hsla(0.0, 0.0, 0.0, 0.17)
+    } else {
+        hsla(0.0, 0.0, 1.0, 0.17)
+    };
+    let hover = if is_light {
+        hsla(0.0, 0.0, 0.0, 0.05)
+    } else {
+        hsla(0.0, 0.0, 1.0, 0.065)
+    };
+    let active = if is_light {
+        hsla(0.0, 0.0, 0.0, 0.085)
+    } else {
+        hsla(0.0, 0.0, 1.0, 0.11)
     };
 
-    let bg = hex_color(meta.bg0);
-    let surface = hex_color(meta.surface);
-    let surface_alt = hex_color(meta.surface_alt);
-    let panel_bg = if is_light {
-        hsla(0.0, 0.0, 1.0, 1.0)
-    } else {
-        surface
-    };
-    let inset_bg = if is_light { surface } else { bg };
-    let fg = hex_color(meta.fg0);
-    let fg_muted = hex_color(meta.muted);
-    let fg_on_primary = bg;
-    let primary = hex_color(meta.primary);
-    let primary_solid_hover = hsla(
-        primary.h,
-        primary.s,
+    let accent = hex_color(meta.primary);
+    let accent_hover = hsla(
+        accent.h,
+        accent.s,
         if is_light {
-            (primary.l - 0.06).clamp(0.15, 0.90)
+            (accent.l - 0.05).clamp(0.12, 0.88)
         } else {
-            (primary.l + 0.07).clamp(0.20, 0.88)
+            (accent.l + 0.07).clamp(0.2, 0.9)
         },
         1.0,
     );
+    let accent_soft = hex_alpha(meta.primary, if is_light { 0.12 } else { 0.17 });
+    let accent_softer = hex_alpha(meta.primary, if is_light { 0.06 } else { 0.08 });
+    let accent_border = hex_alpha(meta.primary, if is_light { 0.42 } else { 0.42 });
+    let accent_fg: Hsla = if contrast_ratio(relative_luminance(meta.primary), 1.0)
+        >= contrast_ratio(relative_luminance(meta.primary), relative_luminance("#08181f"))
+    {
+        c(0xffffff)
+    } else {
+        c(0x08181f)
+    };
+
+    let (success_hex, warning_hex, error_hex) = if is_light {
+        (0x1a8757u32, 0x9d6209u32, 0xbf3838u32)
+    } else {
+        (0x5cc99au32, 0xe8aa4eu32, 0xef7f7fu32)
+    };
+    let success: Hsla = rgb(success_hex).into();
+    let warning: Hsla = rgb(warning_hex).into();
+    let error: Hsla = rgb(error_hex).into();
+    let success_soft = hex_u32_alpha(success_hex, if is_light { 0.11 } else { 0.15 });
+    let warning_soft = hex_u32_alpha(warning_hex, if is_light { 0.12 } else { 0.15 });
+    let error_soft = hex_u32_alpha(error_hex, if is_light { 0.11 } else { 0.15 });
 
     DesignTokens {
         is_light,
-        bg,
-        surface,
-        surface_alt,
-        panel_bg,
-        inset_bg,
-        sidebar_bg: surface,
-        header_bg: panel_bg,
-        console_bg: inset_bg,
+        window_bg,
+        view_bg,
+        sidebar_bg,
+        headerbar_bg,
+        card_bg,
+        card_alt_bg,
+        popover_bg,
+        dialog_bg,
         fg,
+        fg_secondary,
         fg_muted,
-        fg_on_primary,
-        hairline: hex_alpha(meta.fg0, if is_light { 0.12 } else { 0.10 }),
-        hairline_strong: hex_alpha(meta.fg0, if is_light { 0.22 } else { 0.18 }),
-        focus_ring: hex_alpha(meta.primary, 0.72),
-        hover_wash: hex_alpha(meta.fg0, if is_light { 0.05 } else { 0.07 }),
-        active_wash: hex_alpha(meta.fg0, if is_light { 0.09 } else { 0.12 }),
-        primary,
-        primary_solid_hover,
-        primary_soft: hex_alpha(meta.primary, if is_light { 0.10 } else { 0.14 }),
-        primary_hover: hex_alpha(meta.primary, if is_light { 0.17 } else { 0.22 }),
-        primary_border: hex_alpha(meta.primary, if is_light { 0.38 } else { 0.44 }),
-        ok_bg: hex_u32_alpha(ok_fg_hex, if is_light { 0.11 } else { 0.13 }),
-        ok_fg: rgb(ok_fg_hex).into(),
-        ok_border: hex_u32_alpha(ok_fg_hex, 0.32),
-        warn_bg: hex_u32_alpha(warn_fg_hex, if is_light { 0.12 } else { 0.13 }),
-        warn_fg: rgb(warn_fg_hex).into(),
-        warn_border: hex_u32_alpha(warn_fg_hex, 0.34),
-        err_bg: hex_u32_alpha(err_fg_hex, if is_light { 0.11 } else { 0.14 }),
-        err_hover: hex_u32_alpha(err_fg_hex, if is_light { 0.19 } else { 0.24 }),
-        err_fg: rgb(err_fg_hex).into(),
-        err_border: hex_u32_alpha(err_fg_hex, 0.34),
-        part_esp: rgb(0x38bdf8).into(),
-        part_luks: rgb(0xf59e0b).into(),
-        part_btrfs: rgb(0x10b981).into(),
+        border,
+        border_strong,
+        hover,
+        active,
+        accent,
+        accent_hover,
+        accent_soft,
+        accent_softer,
+        accent_border,
+        accent_fg,
+        success,
+        success_soft,
+        warning,
+        warning_soft,
+        error,
+        error_soft,
+        // Compatibility aliases.
+        bg: window_bg,
+        surface: card_bg,
+        surface_alt: card_alt_bg,
+        panel_bg: card_bg,
+        inset_bg: card_alt_bg,
+        console_bg: view_bg,
+        header_bg: headerbar_bg,
+        fg_on_primary: accent_fg,
+        hairline: border,
+        hairline_strong: border_strong,
+        focus_ring: accent,
+        hover_wash: hover,
+        active_wash: active,
+        primary: accent,
+        primary_solid_hover: accent_hover,
+        primary_soft: accent_soft,
+        primary_hover: accent_soft,
+        primary_border: accent_border,
+        ok_bg: success_soft,
+        ok_fg: success,
+        ok_border: hex_u32_alpha(success_hex, 0.32),
+        warn_bg: warning_soft,
+        warn_fg: warning,
+        warn_border: hex_u32_alpha(warning_hex, 0.32),
+        err_bg: error_soft,
+        err_hover: hex_u32_alpha(error_hex, 0.24),
+        err_fg: error,
+        err_border: hex_u32_alpha(error_hex, 0.34),
+        part_esp: rgb(0x38bdf8u32).into(),
+        part_luks: rgb(0xf59e0bu32).into(),
+        part_btrfs: rgb(0x10b981u32).into(),
     }
 }
 
@@ -267,6 +392,11 @@ pub fn apply_theme(
         let _ = fs::create_dir_all(&strata_cfg);
         let _ = fs::write(strata_cfg.join("current-theme"), format!("{}\n", meta.id));
 
+        let is_gnome = env::var("XDG_CURRENT_DESKTOP")
+            .map(|v| v.to_ascii_lowercase().contains("gnome"))
+            .unwrap_or(false)
+            || env::var("GNOME_DESKTOP_SESSION_ID").is_ok()
+            || env::var("STRATA_DESKTOP_ENV").as_deref() == Ok("gnome");
         let base_themes_dir = env::var("STRATA_THEMES_DIR")
             .ok()
             .filter(|s| !s.is_empty())
@@ -278,12 +408,17 @@ pub fn apply_theme(
             if !kdeglobals_dst.exists() {
                 copy_if_exists(&sys_theme_dir.join("kde.colors"), &kdeglobals_dst);
             }
+            let gtk_asset = if is_gnome && sys_theme_dir.join("gnome-gtk.css").exists() {
+                "gnome-gtk.css"
+            } else {
+                "gtk.css"
+            };
             copy_if_exists(
-                &sys_theme_dir.join("gtk.css"),
+                &sys_theme_dir.join(gtk_asset),
                 &hp.join(".config/gtk-3.0/gtk.css"),
             );
             copy_if_exists(
-                &sys_theme_dir.join("gtk.css"),
+                &sys_theme_dir.join(gtk_asset),
                 &hp.join(".config/gtk-4.0/gtk.css"),
             );
             copy_if_exists(
@@ -301,8 +436,7 @@ pub fn apply_theme(
         }
 
         let is_light = meta.mode == "light";
-        let gtk_theme = if is_light { "Breeze" } else { "Breeze-Dark" };
-        let icon_theme = if is_light { "breeze" } else { "breeze-dark" };
+        let (gtk_theme, icon_theme) = gtk_theme_names(is_gnome, is_light);
         let prefer_dark = if is_light { "0" } else { "1" };
         for (rel, fallback) in [
             (
@@ -334,6 +468,24 @@ pub fn apply_theme(
                 },
             ])
             .output();
+        let gnome_accent = match meta.id {
+            "origin-stone" | "obsidian-cyan" | "nordic-aurora" => "teal",
+            "carbon-violet" | "solar-parchment" => "purple",
+            "evergreen-mist" | "sage-paper" => "green",
+            "titanium-amber" | "apricot-clay" => "orange",
+            "ember-rose" => "pink",
+            _ => "blue",
+        };
+        if is_gnome {
+            let _ = Command::new("gsettings")
+                .args([
+                    "set",
+                    "org.gnome.desktop.interface",
+                    "accent-color",
+                    gnome_accent,
+                ])
+                .output();
+        }
 
         if let Some(rgb_str) = hex_to_rgb(meta.primary) {
             let _ = Command::new("kwriteconfig6")
@@ -427,6 +579,16 @@ pub fn apply_theme(
             ""
         }
     ))
+}
+
+fn gtk_theme_names(is_gnome: bool, is_light: bool) -> (&'static str, &'static str) {
+    if is_gnome {
+        ("Adwaita", "Adwaita")
+    } else if is_light {
+        ("Breeze", "breeze")
+    } else {
+        ("Breeze-Dark", "breeze-dark")
+    }
 }
 
 fn hex_to_rgb(hex: &str) -> Option<String> {
@@ -577,6 +739,14 @@ mod tests {
     use super::*;
     use crate::config::ConfigOverrides;
     use std::collections::BTreeMap;
+
+    #[test]
+    fn gnome_uses_adwaita_names_while_plasma_keeps_breeze() {
+        assert_eq!(gtk_theme_names(true, false), ("Adwaita", "Adwaita"));
+        assert_eq!(gtk_theme_names(true, true), ("Adwaita", "Adwaita"));
+        assert_eq!(gtk_theme_names(false, false), ("Breeze-Dark", "breeze-dark"));
+        assert_eq!(gtk_theme_names(false, true), ("Breeze", "breeze"));
+    }
 
     #[test]
     fn test_theme_catalogue_and_tokens() {

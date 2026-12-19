@@ -119,7 +119,7 @@ nix --extra-experimental-features 'nix-command flakes' run .#install
 
 ### 2. Post-Install Control Center & Developer Verification
 
-- **StrataOS Control Center** (installed automatically onto your StrataOS system): Launch `strata-desktop` or select **StrataOS Control Center** from your application menu. Press `Ctrl+K` anywhere to open the global Command Palette.
+- **Control Center** (installed automatically onto your StrataOS system): Launch `strata-desktop` or select **Control Center** from your application menu. Press `Ctrl+K` anywhere to search pages and actions, or `Ctrl+J` to open the Activity sheet.
 - **Inspect, Build & Verify the Flake** (works on any host, including stock NixOS LiveCDs without flakes pre-enabled):
 
 ```bash

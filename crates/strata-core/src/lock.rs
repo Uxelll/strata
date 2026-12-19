@@ -425,25 +425,31 @@ pub fn write_private_file_atomic(path: &Path, content: &[u8]) -> io::Result<()> 
         .unwrap_or("private");
     let tmp = path.with_file_name(format!(".{}.{}.{}.tmp", fname, std::process::id(), nanos));
 
-    let write_res = OpenOptions::new()
+    publish_staged(&tmp, path, 0o600, |f| {
+        f.write_all(content)?;
+        f.set_permissions(fs::Permissions::from_mode(0o600))
+    })
+}
+
+pub(crate) fn publish_staged(
+    tmp: &Path,
+    path: &Path,
+    mode: u32,
+    write: impl FnOnce(&mut File) -> io::Result<()>,
+) -> io::Result<()> {
+    // A failed exclusive create gives us no ownership of the staging path.
+    let mut file = OpenOptions::new()
         .write(true)
         .create_new(true)
-        .mode(0o600)
-        .open(&tmp)
-        .and_then(|mut f| {
-            f.write_all(content)?;
-            f.set_permissions(fs::Permissions::from_mode(0o600))?;
-            f.sync_all()
-        });
-    if let Err(e) = write_res {
-        let _ = fs::remove_file(&tmp);
-        return Err(e);
+        .mode(mode)
+        .open(tmp)?;
+    let result = write(&mut file)
+        .and_then(|()| file.sync_all())
+        .and_then(|()| fs::rename(tmp, path));
+    if result.is_err() {
+        let _ = fs::remove_file(tmp);
     }
-    if let Err(e) = fs::rename(&tmp, path) {
-        let _ = fs::remove_file(&tmp);
-        return Err(e);
-    }
-    Ok(())
+    result
 }
 
 /// Atomically writes a secret file with mode `0600` from creation (refusing symlinks)
@@ -688,6 +694,32 @@ impl Drop for FwupdRefreshSwitchGuard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn staged_write_preserves_foreign_file_and_recovers() {
+        let dir = env::temp_dir().join(format!("strata-stage-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let target = dir.join("target");
+        let tmp = dir.join("stage");
+        fs::write(&target, b"old").unwrap();
+        fs::write(&tmp, b"other").unwrap();
+        let publish = || publish_staged(&tmp, &target, 0o600, |f| f.write_all(b"new"));
+        assert_eq!(publish().unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(&tmp).unwrap(), b"other");
+        assert_eq!(fs::read(&target).unwrap(), b"old");
+        fs::remove_file(&tmp).unwrap();
+        assert!(publish_staged(&tmp, &target, 0o600, |f| {
+            f.write_all(b"partial")?;
+            Err(io::Error::other("interrupted"))
+        })
+        .is_err());
+        assert!(!tmp.exists());
+        assert_eq!(fs::read(&target).unwrap(), b"old");
+        publish().unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"new");
+        assert!(!tmp.exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn test_sha256_known_vectors() {
