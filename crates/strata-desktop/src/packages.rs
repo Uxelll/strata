@@ -956,6 +956,61 @@ pub fn search_nixpkgs(
     parse_search_json(&stdout)
 }
 
+/// Validates a Flathub/Flatpak reverse-DNS app ID (rejects flags, spaces, and unsafe chars).
+pub fn is_valid_flatpak_id(app_id: &str) -> bool {
+    let s = app_id.trim();
+    !s.is_empty()
+        && s.len() <= 128
+        && !s.starts_with('-')
+        && s.contains('.')
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+/// Installs an app from Flathub directly via `flatpak install --noninteractive -y`.
+pub fn install_flatpak_app(
+    app_id: &str,
+    user_scope: bool,
+    dry_run: bool,
+    on_progress: &mut dyn FnMut(crate::ProgressEvent),
+) -> Result<String, String> {
+    let id = app_id.trim();
+    if !is_valid_flatpak_id(id) {
+        return Err(format!(
+            "Invalid Flatpak app ID '{}' (expected reverse-DNS ID like com.discordapp.Discord).",
+            id
+        ));
+    }
+    if dry_run {
+        on_progress(crate::ProgressEvent {
+            percent: 100,
+            phase: "Simulation Complete".into(),
+            detail: format!("Would install {} from Flathub", id),
+            log_line: None,
+        });
+        return Ok(format!(
+            "[Simulation Mode] Would install {} from Flathub ({}).",
+            id,
+            if user_scope { "user" } else { "system" }
+        ));
+    }
+    let mut cmd = Command::new("flatpak");
+    cmd.arg("install").arg("--noninteractive").arg("-y");
+    if user_scope {
+        cmd.arg("--user");
+    }
+    cmd.arg("flathub").arg(id);
+    crate::lifecycle::run_streaming_command(
+        &mut cmd,
+        &format!("Installing {id} from Flathub"),
+        10,
+        95,
+        on_progress,
+    )
+    .map_err(|(err, _)| err)?;
+    Ok(format!("Installed {id} from Flathub."))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1125,5 +1180,17 @@ mod tests {
         assert!(filter_and_rank_attr_index(&edge_index, "needle-much-longer-than-a", 10).is_empty());
         edge_index.push("café-tool".into());
         assert_eq!(filter_and_rank_attr_index(&edge_index, "cafe", 10).len(), 0);
+    }
+
+    #[test]
+    fn test_flatpak_id_validation() {
+        assert!(is_valid_flatpak_id("com.discordapp.Discord"));
+        assert!(is_valid_flatpak_id("org.mozilla.firefox"));
+        assert!(is_valid_flatpak_id("io.github.flattool.Warehouse"));
+        assert!(!is_valid_flatpak_id(""));
+        assert!(!is_valid_flatpak_id("firefox"));
+        assert!(!is_valid_flatpak_id("--user"));
+        assert!(!is_valid_flatpak_id("com.evil;rm -rf /"));
+        assert!(!is_valid_flatpak_id("com.app with spaces"));
     }
 }

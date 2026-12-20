@@ -17,7 +17,7 @@ let
   isLowLatency = builtins.elem cfg.profile [ "desktop" "laptop" "gaming" ];
 
   scxMode =
-    if cfg.profile == "powersave" || cfg.profile == "laptop" then "PowerSave"
+    if cfg.profile == "powersave" then "PowerSave"
     else if cfg.profile == "gaming" || cfg.features.gaming then "Gaming"
     else if cfg.profile == "server" then "Server"
     else "Auto";
@@ -28,7 +28,7 @@ let
 
   targetPowerProfile =
     if cfg.profile == "powersave" then "power-saver"
-    else if cfg.profile == "laptop" || cfg.profile == "server" then "balanced"
+    else if cfg.profile == "server" then "balanced"
     else "performance";
 in
 {
@@ -74,7 +74,7 @@ in
             IFS= read -r online < "$ps/online" || continue
             case "$online" in
               0) target="power-saver" ;;
-              1) target="balanced"; break ;;
+              1) target="performance"; break ;;
             esac
           done
         ''}

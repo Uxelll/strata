@@ -135,10 +135,11 @@
             (import ./modules/iso.nix {
               inherit nixpkgs disko self;
               edition = "origin";
+              minimalGui = true;
             })
             {
-              # Fast dev/test ISO: omits the offline target closure & nixpkgs/disko store seed
-              # and uses fast zstd compression for quick rebuilds and VM iteration.
+              # Fast dev/test ISO: minimal cage Wayland kiosk, no offline store seed,
+              # and fast zstd compression for quick rebuilds and VM iteration.
               isoImage.squashfsCompression = "zstd -Xcompression-level 3";
             }
           ];

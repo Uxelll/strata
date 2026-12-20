@@ -33,7 +33,7 @@ let
 
     (laptopCfg.services.scx-loader.enable == true)
     (laptopCfg.services.scx-loader.config.default_sched == "scx_lavd")
-    (laptopCfg.services.scx-loader.config.default_mode == "PowerSave")
+    (laptopCfg.services.scx-loader.config.default_mode == "Auto")
 
     (gamingCfg.services.scx-loader.enable == true)
     (gamingCfg.services.scx-loader.config.default_sched == "scx_cake")
@@ -81,7 +81,7 @@ let
 
     # 5. Adaptive power policy script reflects profile and avoids multi-user.target ordering cycle
     (lib.hasInfix "target=\"performance\"" desktopCfg.systemd.services.strata-power-policy.script)
-    (lib.hasInfix "target=\"balanced\"" laptopCfg.systemd.services.strata-power-policy.script)
+    (lib.hasInfix "target=\"performance\"" laptopCfg.systemd.services.strata-power-policy.script)
     (lib.hasInfix "target=\"power-saver\"" powersaveCfg.systemd.services.strata-power-policy.script)
     (!(builtins.elem "multi-user.target" desktopCfg.systemd.services.strata-power-policy.wantedBy))
     (lib.hasInfix "ENV{DEVTYPE}==\"disk\"" desktopCfg.services.udev.extraRules)
@@ -122,13 +122,13 @@ pkgs.runCommandLocal "check-strata-performance" { } ''
   }
   echo Mains > supplies/AC/type
   : > supplies/AC/online
-  expect "set balanced"
+  expect "set performance"
   echo 0 > supplies/AC/online
   expect "set power-saver"
   reject=power-saver expect "set power-saver" "set balanced"
   echo Mains > supplies/Dock/type
   echo 1 > supplies/Dock/online
-  expect "set balanced"
+  expect "set performance"
 
   echo "PASS: Hardware-aware performance profiles, sched_ext, oomd, and ananicy verified." > "$out"
 ''

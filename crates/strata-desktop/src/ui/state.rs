@@ -254,6 +254,7 @@ pub struct PackagesState {
     pub add_input: Entity<TextInput>,
     pub nix_search_input: Entity<TextInput>,
     pub filter_input: Entity<TextInput>,
+    pub flatpak_input: Entity<TextInput>,
     pub sort_asc: bool,
     pub selected: HashSet<String>,
     pub verify_cache: HashMap<String, PackageVerifyInfo>,

@@ -9,8 +9,9 @@ use super::software::{FEATURED, PICKS};
 use super::StrataApp;
 use crate::lifecycle::{check_flake_inputs, update_flake_inputs};
 use crate::packages::{
-    builtin_package_group, compute_package_sync_for_config, redundant_builtin_packages,
-    PackageSyncReport, PackageSyncState, PackageVerifyInfo, VerifyStatus,
+    builtin_package_group, compute_package_sync_for_config, install_flatpak_app,
+    redundant_builtin_packages, PackageSyncReport, PackageSyncState, PackageVerifyInfo,
+    VerifyStatus,
 };
 use crate::state::{add_packages, list_packages, parse_package_input, remove_packages, set_feature};
 use gpui::{div, prelude::*, px, AnyElement, ClipboardItem, Context, Div, FontWeight, Window};
@@ -1188,10 +1189,34 @@ impl StrataApp {
                 ))
         };
 
+        let user_scope = preset == "minimal";
+        let fp_input = self.packages.flatpak_input.clone();
+        let fp_dry_run = self.cfg.dry_run.value;
+        let flatpak_install_row = row(&t)
+            .child(div().flex_1().min_w(px(220.0)).child(fp_input.clone()))
+            .child(btn_click(
+                "src-flatpak-install",
+                "Install from Flathub",
+                BtnVariant::Suggested,
+                self.worker_busy || !flatpak_on,
+                &t,
+                cx.listener(move |this, _, _, cx| {
+                    let app_id = fp_input.read(cx).text().trim().to_string();
+                    this.run_with_progress(
+                        "Installing from Flathub",
+                        move |on_progress| {
+                            install_flatpak_app(&app_id, user_scope, fp_dry_run, on_progress)
+                        },
+                        cx,
+                    );
+                }),
+            ));
+
         let quick_cmds = rows_card(
             &t,
             vec![
-                copy_row("src-copy-flatpak", "Install from Flathub", flatpak_hint, flatpak_cmd, cx),
+                flatpak_install_row,
+                copy_row("src-copy-flatpak", "Install from Flathub (CLI)", flatpak_hint, flatpak_cmd, cx),
                 copy_row(
                     "src-copy-arch",
                     "Create Arch + AUR container",

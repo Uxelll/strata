@@ -2,7 +2,7 @@
 # Preinstalls `strata-desktop`, `disko`, `mkpasswd`, and partitioning tools,
 # enables Nix flakes out of the box, bundles the StrataOS flake at `/etc/strata/flake`,
 # and provides the graphical installer launcher.
-{ nixpkgs, disko, self, edition ? "standard" }:
+{ nixpkgs, disko, self, edition ? "standard", minimalGui ? false }:
 { pkgs, lib, ... }:
 
 let
@@ -10,18 +10,35 @@ let
   strataPkgs = import ../nix/packages.nix { inherit pkgs diskoPkg; };
   isOrigin = edition == "origin";
   editionName = if isOrigin then "StrataOS Origin" else "StrataOS 2.0";
+  installerLaunch = pkgs.writeShellScript "strata-cage-installer" ''
+    export STRATA_INSTALLER_MODE=1
+    export STRATA_EDITION="${edition}"
+    export STRATA_FLAKE_DIR="/etc/strata/flake"
+    exec ${strataPkgs.strata-desktop}/bin/strata-desktop
+  '';
 in
 {
   imports = [
     "${nixpkgs}/nixos/modules/installer/cd-dvd/installation-cd-graphical-base.nix"
   ];
 
-  services.desktopManager.plasma6.enable = true;
-  services.displayManager = {
+  services.desktopManager.plasma6.enable = lib.mkIf (!minimalGui) true;
+  services.displayManager = lib.mkIf (!minimalGui) {
     plasma-login-manager.enable = true;
     autoLogin = {
       enable = true;
       user = "nixos";
+    };
+  };
+
+  # Ultra-lightweight single-app Wayland kiosk session for fast dev/test ISOs.
+  services.greetd = lib.mkIf minimalGui {
+    enable = true;
+    settings = {
+      default_session = {
+        command = "${pkgs.cage}/bin/cage -s -- ${installerLaunch}";
+        user = "nixos";
+      };
     };
   };
   security.polkit.enable = true;

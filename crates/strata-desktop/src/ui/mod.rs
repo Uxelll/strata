@@ -292,6 +292,7 @@ impl StrataApp {
                     ent
                 },
                 filter_input: mk_input("Filter declared packages...", "", cx),
+                flatpak_input: mk_input("Flathub app ID, e.g. com.discordapp.Discord", "", cx),
                 sort_asc: true,
                 selected: HashSet::new(),
                 verify_cache: HashMap::new(),
@@ -490,6 +491,7 @@ impl StrataApp {
             &self.packages.add_input,
             &self.packages.nix_search_input,
             &self.packages.filter_input,
+            &self.packages.flatpak_input,
             &self.persist.path_input,
             &self.persist.search_input,
             &self.profiles.feature_search,
