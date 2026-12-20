@@ -129,15 +129,27 @@ pub enum CleanRetention {
 pub fn get_system_status(cfg: &AppConfig) -> SystemStatusReport {
     let manifest_exists = cfg.manifest_path.value.exists();
     let doc_res = load_manifest(&cfg.manifest_path.value);
-    let (manifest_valid, manifest_errors) = match &doc_res {
+    get_system_status_with_doc(
+        cfg,
+        manifest_exists,
+        doc_res.as_ref().map_err(|e| e.as_str()),
+    )
+}
+
+pub(crate) fn get_system_status_with_doc(
+    cfg: &AppConfig,
+    manifest_exists: bool,
+    doc_res: Result<&JsonValue, &str>,
+) -> SystemStatusReport {
+    let (manifest_valid, manifest_errors) = match doc_res {
         Ok(d) => match validate_manifest(d) {
             Ok(()) => (true, Vec::new()),
             Err(e) => (false, e),
         },
-        Err(e) => (false, vec![e.clone()]),
+        Err(e) => (false, vec![e.to_string()]),
     };
 
-    let doc_ok = doc_res.as_ref().ok();
+    let doc_ok = doc_res.ok();
     let str_or = |key: &str, def: &str| -> String {
         doc_ok
             .and_then(|d| d.get(key).and_then(|v| v.as_str()))
@@ -398,14 +410,12 @@ fn json_semantically_eq(a: &JsonValue, b: &JsonValue) -> bool {
                     .all(|(x, y)| json_semantically_eq(x, y))
         }
         (JsonValue::Object(ao), JsonValue::Object(bo)) => {
-            let amap: BTreeMap<&str, &JsonValue> =
-                ao.iter().map(|(k, v)| (k.as_str(), v)).collect();
-            let bmap: BTreeMap<&str, &JsonValue> =
-                bo.iter().map(|(k, v)| (k.as_str(), v)).collect();
-            amap.len() == bmap.len()
-                && amap
-                    .iter()
-                    .all(|(k, av)| bmap.get(k).is_some_and(|bv| json_semantically_eq(av, bv)))
+            ao.len() == bo.len()
+                && ao.iter().all(|(k, av)| {
+                    bo.iter()
+                        .find(|(bk, _)| bk == k)
+                        .is_some_and(|(_, bv)| json_semantically_eq(av, bv))
+                })
         }
         _ => false,
     }

@@ -159,6 +159,9 @@ in
       "vm.watermark_boost_factor" = 0;
       "vm.watermark_scale_factor" = 125;
       "vm.page-cluster" = 0;
+      "vm.compaction_proactiveness" = 0;
+      "vm.max_map_count" = 2147483642;
+      "vm.stat_interval" = 10;
       "kernel.nmi_watchdog" = 0;
     } // lib.optionalAttrs isLowLatency {
       "kernel.split_lock_mitigate" = 0;

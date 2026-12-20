@@ -15,7 +15,7 @@ use std::env;
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BuiltinPackage {
@@ -735,7 +735,7 @@ pub fn verify_declared_packages(
     parse_verify_json(&stdout)
 }
 
-type AttrIndexCache = Mutex<Option<(String, Vec<String>)>>;
+type AttrIndexCache = Mutex<Option<(String, Arc<Vec<String>>)>>;
 static ATTR_INDEX_CACHE: OnceLock<AttrIndexCache> = OnceLock::new();
 static HIT_META_CACHE: OnceLock<Mutex<HashMap<String, PackageSearchHit>>> = OnceLock::new();
 
@@ -763,6 +763,26 @@ fn attr_index_cache_path(rev: &str) -> Option<PathBuf> {
         .map(|h| PathBuf::from(h).join(format!(".cache/strata/nixpkgs-index-{}.json", rev)))
 }
 
+#[inline]
+fn contains_ascii_ci(haystack: &str, needle_lower: &str) -> bool {
+    let h = haystack.as_bytes();
+    let n = needle_lower.as_bytes();
+    if n.is_empty() {
+        return true;
+    }
+    if n.len() > h.len() {
+        return false;
+    }
+    h.windows(n.len()).any(|w| w.eq_ignore_ascii_case(n))
+}
+
+#[inline]
+fn starts_with_ascii_ci(haystack: &str, prefix_lower: &str) -> bool {
+    let h = haystack.as_bytes();
+    let p = prefix_lower.as_bytes();
+    h.len() >= p.len() && h[..p.len()].eq_ignore_ascii_case(p)
+}
+
 /// Filters and ranks a cached nixpkgs attribute index in pure Rust (<5 ms across 100k+ entries).
 pub fn filter_and_rank_attr_index(index: &[String], query: &str, limit: usize) -> Vec<String> {
     let trimmed = query.trim();
@@ -784,14 +804,16 @@ pub fn filter_and_rank_attr_index(index: &[String], query: &str, limit: usize) -
     let mut infix = Vec::new();
 
     for attr in index {
-        let lower = attr.to_ascii_lowercase();
-        if !tokens.iter().all(|t| lower.contains(t.as_str())) {
+        if !tokens
+            .iter()
+            .all(|t| contains_ascii_ci(attr.as_str(), t.as_str()))
+        {
             continue;
         }
-        let leaf = lower.rsplit('.').next().unwrap_or(&lower);
-        if leaf == first_tok {
+        let leaf = attr.rsplit('.').next().unwrap_or(attr.as_str());
+        if leaf.eq_ignore_ascii_case(first_tok.as_str()) {
             exact.push(attr.clone());
-        } else if leaf.starts_with(first_tok.as_str()) {
+        } else if starts_with_ascii_ci(leaf, first_tok.as_str()) {
             prefix.push(attr.clone());
         } else if exact.len() + prefix.len() + infix.len() < capped * 4 {
             infix.push(attr.clone());
@@ -810,13 +832,13 @@ pub fn filter_and_rank_attr_index(index: &[String], query: &str, limit: usize) -
         .collect()
 }
 
-fn load_or_build_attr_index(cfg: &AppConfig) -> Option<(String, Vec<String>)> {
+fn load_or_build_attr_index(cfg: &AppConfig) -> Option<(String, Arc<Vec<String>>)> {
     let rev = locked_nixpkgs_rev(cfg)?;
     let mem = ATTR_INDEX_CACHE.get_or_init(|| Mutex::new(None));
     if let Ok(guard) = mem.lock() {
         if let Some((cached_rev, attrs)) = guard.as_ref() {
             if cached_rev == &rev && !attrs.is_empty() {
-                return Some((rev, attrs.clone()));
+                return Some((rev, Arc::clone(attrs)));
             }
         }
     }
@@ -826,10 +848,11 @@ fn load_or_build_attr_index(cfg: &AppConfig) -> Option<(String, Vec<String>)> {
         if let Ok(raw) = fs::read_to_string(p) {
             if let Ok(attrs) = serde_json::from_str::<Vec<String>>(&raw) {
                 if !attrs.is_empty() {
+                    let shared = Arc::new(attrs);
                     if let Ok(mut guard) = mem.lock() {
-                        *guard = Some((rev.clone(), attrs.clone()));
+                        *guard = Some((rev.clone(), Arc::clone(&shared)));
                     }
-                    return Some((rev, attrs));
+                    return Some((rev, shared));
                 }
             }
         }
@@ -847,10 +870,11 @@ fn load_or_build_attr_index(cfg: &AppConfig) -> Option<(String, Vec<String>)> {
             let _ = write_private_file_atomic(p, &bytes);
         }
     }
+    let shared = Arc::new(attrs);
     if let Ok(mut guard) = mem.lock() {
-        *guard = Some((rev.clone(), attrs.clone()));
+        *guard = Some((rev.clone(), Arc::clone(&shared)));
     }
-    Some((rev, attrs))
+    Some((rev, shared))
 }
 
 pub fn search_nixpkgs(

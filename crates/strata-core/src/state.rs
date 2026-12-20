@@ -58,11 +58,13 @@ impl fmt::Display for StateError {
 }
 
 pub fn load_manifest(path: &Path) -> Result<JsonValue, String> {
-    if !path.exists() {
-        return Err(format!("manifest file not found at {}", path.display()));
-    }
-    let raw = fs::read_to_string(path)
-        .map_err(|e| format!("failed to read {}: {}", path.display(), e))?;
+    let raw = fs::read_to_string(path).map_err(|e| {
+        if e.kind() == io::ErrorKind::NotFound {
+            format!("manifest file not found at {}", path.display())
+        } else {
+            format!("failed to read {}: {}", path.display(), e)
+        }
+    })?;
     JsonValue::parse(&raw).map_err(|e| format!("invalid JSON in {}: {}", path.display(), e))
 }
 

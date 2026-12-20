@@ -604,6 +604,7 @@ fn run_logged_command_with_progress(
     let mut last_emit = Instant::now();
     let mut exit_status: Option<std::process::ExitStatus> = None;
     let mut exited_at: Option<Instant> = None;
+    const PROGRESS_THROTTLE: Duration = Duration::from_millis(50);
 
     let handle_line = |line: String,
                        logger: &mut BufferedInstallLogger,
@@ -623,6 +624,7 @@ fn run_logged_command_with_progress(
         recent_lines.push_back(line.clone());
 
         let trimmed = line.trim();
+        let elapsed_secs = start.elapsed().as_secs();
         let milestone = parse_install_milestone(
             trimmed,
             copied_count,
@@ -630,10 +632,13 @@ fn run_logged_command_with_progress(
             stage_floor_pct,
             base_pct,
             max_pct,
-            start.elapsed().as_secs(),
+            elapsed_secs,
         );
-        if milestone.is_some() {
+        let is_milestone = milestone.is_some();
+        if is_milestone {
             logger.flush();
+        } else if last_emit.elapsed() < PROGRESS_THROTTLE {
+            return;
         }
 
         let span = max_pct.saturating_sub(base_pct);
@@ -647,16 +652,10 @@ fn run_logged_command_with_progress(
             if *copied_count > 0 || *built_count > 0 {
                 format!(
                     "{} copied · {} built · {}s elapsed",
-                    *copied_count,
-                    *built_count,
-                    start.elapsed().as_secs()
+                    *copied_count, *built_count, elapsed_secs
                 )
             } else {
-                format!(
-                    "{} log lines · {}s elapsed",
-                    *line_count,
-                    start.elapsed().as_secs()
-                )
+                format!("{} log lines · {}s elapsed", *line_count, elapsed_secs)
             }
         });
         *last_detail = detail.clone();
@@ -827,6 +826,9 @@ fn run_capture_stdout_streaming_stderr(
                         recent_err.pop_front();
                     }
                     recent_err.push_back(clean_line.clone());
+                    if last_emit.elapsed() < Duration::from_millis(50) {
+                        continue;
+                    }
                     let span = max_pct.saturating_sub(base_pct);
                     let pct = base_pct + ((line_count * span) / (line_count + 80).max(1)).min(span);
                     let detail = if clean_line.trim().is_empty() {

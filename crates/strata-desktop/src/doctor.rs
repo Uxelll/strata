@@ -97,16 +97,13 @@ pub fn run_diagnostics(cfg: &AppConfig, strict: bool, do_fix: bool) -> Diagnosti
             if let Ok(entries) = fs::read_dir(&secrets_dir) {
                 for entry in entries.flatten() {
                     let ep = entry.path();
-                    let is_real_file = fs::symlink_metadata(&ep)
-                        .map(|m| m.file_type().is_file())
-                        .unwrap_or(false);
-                    if is_real_file {
-                        let mode = fs::symlink_metadata(&ep)
-                            .map(|m| m.permissions().mode() & 0o777)
-                            .unwrap_or(0);
-                        if mode != 0o600 && ensure_permissions(&ep, 0o600).is_ok() {
-                            fixed_actions
-                                .push(format!("Restored 0600 permissions on {}", ep.display()));
+                    if let Ok(meta) = fs::symlink_metadata(&ep) {
+                        if meta.file_type().is_file() {
+                            let mode = meta.permissions().mode() & 0o777;
+                            if mode != 0o600 && ensure_permissions(&ep, 0o600).is_ok() {
+                                fixed_actions
+                                    .push(format!("Restored 0600 permissions on {}", ep.display()));
+                            }
                         }
                     }
                 }

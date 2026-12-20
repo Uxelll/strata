@@ -28,9 +28,11 @@ mod text_input;
 mod workers;
 
 use crate::config::AppConfig;
-use crate::lifecycle::{get_manifest_diff, get_system_status};
+use crate::lifecycle::{get_manifest_diff, get_system_status_with_doc};
 use crate::packages::compute_package_sync_for_config;
-use crate::state::load_or_default_manifest;
+use crate::state::{
+    default_manifest_template, load_manifest, load_or_default_manifest, origin_manifest_template,
+};
 use crate::theme::{current_theme_id, get_theme, tokens_for_theme, DesignTokens};
 
 use design_system::{icon, notice, BadgeTone};
@@ -551,8 +553,20 @@ impl StrataApp {
     }
 
     pub fn refresh_shell_snapshot(&mut self, cx: &mut Context<Self>) {
-        let doc = load_or_default_manifest(&self.cfg);
-        let status = get_system_status(&self.cfg);
+        let doc_res = load_manifest(&self.cfg.manifest_path.value);
+        let manifest_exists = doc_res.is_ok() || self.cfg.manifest_path.value.exists();
+        let status = get_system_status_with_doc(
+            &self.cfg,
+            manifest_exists,
+            doc_res.as_ref().map_err(|e| e.as_str()),
+        );
+        let doc = doc_res.unwrap_or_else(|_| {
+            if std::env::var("STRATA_EDITION").as_deref() == Ok("standard") {
+                default_manifest_template()
+            } else {
+                origin_manifest_template()
+            }
+        });
         let diff = get_manifest_diff(&self.cfg);
         let pkg_sync = compute_package_sync_for_config(&self.cfg, &doc);
         self.cached_shell = Some(ShellSnapshot {
