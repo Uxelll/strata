@@ -17,6 +17,8 @@ import time
 QEMU = Path(shutil.which("qemu-system-x86_64")).resolve()
 FIRMWARE = QEMU.parent.parent / "share/qemu"
 GUEST = Path(__file__).with_name("install-guest.sh").read_text()
+VCPUS = str(max(4, min(os.cpu_count() or 4, 8)))
+BUILD_CORES = str(os.cpu_count() or 4)
 
 
 class Console:
@@ -52,7 +54,7 @@ class Console:
 
     def key(self, key):
         self.command("human-monitor-command", **{"command-line": "sendkey " + key + " 40"})
-        time.sleep(0.09)
+        time.sleep(0.03)
 
     def enter(self, text):
         for char in text:
@@ -80,7 +82,7 @@ class Console:
             ).lower()
             if any(word in text for word in words):
                 return
-            time.sleep(0.35)
+            time.sleep(0.15)
         raise TimeoutError(f"screen missing {words}")
 
     def checkpoint(self):
@@ -105,10 +107,11 @@ class Console:
             print("GNOME desktop ready", flush=True)
         else:
             time.sleep(25 if live else 10)
+        deadline = time.monotonic() + 210
         unlocked = live or not encrypted
         while time.monotonic() < deadline:
             self.check()
-            time.sleep(0.35 if gnome else 4)
+            time.sleep(0.15 if gnome else 4)
             if not unlocked:
                 screen = self.screen()
                 if any(word in screen for word in ("passphrase", "unlock", "password", "cryptstrata")):
@@ -128,7 +131,7 @@ class Console:
                 break
         else:
             raise RuntimeError("no guest console login prompt: " + screen[-600:].replace(password, "[redacted]"))
-        time.sleep(1 if gnome else 3)
+        time.sleep(0.3 if gnome else 3)
         self.enter("sudo bash /dev/vdb")
         if not live:
             time.sleep(2)
@@ -177,7 +180,7 @@ def boot(directory, phase, iso, encrypted, target_id, password, *, gnome=False, 
     serial.write_text("")
     fmt = "qcow2" if gnome else "raw"
     args = [
-        QEMU, "-machine", "q35,accel=kvm", "-cpu", "host", "-smp", "4",
+        QEMU, "-machine", "q35,accel=kvm", "-cpu", "host", "-smp", VCPUS,
         "-m", ("8192" if live else "4096") if gnome else ("6144" if os.environ.get("GITHUB_ACTIONS") else "4096"),
         "-display", "none", "-no-reboot", "-nic", "user,model=virtio-net-pci",
         "-qmp", "unix:control,server=on,wait=off", "-serial", "file:serial",
@@ -276,14 +279,22 @@ def publish_warm(directory, cache):
 def current_system(root, source):
     link = root / "system"
     record = root / "built"
-    if link.exists() and record.exists() and record.read_text() == source + str(link.resolve()):
-        return link.resolve()
-    subprocess.run(["nix", "build", "--no-update-lock-file", "--out-link", link,
-                    ".#nixosConfigurations.strata-origin-gnome.config.system.build.toplevel"], check=True)
+    if link.exists() and record.exists():
+        try:
+            cached = json.loads(record.read_text())
+        except json.JSONDecodeError:
+            cached = None
+        if cached == {"source": source, "system": str(link.resolve())}:
+            return link.resolve()
+    subprocess.run([
+        "nix", "build", "--no-update-lock-file", "--cores", BUILD_CORES, "--max-jobs", "2",
+        "--out-link", link,
+        ".#nixosConfigurations.strata-origin-gnome.config.system.build.toplevel",
+    ], check=True)
     if flake_source() != source:
         raise RuntimeError("source changed during build; retry vm-resume")
     system = link.resolve(strict=True)
-    record.write_text(source + str(system))
+    record.write_text(json.dumps({"source": source, "system": str(system)}))
     return system
 
 

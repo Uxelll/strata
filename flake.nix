@@ -74,6 +74,7 @@
         };
 
         strata-origin-gnome = strataLib.mkStrataSystem {
+          system = defaultSystem;
           manifestFile = ./manifest.origin.json;
           strata = {
             edition = "origin";

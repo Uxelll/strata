@@ -98,7 +98,7 @@ else
         grep -F 'write-manifest requires --target' <<<"$rejection"
       fi
     fi
-    test "$(nix --extra-experimental-features nix-command eval --impure --expr 'let m = builtins.fromJSON (builtins.readFile /etc/strata/activated-manifest.json); in m.edition == "origin" && m.desktop.environment == "gnome"')" = true
+    jq -e '.edition == "origin" and .desktop.environment == "gnome"' /etc/strata/activated-manifest.json >/dev/null
     systemctl is-active display-manager
     executables=$(ps -u user -o exe)
     grep -E "/bin/(gnome-shell|[.]gnome-shell-wrapped)$" <<<"$executables"

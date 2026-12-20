@@ -34,6 +34,10 @@ check-fast:
 test-core:
     scripts/verify.sh test-core
 
+# Incremental Cargo workspace tests (fast inner loop; use test-integration/check before push)
+test-fast:
+    cargo test --workspace --offline
+
 # Application self-test, Rust suites, linkage and packaging
 test-integration:
     scripts/verify.sh test-integration
