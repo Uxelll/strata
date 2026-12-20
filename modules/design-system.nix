@@ -72,7 +72,7 @@ let
     # Windows, splits & scrollback
     enabled_layouts  splits,stack,tall,grid
     placement_strategy center
-    window_padding_width 10
+    window_padding_width 12 14
     window_border_width 1pt
     draw_minimal_borders yes
     confirm_os_window_close 0
@@ -84,8 +84,9 @@ let
     tab_bar_style    powerline
     tab_powerline_style slanted
     tab_bar_align    left
-    tab_bar_min_tabs 1
+    tab_bar_min_tabs 2
     tab_bar_margin_width 6
+    tab_bar_margin_height 4 0
     tab_bar_show_new_tab_button yes
     active_tab_font_style bold
     inactive_tab_font_style normal
