@@ -19,6 +19,7 @@
         config.allowUnfree = true;
       };
       strataLib = import ./nix/lib.nix { inherit nixpkgs disko; };
+      tackPins = import ./nix/tack-pins.nix { lib = nixpkgs.lib; };
       strataModule = strataLib.strataModule;
       strataPackagesFor = system:
         let
@@ -45,7 +46,13 @@
         else ./manifest.origin.json;
     in
     {
-      lib = strataLib;
+      lib = strataLib // {
+        inherit tackPins;
+      };
+
+      overlays = {
+        tack-pins = tackPins.overlay;
+      };
 
       nixosModules = {
         default = strataModule;
