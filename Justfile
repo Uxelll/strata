@@ -54,3 +54,19 @@ iso-lite:
 # All 11 host-platform Nix checks
 check:
     scripts/verify.sh check
+
+# Evaluate the complete Origin GNOME system without building an image.
+vm-fast:
+    nix eval --offline --raw .#nixosConfigurations.strata-origin-gnome.config.system.build.toplevel.drvPath
+
+# Boot the verified installation from power-off.
+vm-smoke:
+    python3 tests/install-vm.py --gnome smoke
+
+# Activate and test the current tracked Origin GNOME build in a disposable guest.
+vm-resume:
+    python3 tests/install-vm.py --gnome resume
+
+# Always install onto a blank disk and cold boot twice.
+vm-install:
+    python3 tests/install-vm.py --gnome install

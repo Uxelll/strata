@@ -73,6 +73,16 @@
             else [ ];
         };
 
+        strata-origin-gnome = strataLib.mkStrataSystem {
+          manifestFile = ./manifest.origin.json;
+          strata = {
+            edition = "origin";
+            desktop.environment = "gnome";
+            storage.disk = "/dev/vda";
+            storage.encryption = false;
+          };
+        };
+
         strata-origin-laptop = strataLib.mkStrataSystem {
           system = defaultSystem;
           strata = {

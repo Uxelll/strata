@@ -104,7 +104,7 @@ in
       gnome-remote-desktop.enable = false;
       gnome-software.enable = false;
       gnome-browser-connector.enable = false;
-      evolution-data-server.enable = lib.mkIf (cfg.edition == "origin") false;
+      evolution-data-server.enable = lib.mkIf (cfg.edition == "origin") (lib.mkForce false);
     };
 
     environment.gnome.excludePackages = with pkgs; lib.optionals (!plasma) ([

@@ -95,3 +95,37 @@ and verify the button target before adjusting its coordinates.
 The installer check stops at the no-drive warning. Installation, reboot and
 recovery require separate disposable VM tests. Native Wayland and real GPU
 behavior also need separate validation.
+
+## Short Origin GNOME feedback loops
+
+Run these inside `nix develop` on x86_64 Linux with KVM. Use an unprivileged
+account. Allow 8 GiB guest RAM during installation, 4 GiB during replay and
+disk space for two copies of the installed system plus a memory snapshot.
+Btrfs or XFS with reflinks makes private copies much faster.
+
+| Command | What it exercises |
+| --- | --- |
+| `just vm-fast` | Evaluate the Origin GNOME system derivation and assertions offline. No build or VM. |
+| `just vm-install` | Build or reuse the current full ISO, reject an invalid plan, install GNOME on a new plain disk, log in graphically twice and test recovery. Creates the local baseline. |
+| `just vm-smoke` | Cold boot a copy of the first shutdown, log in graphically and rerun the second boot checks. |
+| `just vm-resume` | Build and activate current Origin GNOME changes on a private copy of the running guest. Run desktop, helper, GNOME, network and recovery checks. |
+
+Run `just vm-install` once to create the installed disk. Then use
+`just vm-resume` after edits. Nix includes changes to tracked files without
+a commit. New files must be added to Git to enter the flake. The first run
+after a host reboot, QEMU update or guest protocol change refreshes the
+memory checkpoint by booting the cached disk. It does not reinstall.
+
+Resume builds the same system as `vm-fast`, sends only missing Nix store
+paths on a read-only virtual disk, and runs `switch-to-configuration test`
+inside the disposable guest. Look for `STRATA ACTIVE` and the executable
+paths in the log. The desktop self-test and a rejected helper request run
+as the normal guest user. These checks cover startup and configuration.
+Use `just test-ui` for graphical interactions. The existing session and
+kernel stay running, so use `vm-install` to verify boot, login, partitioning
+or installer changes. `vm-smoke` checks the original installation and still
+requires a matching source tree.
+
+Keep `artifacts/vm-gnome` private. It contains test credentials, guest
+memory, installed disks and a Nix result link. Remove it only when no test
+is running. The plain and LUKS release commands above remain separate.

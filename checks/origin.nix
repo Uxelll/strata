@@ -12,6 +12,14 @@ let
     };
   }).config;
 
+  originGnomeCfg = (strataLib.mkStrataSystem {
+    strata = {
+      edition = "origin";
+      desktop.environment = "gnome";
+      storage.disk = "/dev/vda";
+    };
+  }).config;
+
   originOverrideCfg = (strataLib.mkStrataSystem {
     modules = [ { programs.strataSuite = { projectTools = true; appImages = false; }; } ];
     strata = {
@@ -63,6 +71,9 @@ let
     (!(originOverrideCfg.systemd.services ? strata-post-activation-verify))
     # 0. All Origin evaluation targets pass all contract assertions cleanly
     (failedAssertions originDesktopCfg == [ ])
+    (failedAssertions originGnomeCfg == [ ])
+    (originGnomeCfg.services.desktopManager.gnome.enable)
+    (!originGnomeCfg.services.gnome.evolution-data-server.enable)
     (failedAssertions originOverrideCfg == [ ])
     (failedAssertions originServerCfg == [ ])
     (failedAssertions originManifestCfg == [ ])
