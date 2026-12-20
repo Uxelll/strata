@@ -58,6 +58,29 @@ let
     && lib.hasAttrByPath path pkgs
     && lib.isDerivation (lib.getAttrFromPath path pkgs);
 
+  # One evaluated inventory drives both explicit packages and desktop provenance.
+  group = reason: names: lib.genAttrs names (_: reason);
+  desktop = cfg.desktop.enable;
+  standard = cfg.edition != "origin";
+  suite = config.programs.strataSuite;
+  explicit =
+    group "Core Base" [ "git" "curl" "unzip" "zip" "file" "pciutils" "usbutils" "lm_sensors" ]
+    // group "Standard tools" (lib.optionals standard [ "wget" "btop" "fastfetch" "ripgrep" "fd" "tree" "neovim" ])
+    // group "Desktop" (lib.optionals desktop [ "kitty" "firefox" "pipewire.jack" "wl-clipboard" ])
+    // group "Plasma" (lib.optionals (desktop && cfg.desktop.environment == "plasma")
+      [ "kdePackages.dolphin" "kdePackages.ark" "kdePackages.spectacle" ])
+    // group "Desktop extras" (lib.optionals (desktop && suite.extras) [ "mpv" "imv" "fzf" "playerctl" ])
+    // group "Project environments" (lib.optional (desktop && suite.projectTools) "devenv")
+    // group "Containers" (lib.optional cfg.features.containers "distrobox")
+    // group "Scanning" (lib.optional (cfg.features.scanning && desktop) "kdePackages.skanpage");
+  inventory = explicit // group "Login shell" [ "zsh" ]
+    // group "Project environments" (lib.optional (desktop && suite.projectTools) "direnv")
+    // group "Gaming" (lib.optionals cfg.features.gaming [ "steam" "gamescope" ])
+    // group "Containers" (lib.optional cfg.features.containers "podman")
+    // group "Virtualization" (lib.optionals cfg.features.virtualization
+      ([ "qemu_kvm" ] ++ lib.optional desktop "virt-manager"))
+    // group "Flatpak" (lib.optional (desktop && cfg.features.flatpak) "flatpak");
+
   invalidPackages = builtins.filter (p: !(hasValidPkg p)) cfg.extraPackages;
 
   systemAccountNames = builtins.attrNames (
@@ -364,27 +387,9 @@ in
     services.udev.packages = lib.optional cfg.features.scanning pkgs.sane-airscan;
 
     # ── Base System Utilities ───────────────────────────────────────────────
-    environment.systemPackages = with pkgs; [
-      git
-      curl
-      unzip
-      zip
-      file
-      pciutils
-      usbutils
-      lm_sensors
-    ]
-    ++ lib.optionals (cfg.edition != "origin") [
-      wget
-      btop
-      fastfetch
-      ripgrep
-      fd
-      tree
-      neovim
-    ]
-    ++ lib.optional cfg.features.containers pkgs.distrobox
-    ++ lib.optional (cfg.features.scanning && cfg.desktop.enable) pkgs.kdePackages.skanpage
-    ++ map (p: lib.getAttrFromPath (pkgAttrPath p) pkgs) (builtins.filter hasValidPkg cfg.extraPackages);
+    environment.etc."strata/builtins.json".text = builtins.toJSON inventory;
+    environment.systemPackages = map (p: lib.getAttrFromPath (pkgAttrPath p) pkgs)
+      (builtins.attrNames explicit ++ lib.unique (builtins.filter
+        (p: !(builtins.hasAttr p inventory) && hasValidPkg p) cfg.extraPackages));
   };
 }

@@ -38,7 +38,13 @@ StrataOS combines a guided installer and native control center with a reproducib
 
 Older v2 manifests are accepted. The installer and system builder ignore retired watcher settings, including `selfHeal` and `resilience`. Remove those settings from any direct NixOS module overrides. Rebuild to apply the service changes. Use Diagnostics for on-demand checks. Background remediation, predictive maintenance deferral and post-activation verification are no longer available.
 
-Use Packages for declarative software changes. Existing user profiles remain on disk and can be managed with `nix profile`. Update flake inputs from the flake directory with `nix flake update` and review the lockfile before rebuilding. Use KDE for session display changes or the manifest for reproducible monitor settings.
+**Software** shows saved Nix declarations and whether they are active. Review and apply a rebuild to activate pending changes. Built-in package reasons come from the evaluated system inventory in `/etc/strata/builtins.json`. An edited or offline profile can show estimated defaults until activation.
+
+- **Sources** installs Flatpaks immediately after confirmation. The minimal persistence preset uses the user installation. Other presets use the system installation.
+- **Dev Envs** previews files under `~/Projects`. Enable `programs.strataSuite.projectTools` in a NixOS module for devenv and direnv. Review each project before running `direnv allow`. Rescan after an interrupted setup. Recovery requires an unchanged generated `devenv.nix`.
+- NixOS modules can set `programs.strataSuite.extras` and `programs.strataSuite.appImages` independently. See [Tack pins](docs/tack-pins.md) for opt-in MangoHud updates and recovery.
+
+Existing user profiles remain on disk and can be managed with `nix profile`. Update flake inputs from the flake directory with `nix flake update` and review the lockfile before rebuilding. Use KDE for session display changes or the manifest for reproducible monitor settings.
 
 ## Repository Structure
 
@@ -113,7 +119,10 @@ menu. The GUI is already built. The larger image includes the pinned Nix inputs
 and the packages used by `manifest.origin.json`. Nix reuses matching store
 paths while building your actual configuration. Keep networking available for
 hardware-specific packages, custom selections and missing build dependencies.
-Writing the system to disk and installing the bootloader still take time.
+For a smaller network-dependent image, build `.#origin-iso-lite`. It launches
+the installer directly in Cage. Both variants build the selected system in
+the live environment before partitioning. If the build fails, check the
+network and available live memory, then retry with the disk unchanged.
 
 **Alternative: stock NixOS LiveCD** (builds the installer on first use).
 

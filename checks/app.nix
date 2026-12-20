@@ -5,6 +5,7 @@ let
   strataPkgs = import ../nix/packages.nix { inherit pkgs diskoPkg; };
   strataDesktopTested = strataPkgs.strata-desktop.overrideAttrs (_: {
     doCheck = true;
+    STRATA_TEST_FLATPAK = "${pkgs.flatpak}/bin/flatpak";
   });
   strataPrivHelperTested = strataPkgs.strata-priv-helper.overrideAttrs (_: {
     doCheck = true;

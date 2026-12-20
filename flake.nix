@@ -142,7 +142,7 @@
             (import ./modules/iso.nix {
               inherit nixpkgs disko self;
               edition = "origin";
-              minimalGui = true;
+              session = "cage";
             })
             {
               # Fast dev/test ISO: minimal cage Wayland kiosk, no offline store seed,
@@ -158,20 +158,12 @@
             (import ./modules/iso.nix {
               inherit nixpkgs disko self;
               edition = "origin";
+              offlineSeed = (strataLib.mkStrataSystem {
+                system = defaultSystem;
+                manifestFile = ./manifest.origin.json;
+                strata.edition = "origin";
+              }).config.system.build.toplevel;
             })
-            {
-              # Seed the live store, never activate this example on the target.
-              # Avoid host-specific manifest.json and hardware-configuration.nix.
-              isoImage.storeContents = [
-                (strataLib.mkStrataSystem {
-                  system = defaultSystem;
-                  manifestFile = ./manifest.origin.json;
-                  strata.edition = "origin";
-                }).config.system.build.toplevel
-                nixpkgs.outPath
-                disko.outPath
-              ];
-            }
           ];
         };
 

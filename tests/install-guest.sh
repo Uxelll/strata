@@ -26,6 +26,19 @@ if [[ $phase == install ]]; then
   password="$password" jq --argjson encrypted "$encrypted" \
     '.storage.disk="/dev/vda" | .storage.encryption=$encrypted | .password=env.password' \
     "$flake/manifest.origin.json" > /run/plan.json
+  # A valid manifest with an unavailable package must fail before Disko.
+  install -m 600 /dev/null /run/unbuildable.json
+  jq '.extraPackages=["strataMissingPreflightFixture"]' /run/plan.json >/run/unbuildable.json
+  if strata-priv-helper exec-install --target-root /mnt --flake-dir "$flake" \
+      </run/unbuildable.json >/run/preflight-result 2>&1; then
+    echo "Unexpected success for unbuildable target"
+    false
+  fi
+  rm /run/unbuildable.json
+  grep -q 'Target build failed' /run/preflight-result
+  status=0
+  blkid -p /dev/vda || status=$?
+  test "$status" = 2
   if ! strata-priv-helper exec-install --target-root /mnt --flake-dir "$flake" \
       </run/plan.json >/run/install-result 2>&1; then
     tail -c 3000 /run/install-result | sed "s/$password/[redacted]/g"

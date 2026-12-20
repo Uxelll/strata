@@ -139,6 +139,9 @@ pub struct ShellSnapshot {
 
 #[derive(Clone, Debug)]
 pub enum ConfirmAction {
+    Project(crate::devenv::ProjectPlan),
+    Flatpak(String, bool, Box<JsonValue>),
+    SavePackages(Vec<String>, bool, Box<JsonValue>),
     RestoreManifestBackup,
     DirectRebuild {
         boot_only: bool,
@@ -250,6 +253,7 @@ impl Default for DiagnosticsState {
 }
 
 pub struct PackagesState {
+    pub inventory: std::collections::HashMap<String, String>,
     pub tab: usize,
     pub add_input: Entity<TextInput>,
     pub nix_search_input: Entity<TextInput>,

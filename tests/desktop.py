@@ -75,6 +75,25 @@ def main():
     linen.mkdir(parents=True)
     (linen / "gtk.css").write_text("/* full palette */")
     (linen / "gnome-gtk.css").write_text("/* accent only */")
+    project = Path.home() / "Projects" / "sample"
+    project.mkdir(parents=True)
+    (project / "Cargo.toml").write_text("[package]\n")
+    for mode in ("simulate", "apply"):
+        with launch(STRATA_PAGE="packages", STRATA_DRY_RUN="1" if mode == "simulate" else "0") as window:
+            capture(window, mode + "-packages", "installed apps")
+            x("mousemove", "--window", window, "581", "96", "click", "1")
+            capture(window, mode + "-projects", "sample")
+            x("mousemove", "--window", window, "1080", "267", "click", "1")
+            capture(window, mode + "-preview", "review project files", crop="400x60+397+211")
+            assert sorted(p.name for p in project.iterdir()) == ["Cargo.toml"]
+            x("mousemove", "--window", window, "780", "513", "click", "1")
+            capture(window, mode + "-result", "sample", absent="review project files")
+        if mode == "simulate":
+            assert sorted(p.name for p in project.iterdir()) == ["Cargo.toml"]
+        else:
+            assert "languages.rust.enable = true;" in (project / "devenv.nix").read_text()
+            assert (project / ".envrc").read_text() == "use devenv\n"
+
     with launch(XDG_CURRENT_DESKTOP="GNOME", STRATA_THEMES_DIR=str(themes)) as window:
         capture(window, "overview", "first build")
         search("zzzzzz")

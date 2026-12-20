@@ -229,7 +229,18 @@ pub const DESKTOP_BUILTIN_PACKAGES: &[BuiltinPackage] = &[
 pub fn builtin_packages_for_manifest(doc: &JsonValue) -> Vec<BuiltinPackage> {
     let mut out =
         Vec::with_capacity(CORE_BUILTIN_PACKAGES.len() + DESKTOP_BUILTIN_PACKAGES.len() + 8);
-    out.extend_from_slice(CORE_BUILTIN_PACKAGES);
+    let origin = doc.get("edition").and_then(JsonValue::as_str) == Some("origin");
+    let plasma = doc
+        .get_path(&["desktop", "environment"])
+        .and_then(JsonValue::as_str)
+        != Some("gnome");
+    out.extend(CORE_BUILTIN_PACKAGES.iter().copied().filter(|b| {
+        !origin
+            || !matches!(
+                b.attr,
+                "wget" | "btop" | "fastfetch" | "ripgrep" | "fd" | "tree" | "neovim"
+            )
+    }));
 
     let profile = doc
         .get("profile")
@@ -241,7 +252,10 @@ pub fn builtin_packages_for_manifest(doc: &JsonValue) -> Vec<BuiltinPackage> {
         .unwrap_or(profile != "server");
 
     if desktop_enabled {
-        out.extend_from_slice(DESKTOP_BUILTIN_PACKAGES);
+        out.extend(DESKTOP_BUILTIN_PACKAGES.iter().copied().filter(|b| {
+            (plasma || !b.attr.starts_with("kdePackages."))
+                && (!origin || !matches!(b.attr, "mpv" | "imv" | "fzf" | "playerctl"))
+        }));
     }
 
     let feat = |name: &str, default: bool| -> bool {
@@ -263,6 +277,11 @@ pub fn builtin_packages_for_manifest(doc: &JsonValue) -> Vec<BuiltinPackage> {
         });
     }
     if feat("containers", false) {
+        out.push(BuiltinPackage {
+            attr: "distrobox",
+            group: "Feature: Containers",
+            description: "Container integration",
+        });
         out.push(BuiltinPackage {
             attr: "podman",
             group: "Feature: Containers",
@@ -290,7 +309,7 @@ pub fn builtin_packages_for_manifest(doc: &JsonValue) -> Vec<BuiltinPackage> {
             description: "KDE multi-page document scanner",
         });
     }
-    if feat("flatpak", true) && desktop_enabled {
+    if feat("flatpak", !origin) && desktop_enabled {
         out.push(BuiltinPackage {
             attr: "flatpak",
             group: "Feature: Flatpak",
@@ -299,6 +318,43 @@ pub fn builtin_packages_for_manifest(doc: &JsonValue) -> Vec<BuiltinPackage> {
     }
 
     out
+}
+
+pub fn profile_inventory(cfg: &AppConfig, doc: &JsonValue) -> HashMap<String, String> {
+    if let Some(path) = crate::lifecycle::activated_manifest_path(cfg) {
+        if let Ok(active) = crate::state::load_manifest(&path) {
+            if ["profile", "edition"]
+                .iter()
+                .all(|k| doc.get(k) == active.get(k))
+                && ["environment", "enable"].iter().all(|k| {
+                    doc.get_path(&["desktop", k])
+                        .is_none_or(|v| Some(v) == active.get_path(&["desktop", k]))
+                })
+                && [
+                    "containers",
+                    "gaming",
+                    "scanning",
+                    "flatpak",
+                    "virtualization",
+                ]
+                .iter()
+                .all(|k| {
+                    doc.get_path(&["features", k])
+                        .is_none_or(|v| Some(v) == active.get_path(&["features", k]))
+                })
+            {
+                if let Ok(raw) = fs::read(path.with_file_name("builtins.json")) {
+                    if let Ok(map) = serde_json::from_slice(&raw) {
+                        return map;
+                    }
+                }
+            }
+        }
+    }
+    builtin_packages_for_manifest(doc)
+        .into_iter()
+        .map(|b| (b.attr.into(), b.group.into()))
+        .collect()
 }
 
 pub fn builtin_package_group(doc: &JsonValue, attr: &str) -> Option<&'static str> {
@@ -962,7 +1018,8 @@ pub fn is_valid_flatpak_id(app_id: &str) -> bool {
     !s.is_empty()
         && s.len() <= 128
         && !s.starts_with('-')
-        && s.contains('.')
+        && s.split('.').count() >= 3
+        && s.split('.').all(|part| !part.is_empty())
         && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
@@ -994,27 +1051,154 @@ pub fn install_flatpak_app(
             if user_scope { "user" } else { "system" }
         ));
     }
-    let mut cmd = Command::new("flatpak");
-    cmd.arg("install").arg("--noninteractive").arg("-y");
-    if user_scope {
-        cmd.arg("--user");
+    install_scoped(
+        id,
+        user_scope,
+        "https://dl.flathub.org/repo/flathub.flatpakrepo",
+        || Command::new("flatpak"),
+        on_progress,
+    )
+}
+
+fn install_scoped(
+    id: &str,
+    user_scope: bool,
+    repo: &str,
+    flatpak: impl Fn() -> Command,
+    on_progress: &mut dyn FnMut(crate::ProgressEvent),
+) -> Result<String, String> {
+    let scope = if user_scope { "--user" } else { "--system" };
+    let mut remote = flatpak();
+    remote.args(["remote-add", scope, "--if-not-exists", "flathub", repo]);
+    #[cfg(test)]
+    if repo.starts_with("file://") {
+        remote.arg("--no-gpg-verify");
     }
-    cmd.arg("flathub").arg(id);
+    crate::lifecycle::run_streaming_command(&mut remote, "Preparing Flathub", 5, 15, on_progress)
+        .map_err(|(err, _)| err)?;
+    let remotes = flatpak()
+        .args(["remotes", scope, "--columns=name,url"])
+        .output()
+        .map_err(|e| e.to_string())?;
+    let expected = repo.strip_suffix("/flathub.flatpakrepo").unwrap_or(repo);
+    if !remotes.status.success()
+        || !String::from_utf8_lossy(&remotes.stdout)
+            .lines()
+            .any(|line| {
+                line.split_once('\t').is_some_and(|(name, url)| {
+                    name == "flathub" && url.trim_end_matches('/') == expected
+                })
+            })
+    {
+        return Err(format!(
+            "Flathub URL mismatch in {scope}. Check flatpak remotes before installing."
+        ));
+    }
+    let mut cmd = flatpak();
+    cmd.args([
+        "install",
+        scope,
+        "--app",
+        "--noninteractive",
+        "-y",
+        "flathub",
+        id,
+    ]);
     crate::lifecycle::run_streaming_command(
         &mut cmd,
-        &format!("Installing {id} from Flathub"),
-        10,
+        "Installing from Flathub",
+        15,
         95,
         on_progress,
     )
     .map_err(|(err, _)| err)?;
-    Ok(format!("Installed {id} from Flathub."))
+    let info = flatpak()
+        .args(["info", scope, "--show-origin", id])
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !info.status.success() || String::from_utf8_lossy(&info.stdout).trim() != "flathub" {
+        return Err(format!(
+            "Could not verify {id} from Flathub in {scope}. Check flatpak info before retrying."
+        ));
+    }
+    Ok(format!("Verified {id} from Flathub ({scope})."))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[test]
+    fn fresh_user_local_flatpak() {
+        // The Nix app check supplies the real CLI and an isolated offline repository.
+        let Some(bin) = std::env::var_os("STRATA_TEST_FLATPAK") else {
+            return;
+        };
+        let dir = std::env::temp_dir().join(format!("strata-flatpak-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let flatpak = || {
+            let mut cmd = Command::new(&bin);
+            cmd.current_dir(&dir)
+                .env_clear()
+                .env("HOME", &dir)
+                .env("XDG_RUNTIME_DIR", &dir);
+            cmd
+        };
+        for sub in [
+            "runtime/files",
+            "runtime/export",
+            "runtime/usr/bin",
+            "app/files/bin",
+            "app/export",
+        ] {
+            fs::create_dir_all(dir.join(sub)).unwrap();
+        }
+        fs::write(
+            dir.join("runtime/metadata"),
+            "[Runtime]\nname=org.example.Platform\n",
+        )
+        .unwrap();
+        fs::write(dir.join("app/metadata"),format!("[Application]\nname=org.example.Fixture\nruntime=org.example.Platform/{}/stable\ncommand=fixture\n",std::env::consts::ARCH)).unwrap();
+        for path in ["app/files/bin/fixture", "runtime/usr/bin/fixture"] {
+            fs::write(dir.join(path), "fixture").unwrap();
+        }
+        assert!(flatpak()
+            .args(["build-export", "--runtime", "repo", "runtime", "stable"])
+            .status()
+            .unwrap()
+            .success());
+        assert!(flatpak()
+            .args(["build-export", "repo", "app", "stable"])
+            .status()
+            .unwrap()
+            .success());
+        let repo = format!("file://{}/repo", dir.display());
+        let id = "org.example.Fixture";
+        assert!(!flatpak()
+            .args(["info", "--user", id])
+            .output()
+            .unwrap()
+            .status
+            .success());
+        install_scoped(id, true, &repo, flatpak, &mut |_| {}).unwrap();
+        let wrong = format!("{repo}/other");
+        assert!(install_scoped(id, true, &wrong, flatpak, &mut |_| {}).is_err());
+        let installed = flatpak()
+            .args(["info", "--user", "--show-ref", id])
+            .output()
+            .unwrap();
+        assert!(installed.status.success());
+        assert_eq!(
+            String::from_utf8_lossy(&installed.stdout).trim(),
+            format!("app/{id}/{}/stable", std::env::consts::ARCH)
+        );
+        assert!(dir
+            .join(".local/share/flatpak/app")
+            .join(id)
+            .join("current/active/files/bin/fixture")
+            .is_file());
+        fs::remove_dir_all(dir).unwrap();
+    }
     #[test]
     fn test_builtin_packages_by_profile_and_features() {
         let desktop_doc = JsonValue::parse(
@@ -1167,7 +1351,10 @@ mod tests {
             "café-pkg".into(),
             "RipGrep".into(),
         ];
-        assert_eq!(filter_and_rank_attr_index(&edge_index, "RIPGREP", 10), vec!["RipGrep"]);
+        assert_eq!(
+            filter_and_rank_attr_index(&edge_index, "RIPGREP", 10),
+            vec!["RipGrep"]
+        );
         assert_eq!(
             filter_and_rank_attr_index(&edge_index, "OKULAR", 10),
             vec!["kdePackages.okular", "okular-extra"]
@@ -1177,7 +1364,9 @@ mod tests {
             vec!["kdePackages.okular"]
         );
         assert!(filter_and_rank_attr_index(&edge_index, "   ", 10).is_empty());
-        assert!(filter_and_rank_attr_index(&edge_index, "needle-much-longer-than-a", 10).is_empty());
+        assert!(
+            filter_and_rank_attr_index(&edge_index, "needle-much-longer-than-a", 10).is_empty()
+        );
         edge_index.push("café-tool".into());
         assert_eq!(filter_and_rank_attr_index(&edge_index, "cafe", 10).len(), 0);
     }

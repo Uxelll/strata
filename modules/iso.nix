@@ -2,12 +2,13 @@
 # Preinstalls `strata-desktop`, `disko`, `mkpasswd`, and partitioning tools,
 # enables Nix flakes out of the box, bundles the StrataOS flake at `/etc/strata/flake`,
 # and provides the graphical installer launcher.
-{ nixpkgs, disko, self, edition ? "standard", minimalGui ? false }:
+{ nixpkgs, disko, self, edition ? "standard", session ? "plasma", offlineSeed ? null }:
 { pkgs, lib, ... }:
 
 let
   diskoPkg = disko.packages.${pkgs.stdenv.hostPlatform.system}.disko;
   strataPkgs = import ../nix/packages.nix { inherit pkgs diskoPkg; };
+  minimalGui = session == "cage";
   isOrigin = edition == "origin";
   editionName = if isOrigin then "StrataOS Origin" else "StrataOS 2.0";
   installerLaunch = pkgs.writeShellScript "strata-cage-installer" ''
@@ -18,6 +19,13 @@ let
   '';
 in
 {
+  assertions = [{
+    assertion = builtins.elem session [ "cage" "plasma" ];
+    message = "Unknown installer session";
+  }];
+  isoImage.storeContents = lib.optionals (offlineSeed != null) [ offlineSeed nixpkgs.outPath disko.outPath ];
+  environment.etc."strata/install-media".text =
+    if offlineSeed == null then "network" else "seeded";
   imports = [
     "${nixpkgs}/nixos/modules/installer/cd-dvd/installation-cd-graphical-base.nix"
   ];

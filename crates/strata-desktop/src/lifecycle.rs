@@ -201,7 +201,10 @@ pub(crate) fn get_system_status_with_doc(
         },
         edition,
         version: VERSION.into(),
-        hostname: str_or("hostname", if is_origin { "strata-origin" } else { "strata" }),
+        hostname: str_or(
+            "hostname",
+            if is_origin { "strata-origin" } else { "strata" },
+        ),
         username: str_or("username", "user"),
         profile: str_or("profile", "desktop"),
         palette,
@@ -578,7 +581,7 @@ fn clear_activation_record(cfg: &AppConfig) {
     clear_activation_record_at(cfg, path.as_deref());
 }
 
-fn activated_manifest_path(cfg: &AppConfig) -> Option<PathBuf> {
+pub(crate) fn activated_manifest_path(cfg: &AppConfig) -> Option<PathBuf> {
     let sys_manifest = is_system_manifest_path(cfg);
     env::var("STRATA_ACTIVATED_MANIFEST")
         .ok()

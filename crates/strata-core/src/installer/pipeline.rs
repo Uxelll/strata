@@ -1001,7 +1001,8 @@ fn format_install_diagnosis(stage: &str, recent_lines: &[String], target_root: &
             "\nStrict DNS over TLS requires a compatible DNS provider.\nWhile the target is mounted, set network.dns to 'quad9', 'cloudflare', or 'mullvad' in '{}', then use 'Repair Existing Target'.",
             target_root.join("persist/etc/nixos/manifest.json").display()
         ));
-    } else if joined.contains("machine-id") || joined.contains("IndexError: list index out of range")
+    } else if joined.contains("machine-id")
+        || joined.contains("IndexError: list index out of range")
     {
         msg.push_str(&format!(
             "\nCause: systemd-boot encountered an empty /etc/machine-id inside target root.\nFix: Use 'Repair Existing Target' against '{}' to regenerate machine-id and finish bootloader setup.",
@@ -1267,13 +1268,55 @@ pub fn execute_install_pipeline(
         mem_before.format_compact(),
         res_profile.summary
     ));
+    // Build the clean target before granting Disko permission to destroy data.
+    // Keep a GC root outside the flake until nixos-install copies this exact closure.
+    use std::os::unix::fs::MetadataExt;
+    let device = fs::metadata(&disk).map_err(|e| e.to_string())?.rdev();
+    let prepared = TempDirGuard::create(env::temp_dir().join(format!(
+        "strata-prepared-{}-{run_nonce}",
+        std::process::id()
+    )))
+    .map_err(|e| e.to_string())?;
+    let source = prepared.path.join("flake");
+    stage_clean_flake_copy(&stage_flake_guard.path, &source, &clean_manifest)?;
+    let hw = Command::new("nixos-generate-config")
+        .args(["--no-filesystems", "--show-hardware-config"])
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !hw.status.success() || hw.stdout.is_empty() {
+        return Err("Hardware detection failed before partitioning".into());
+    }
+    fs::write(source.join("hardware-configuration.nix"), hw.stdout).map_err(|e| e.to_string())?;
+    let system = prepared.path.join("system");
+    let mut preflight = Command::new("nix");
+    preflight
+        .args([
+            "--extra-experimental-features",
+            "nix-command flakes",
+            "--log-format",
+            "internal-json",
+            "build",
+            "--no-update-lock-file",
+            "--out-link",
+        ])
+        .arg(&system)
+        .arg(format!(
+            "path:{}#nixosConfigurations.strata.config.system.build.toplevel",
+            source.display()
+        ));
+    apply_nix_resource_args(&mut preflight, &res_profile, None);
+    run_capture_stdout_streaming_stderr(&mut preflight,"Checking target system before partitioning",9,15,on_progress)
+        .map_err(|(_,lines)|format!("Target build failed. Disk unchanged. Check connectivity, available memory and the selected profile. {}",lines.join("\n")))?;
+    let system = fs::canonicalize(system).map_err(|e| format!("Missing preflight system: {e}"))?;
+    if !system.join("bin/switch-to-configuration").is_file() {
+        return Err("Target system is incomplete. Disk unchanged.".into());
+    }
     timings.push(StageTiming {
         stage: "Preflight".into(),
         elapsed_ms: phase1_start.elapsed().as_millis() as u64,
     });
 
-    // Phase 2: Build self-contained diskoScript directly using Nix eval/substitute optimization
-    // (avoiding disko wrapper re-evaluation overhead), falling back to `disko` CLI only if needed.
+    // Fail closed on a missing partition plan. Never retry a destructive command.
     let phase2_start = Instant::now();
     on_progress(ProgressEvent {
         percent: 15,
@@ -1310,59 +1353,32 @@ pub fn execute_install_pipeline(
     apply_nix_resource_args(&mut build_cmd, &res_profile, None);
     build_cmd.arg(&disko_attr);
 
-    let mut disko_done = false;
-    if let Ok(script_path) = run_capture_stdout_streaming_stderr(
+    let script = run_capture_stdout_streaming_stderr(
         &mut build_cmd,
-        "Phase 2/5: Preparing Partition Plan",
+        "Preparing partition plan",
         16,
         24,
         on_progress,
-    ) {
-        let first_path = script_path.lines().next().unwrap_or("").trim();
-        if !first_path.is_empty() && Path::new(first_path).exists() {
-            let mut script_cmd = Command::new(first_path);
-            if let Err((_, recent)) = run_logged_command_with_progress(
-                &mut script_cmd,
-                "Phase 2/5: Disko Partitioning",
-                25,
-                42,
-                on_progress,
-            ) {
-                return Err(format_install_diagnosis(
-                    "Disko script",
-                    &recent,
-                    target_root,
-                ));
-            }
-            disko_done = true;
-        }
+    )
+    .map_err(|(_, lines)| format_install_diagnosis("Disko build", &lines, target_root))?;
+    let script = Path::new(script.trim());
+    let mounts = fs::read_to_string("/proc/mounts").map_err(|e| e.to_string())?;
+    if !script.starts_with("/nix/store")
+        || !script.is_file()
+        || !is_whole_disk_target(&disk)
+        || fs::metadata(&disk).map_err(|e| e.to_string())?.rdev() != device
+        || is_live_or_backing_disk(&disk, &mounts)
+    {
+        return Err("Partition plan or target changed. Disk unchanged.".into());
     }
-
-    if !disko_done {
-        let stage_flake_uri = format!("path:{}#strata", stage_flake_guard.path.display());
-        let mut disko_cmd = Command::new("disko");
-        disko_cmd.args([
-            "--mode",
-            "destroy,format,mount",
-            "--yes-wipe-all-disks",
-            "--flake",
-            &stage_flake_uri,
-        ]);
-        apply_nix_resource_args(&mut disko_cmd, &res_profile, None);
-        if let Err((_, recent)) = run_logged_command_with_progress(
-            &mut disko_cmd,
-            "Phase 2/5: Disko Partitioning",
-            25,
-            42,
-            on_progress,
-        ) {
-            return Err(format_install_diagnosis(
-                "Disko partitioning",
-                &recent,
-                target_root,
-            ));
-        }
-    }
+    run_logged_command_with_progress(
+        &mut Command::new(script),
+        "Phase 2/5: Disko Partitioning",
+        25,
+        42,
+        on_progress,
+    )
+    .map_err(|(_, recent)| format_install_diagnosis("Disko script", &recent, target_root))?;
 
     // Immediately wipe and unlink the temporary LUKS2 keyfile now that Disko has finished.
     drop(luks_guard);
@@ -1371,8 +1387,8 @@ pub fn execute_install_pipeline(
         elapsed_ms: phase2_start.elapsed().as_millis() as u64,
     });
 
-    // Phase 3-4: Run 3 independent post-mount preparation tasks concurrently:
-    // (1) write 0600 secret + machine-id, (2) stage clean target flake, (3) nixos-generate-config.
+    // Phase 3-4: Run 2 independent post-mount preparation tasks concurrently:
+    // (1) write 0600 secret + machine-id, (2) copy the preflighted flake.
     let phase34_start = Instant::now();
     on_progress(ProgressEvent {
         percent: 45,
@@ -1388,7 +1404,7 @@ pub fn execute_install_pipeline(
     let pw_file = secrets_dir.join(format!("{}.passwd", username));
     let target_etc = target_root.join("persist/etc/nixos");
 
-    let (secrets_res, flake_res, hw_res) = std::thread::scope(|s| {
+    let (secrets_res, flake_res) = std::thread::scope(|s| {
         let h_sec = s.spawn(|| -> Result<String, String> {
             write_secret_file_direct(&pw_file, format!("{}\n", passwd_hash).as_bytes())
                 .map_err(|e| format!("failed to write {}: {}", pw_file.display(), e))?;
@@ -1396,36 +1412,17 @@ pub fn execute_install_pipeline(
             let _ = chown(&pw_file, Some(0), Some(0));
             ensure_target_machine_id(target_root)
         });
-        let h_flake =
-            s.spawn(|| stage_clean_flake_copy(&cfg.flake_dir.value, &target_etc, &clean_manifest));
-        let h_hw = s.spawn(|| {
-            Command::new("nixos-generate-config")
-                .args(["--no-filesystems", "--show-hardware-config", "--root"])
-                .arg(target_root)
-                .output()
-        });
-
+        let h_flake = s.spawn(|| stage_clean_flake_copy(&source, &target_etc, &clean_manifest));
         let r_sec = h_sec
             .join()
             .unwrap_or_else(|_| Err("secret worker panicked".into()));
         let r_flake = h_flake
             .join()
             .unwrap_or_else(|_| Err("flake worker panicked".into()));
-        let r_hw = h_hw.join().ok().and_then(|res| res.ok());
-        (r_sec, r_flake, r_hw)
+        (r_sec, r_flake)
     });
-
     let machine_id = secrets_res?;
     flake_res?;
-    if let Some(hw_out) = hw_res {
-        if hw_out.status.success() {
-            let hw_file = target_etc.join("hardware-configuration.nix");
-            let _ = fs::write(&hw_file, &hw_out.stdout);
-            let _ = fs::set_permissions(&hw_file, fs::Permissions::from_mode(0o644));
-            let _ = chown(&hw_file, Some(0), Some(0));
-        }
-    }
-
     timings.push(StageTiming {
         stage: "Target Prep".into(),
         elapsed_ms: phase34_start.elapsed().as_millis() as u64,
@@ -1454,7 +1451,6 @@ pub fn execute_install_pipeline(
         )),
     });
 
-    let flake_uri = format!("path:{}#strata", target_etc.display());
     let mut installed = false;
     let mut last_err_lines: Vec<String> = Vec::new();
     for attempt in 1..=3 {
@@ -1462,7 +1458,8 @@ pub fn execute_install_pipeline(
         let mut cmd = Command::new("nixos-install");
         cmd.args(["--no-root-passwd", "--no-channel-copy", "--root"])
             .arg(target_root)
-            .args(["--flake", &flake_uri]);
+            .arg("--system")
+            .arg(&system);
         apply_nix_resource_args(&mut cmd, &res_profile, disk_build_dir.as_deref());
         let phase_lbl = if attempt == 1 {
             "Phase 4/5: Installing NixOS & Bootloader".to_string()

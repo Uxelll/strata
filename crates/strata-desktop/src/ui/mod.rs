@@ -262,6 +262,7 @@ impl StrataApp {
             },
             diag: DiagnosticsState::default(),
             packages: PackagesState {
+                inventory: Default::default(),
                 tab: 0,
                 add_input: {
                     let ent = mk_input(

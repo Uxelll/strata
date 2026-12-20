@@ -553,6 +553,14 @@ pub fn format_package_list_export(pkgs: &[String], as_json: bool) -> String {
 }
 
 pub fn add_packages(cfg: &AppConfig, pkgs: &[String]) -> Result<SaveOutcome, StateError> {
+    add_packages_after_preview(cfg, pkgs, None)
+}
+
+pub fn add_packages_after_preview(
+    cfg: &AppConfig,
+    pkgs: &[String],
+    expected: Option<&JsonValue>,
+) -> Result<SaveOutcome, StateError> {
     if pkgs.is_empty() {
         return Err(StateError::InvalidInput(
             "Enter at least one Nix package attribute name to add.".into(),
@@ -586,6 +594,11 @@ pub fn add_packages(cfg: &AppConfig, pkgs: &[String]) -> Result<SaveOutcome, Sta
         cfg,
         &format!("Added package(s): {}", cleaned.join(", ")),
         |doc| {
+            if expected.is_some_and(|before| before != doc) {
+                return Err(StateError::InvalidInput(
+                    "Manifest changed since preview. Reload before saving.".into(),
+                ));
+            }
             let mut list = list_packages(doc);
             for pkg in &cleaned {
                 if !list.contains(pkg) {

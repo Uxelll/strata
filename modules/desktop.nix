@@ -4,6 +4,7 @@
 
 let
   cfg = config.strata;
+  perUserFlatpak = cfg.persistence.preset == "minimal";
   plasma = cfg.desktop.environment == "plasma";
 
   monitorCmds = lib.concatMapStringsSep "\n" (m:
@@ -22,6 +23,19 @@ let
   ) cfg.desktop.monitors;
 in
 {
+  options.programs.strataSuite = {
+    extras = lib.mkOption {
+      type = lib.types.bool;
+      default = cfg.edition != "origin";
+      description = "Install media players, image viewer and desktop utility extras.";
+    };
+    projectTools = lib.mkEnableOption "devenv and direnv for project-local development shells";
+    appImages = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = "Register AppImage execution support.";
+    };
+  };
   config = lib.mkIf cfg.desktop.enable {
     # ── Upstream KDE GTK Config Segfault Mitigation Overlay ─────────────────
     # Post-processes the binary-cached package without recompiling C++/Qt6/KF6 from source.
@@ -197,43 +211,29 @@ in
 
     services.flatpak.enable = cfg.features.flatpak;
 
-    # Register Flathub automatically when Flatpak is enabled (non-blocking, offline-safe).
+    # The desktop retries registration in the same scope on demand.
     systemd.services.strata-flatpak-flathub = lib.mkIf cfg.features.flatpak {
       description = "Ensure Flathub remote is registered for Flatpak";
+      environment.HOME = lib.mkIf perUserFlatpak config.users.users.${cfg.username}.home;
       after = [ "network-online.target" ];
       wants = [ "network-online.target" ];
       wantedBy = [ "multi-user.target" ];
       serviceConfig = {
         Type = "oneshot";
+        User = lib.mkIf perUserFlatpak cfg.username;
+        TimeoutStartSec = "30s";
         RemainAfterExit = true;
       };
       script = ''
-        ${pkgs.flatpak}/bin/flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo || true
+        ${pkgs.flatpak}/bin/flatpak remote-add ${if perUserFlatpak then "--user" else "--system"} --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
       '';
     };
 
-    # Run AppImages directly from GitHub Releases with zero packaging wait.
-    programs.appimage = {
+    programs.direnv.enable = lib.mkIf config.programs.strataSuite.projectTools true;
+    programs.appimage = lib.mkIf config.programs.strataSuite.appImages {
       enable = true;
       binfmt = true;
     };
-
-    # ── Curated Everyday Desktop Suite ──────────────────────────────────────
-    environment.systemPackages = with pkgs; [
-      kitty
-      firefox
-      pipewire.jack
-      wl-clipboard
-    ] ++ lib.optionals plasma [
-      kdePackages.dolphin
-      kdePackages.ark
-      kdePackages.spectacle
-    ] ++ lib.optionals (cfg.edition != "origin") [
-      mpv
-      imv
-      fzf
-      playerctl
-    ];
 
     # ── Declarative Monitor Topology & Capability-Checked VRR Service ───────
     systemd.user.services.strata-display-apply = lib.mkIf plasma {

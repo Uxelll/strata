@@ -4,17 +4,16 @@ use super::design_system::{
     btn, btn_click, card, checkbox_row, code_inline, icon, notice, row, row_text, rows_card,
     section_title, segment, segmented_bar, status_badge, status_text, BadgeTone, BtnVariant,
 };
-use super::state::{ConfirmAction, PathTarget};
 use super::software::{FEATURED, PICKS};
+use super::state::{ConfirmAction, PathTarget};
 use super::StrataApp;
-use crate::devenv::{default_projects_dir, scan_projects_dir, write_devenv_files};
+use crate::devenv::{default_projects_dir, scan_projects_dir, ProjectPlan};
 use crate::lifecycle::check_flake_inputs;
 use crate::packages::{
-    builtin_package_group, compute_package_sync_for_config, install_flatpak_app,
-    redundant_builtin_packages, PackageSyncReport, PackageSyncState, PackageVerifyInfo,
-    VerifyStatus,
+    compute_package_sync_for_config, is_valid_flatpak_id, PackageSyncReport, PackageSyncState,
+    PackageVerifyInfo, VerifyStatus,
 };
-use crate::state::{add_packages, list_packages, parse_package_input, remove_packages};
+use crate::state::{list_packages, parse_package_input, remove_packages};
 use gpui::{div, prelude::*, px, AnyElement, ClipboardItem, Context, Div, FontWeight, Window};
 use std::collections::{HashMap, HashSet};
 
@@ -38,6 +37,7 @@ fn package_description_for(
 impl StrataApp {
     pub(super) fn refresh_packages_state(&mut self) {
         let doc = self.cached_doc();
+        self.packages.inventory = crate::packages::profile_inventory(&self.cfg, &doc);
         let declared_set: HashSet<String> = list_packages(&doc).into_iter().collect();
         self.packages.selected.retain(|p| declared_set.contains(p));
         self.packages
@@ -56,9 +56,7 @@ impl StrataApp {
     pub(super) fn action_add_declared_packages(&mut self, cx: &mut Context<Self>) {
         let raw = self.packages.add_input.read(cx).text().to_string();
         let items = parse_package_input(&raw);
-        let cfg = self.cfg.clone();
-        let clr = Some(self.packages.add_input.clone());
-        self.run_save(clr, move || add_packages(&cfg, &items), cx);
+        self.preview_packages(items, false, cx);
     }
 
     pub(super) fn render_page_packages(
@@ -78,20 +76,24 @@ impl StrataApp {
         if let Some(app) = &self.packages.detail {
             return self.store_details(
                 app,
-                builtin_package_group(&doc, &app.hit.attr).is_some(),
-                declared_set.contains(&app.hit.attr).then(|| sync.state_for(&app.hit.attr)),
+                self.packages.inventory.contains_key(&app.hit.attr),
+                declared_set
+                    .contains(&app.hit.attr)
+                    .then(|| sync.state_for(&app.hit.attr)),
                 cx,
             );
         }
-        let overlap_set: HashSet<String> = redundant_builtin_packages(&doc, &all_pkgs)
-            .into_iter()
+        let overlap_set: HashSet<String> = all_pkgs
+            .iter()
+            .filter(|p| self.packages.inventory.contains_key(*p))
+            .cloned()
             .collect();
 
         let tab_bar = segmented_bar(&t)
             .child(
                 segment(
                     "pkg-tab-installed",
-                    format!("Installed · {}", all_pkgs.len()),
+                    format!("Saved · {}", all_pkgs.len()),
                     self.packages.tab == 0,
                     &t,
                 )
@@ -101,47 +103,35 @@ impl StrataApp {
                 })),
             )
             .child(
-                segment(
-                    "pkg-tab-discover",
-                    "Discover",
-                    self.packages.tab == 1,
-                    &t,
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.packages.tab = 1;
-                    cx.notify();
-                })),
+                segment("pkg-tab-discover", "Discover", self.packages.tab == 1, &t).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.packages.tab = 1;
+                        cx.notify();
+                    }),
+                ),
             )
             .child(
-                segment(
-                    "pkg-tab-sources",
-                    "Sources",
-                    self.packages.tab == 2,
-                    &t,
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.packages.tab = 2;
-                    cx.notify();
-                })),
+                segment("pkg-tab-sources", "Sources", self.packages.tab == 2, &t).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.packages.tab = 2;
+                        cx.notify();
+                    }),
+                ),
             )
             .child(
-                segment(
-                    "pkg-tab-devenv",
-                    "Dev Envs",
-                    self.packages.tab == 3,
-                    &t,
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.packages.tab = 3;
-                    if this.packages.devenv_projects.is_none() {
-                        this.packages.devenv_projects = Some(
-                            default_projects_dir()
-                                .map(|d| scan_projects_dir(&d))
-                                .unwrap_or_default(),
-                        );
-                    }
-                    cx.notify();
-                })),
+                segment("pkg-tab-devenv", "Dev Envs", self.packages.tab == 3, &t).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.packages.tab = 3;
+                        if this.packages.devenv_projects.is_none() {
+                            this.packages.devenv_projects = Some(
+                                default_projects_dir()
+                                    .map(|d| scan_projects_dir(&d))
+                                    .unwrap_or_default(),
+                            );
+                        }
+                        cx.notify();
+                    }),
+                ),
             );
 
         let toolbar = div()
@@ -165,27 +155,27 @@ impl StrataApp {
                 }),
             ))
             .child(
-                btn("pkg-import", "Import…", BtnVariant::Flat, false, &t).on_click(
-                    cx.listener(|this, _, _, cx| {
+                btn("pkg-import", "Import…", BtnVariant::Flat, false, &t).on_click(cx.listener(
+                    |this, _, _, cx| {
                         this.prompt_open_path(
                             "Import Package List (.txt, JSON Array, or manifest.json)",
                             PathTarget::ImportPackages,
                             cx,
                         );
-                    }),
-                ),
+                    },
+                )),
             )
             .child(
-                btn("pkg-export", "Export…", BtnVariant::Flat, false, &t).on_click(
-                    cx.listener(|this, _, _, cx| {
+                btn("pkg-export", "Export…", BtnVariant::Flat, false, &t).on_click(cx.listener(
+                    |this, _, _, cx| {
                         this.prompt_save_path(
                             "Export Declared Packages (.txt or .json)",
                             "strata-packages.txt",
                             PathTarget::ExportPackages,
                             cx,
                         );
-                    }),
-                ),
+                    },
+                )),
             )
             .when(sync.has_baseline && sync.pending_count() > 0, |d| {
                 d.child(
@@ -217,7 +207,7 @@ impl StrataApp {
         let body = if self.packages.tab == 0 {
             self.render_packages_installed(all_pkgs, doc, sync, overlap_set, cx)
         } else if self.packages.tab == 1 {
-            self.render_packages_discover(doc, &declared_set, cx)
+            self.render_packages_discover(&declared_set, cx)
         } else if self.packages.tab == 2 {
             self.render_packages_sources(doc, cx)
         } else {
@@ -286,7 +276,11 @@ impl StrataApp {
             pkg_rows.push(
                 row(&t)
                     .child(icon(
-                        if all_pkgs.is_empty() { "apps" } else { "search" },
+                        if all_pkgs.is_empty() {
+                            "apps"
+                        } else {
+                            "search"
+                        },
                         16.0,
                         t.fg_muted,
                     ))
@@ -314,9 +308,7 @@ impl StrataApp {
                     PackageSyncState::PendingAdd => {
                         status_badge("Pending rebuild", BadgeTone::Warn, &t)
                     }
-                    PackageSyncState::DeclaredOnly => {
-                        status_badge("Declared", BadgeTone::Info, &t)
-                    }
+                    PackageSyncState::DeclaredOnly => status_badge("Declared", BadgeTone::Info, &t),
                 };
                 let verify_badge = self.packages.verify_cache.get(&pkg).map(|vi| {
                     let (lbl, tone) = match vi.status {
@@ -356,8 +348,8 @@ impl StrataApp {
                             .child(pkg.clone()),
                     )
                     .child(sync_badge);
-                if overlap_set.contains(&pkg) {
-                    tags = tags.child(status_badge("Built in", BadgeTone::Warn, &t));
+                if let Some(reason) = self.packages.inventory.get(&pkg) {
+                    tags = tags.child(status_badge(reason.clone(), BadgeTone::Warn, &t));
                 }
                 if let Some(vb) = verify_badge {
                     tags = tags.child(vb);
@@ -406,11 +398,13 @@ impl StrataApp {
                                 false,
                                 &t,
                             )
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                let cfg = this.cfg.clone();
-                                let p = pkg_rm.clone();
-                                this.run_save(None, move || remove_packages(&cfg, &[p]), cx);
-                            })),
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    let cfg = this.cfg.clone();
+                                    let p = pkg_rm.clone();
+                                    this.run_save(None, move || remove_packages(&cfg, &[p]), cx);
+                                },
+                            )),
                         ),
                 );
             }
@@ -437,12 +431,12 @@ impl StrataApp {
                     .child(self.packages.filter_input.clone()),
             )
             .child(
-                btn("pkg-flt-clr", "Clear", BtnVariant::Flat, false, &t).on_click(
-                    cx.listener(|this, _, _, cx| {
+                btn("pkg-flt-clr", "Clear", BtnVariant::Flat, false, &t).on_click(cx.listener(
+                    |this, _, _, cx| {
                         this.packages.filter_input.update(cx, |i, cx| i.clear(cx));
                         cx.notify();
-                    }),
-                ),
+                    },
+                )),
             );
 
         let bulk_actions = div()
@@ -581,7 +575,7 @@ impl StrataApp {
             .gap(px(12.0))
             .child(
                 section_title(
-                    "Installed apps",
+                    "Installed apps and saved changes",
                     Some("Declared in your system configuration. Compare your selection with packages on this system."),
                     Some(
                         status_text("package", count_label, BadgeTone::Muted, &t)
@@ -622,7 +616,10 @@ impl StrataApp {
                         let det = invalid_for_btn.join("\n");
                         this.open_confirm(
                             "Remove invalid packages?",
-                            format!("Remove {} failing package attribute(s) from extraPackages?", cnt),
+                            format!(
+                                "Remove {} failing package attribute(s) from extraPackages?",
+                                cnt
+                            ),
                             Some(det),
                             format!("Remove ({})", cnt),
                             true,
@@ -651,7 +648,10 @@ impl StrataApp {
                         .child(icon("history", 16.0, t.warning))
                         .child(row_text(
                             pkg.clone(),
-                            format!("Removed from manifest.json compared with {}", sync.baseline_label),
+                            format!(
+                                "Removed from manifest.json compared with {}",
+                                sync.baseline_label
+                            ),
                             &t,
                         ))
                         .child(
@@ -662,11 +662,11 @@ impl StrataApp {
                                 false,
                                 &t,
                             )
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                let cfg = this.cfg.clone();
-                                let p = pr.clone();
-                                this.run_save(None, move || add_packages(&cfg, &[p]), cx);
-                            })),
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    this.preview_packages(vec![pr.clone()], false, cx);
+                                },
+                            )),
                         ),
                 );
             }
@@ -688,9 +688,7 @@ impl StrataApp {
                                 &t,
                             )
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                let cfg = this.cfg.clone();
-                                let list = rm_all.clone();
-                                this.run_save(None, move || add_packages(&cfg, &list), cx);
+                                this.preview_packages(rm_all.clone(), false, cx);
                             }))
                             .into_any_element(),
                         ),
@@ -732,7 +730,6 @@ impl StrataApp {
 
     fn render_packages_discover(
         &mut self,
-        doc: crate::json::JsonValue,
         declared_set: &HashSet<String>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -768,17 +765,19 @@ impl StrataApp {
                 }),
             ))
             .child(
-                btn("pkg-nix-clr", "Clear", BtnVariant::Flat, false, &t).on_click(
-                    cx.listener(|this, _, _, cx| {
-                        this.packages.nix_search_input.update(cx, |i, cx| i.clear(cx));
+                btn("pkg-nix-clr", "Clear", BtnVariant::Flat, false, &t).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.packages
+                            .nix_search_input
+                            .update(cx, |i, cx| i.clear(cx));
                         this.packages.search_seq = this.packages.search_seq.wrapping_add(1);
                         this.packages.search_loading = false;
                         this.packages.last_search_query.clear();
                         this.packages.last_search_hits.clear();
                         this.packages.last_search_error = None;
                         cx.notify();
-                    }),
-                ),
+                    },
+                )),
             );
 
         let mut body = div()
@@ -845,7 +844,7 @@ impl StrataApp {
                     let attr_add = hit.attr.clone();
                     let attr_remove = hit.attr.clone();
                     let is_decl = declared_set.contains(&hit.attr);
-                    let builtin = builtin_package_group(&doc, &hit.attr).is_some();
+                    let builtin = self.packages.inventory.get(&hit.attr);
                     let detail = app.clone();
                     let icon_el = app.icon(38.0, &t);
                     let mut tags = div()
@@ -868,8 +867,8 @@ impl StrataApp {
                     if hit.broken {
                         tags = tags.child(status_badge("Broken", BadgeTone::Warn, &t));
                     }
-                    if builtin {
-                        tags = tags.child(status_badge("Built in", BadgeTone::Warn, &t));
+                    if let Some(reason) = builtin {
+                        tags = tags.child(status_badge(reason.clone(), BadgeTone::Warn, &t));
                     }
                     if is_decl {
                         tags = tags.child(status_badge("Declared", BadgeTone::Ok, &t));
@@ -926,24 +925,30 @@ impl StrataApp {
                                     false,
                                     &t,
                                 )
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    let cfg = this.cfg.clone();
-                                    let a = attr_remove.clone();
-                                    this.run_save(None, move || remove_packages(&cfg, &[a]), cx);
-                                }))
+                                .on_click(cx.listener(
+                                    move |this, _, _, cx| {
+                                        let cfg = this.cfg.clone();
+                                        let a = attr_remove.clone();
+                                        this.run_save(
+                                            None,
+                                            move || remove_packages(&cfg, &[a]),
+                                            cx,
+                                        );
+                                    },
+                                ))
                             } else {
                                 btn(
                                     format!("pks-tog-{}", ix),
                                     "Add",
                                     BtnVariant::Suggested,
-                                    false,
+                                    builtin.is_some(),
                                     &t,
                                 )
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    let cfg = this.cfg.clone();
-                                    let a = attr_add.clone();
-                                    this.run_save(None, move || add_packages(&cfg, &[a]), cx);
-                                }))
+                                .on_click(cx.listener(
+                                    move |this, _, _, cx| {
+                                        this.preview_packages(vec![attr_add.clone()], false, cx);
+                                    },
+                                ))
                             }),
                     );
                 }
@@ -1050,7 +1055,10 @@ impl StrataApp {
                     .child(section_title(
                         "Explore apps",
                         None,
-                        Some(status_text("package", nixpkgs_pill, BadgeTone::Muted, &t).into_any_element()),
+                        Some(
+                            status_text("package", nixpkgs_pill, BadgeTone::Muted, &t)
+                                .into_any_element(),
+                        ),
                         &t,
                     ))
                     .child(
@@ -1094,7 +1102,7 @@ impl StrataApp {
         let user_scope = preset == "minimal";
 
         let fp_input = self.packages.flatpak_input.clone();
-        let fp_dry_run = self.cfg.dry_run.value;
+
         let flathub_card = rows_card(
             &t,
             vec![if flatpak_on {
@@ -1108,11 +1116,16 @@ impl StrataApp {
                         &t,
                         cx.listener(move |this, _, _, cx| {
                             let app_id = fp_input.read(cx).text().trim().to_string();
-                            this.run_with_progress(
-                                "Installing from Flathub",
-                                move |on_progress| {
-                                    install_flatpak_app(&app_id, user_scope, fp_dry_run, on_progress)
-                                },
+                            if !is_valid_flatpak_id(&app_id) {
+                                this.set_status(false, "Enter a reverse-DNS app ID", cx);
+                                return;
+                            }
+                            let scope = if user_scope { "this user" } else { "all users" };
+                            this.review_software(
+                                format!("Install {app_id} immediately for {scope}."),
+                                "Register Flathub if missing. The Nix manifest stays unchanged.",
+                                "Install",
+                                ConfirmAction::Flatpak(app_id, user_scope, Box::new(doc.clone())),
                                 cx,
                             );
                         }),
@@ -1260,33 +1273,32 @@ impl StrataApp {
                 };
                 let proj_path = proj.path.clone();
                 let proj_stack = proj.detected;
-                let proj_name = proj.name.clone();
-                let action = if proj.has_devenv {
-                    status_badge("READY", BadgeTone::Ok, &t).into_any_element()
+
+                let action = if proj.has_devenv && proj.has_envrc {
+                    status_badge("FILES PRESENT", BadgeTone::Ok, &t).into_any_element()
                 } else {
                     btn_click(
                         format!("devenv-create-{idx}"),
-                        "Create devenv.nix",
+                        if proj.has_devenv { "Review recovery" } else { "Create devenv.nix" },
                         BtnVariant::Suggested,
                         false,
                         &t,
                         cx.listener(move |this, _, _, cx| {
-                            match write_devenv_files(&proj_path, &proj_stack, false) {
-                                Ok(msg) => {
-                                    this.packages.devenv_projects = Some(
-                                        default_projects_dir()
-                                            .map(|d| scan_projects_dir(&d))
-                                            .unwrap_or_default(),
-                                    );
-                                    this.set_status(true, msg, cx);
-                                }
-                                Err(err) => {
-                                    this.set_status(
-                                        false,
-                                        format!("Could not set up {proj_name}: {err}"),
-                                        cx,
-                                    );
-                                }
+                            if crate::devenv::detect_stack(&proj_path) != proj_stack {
+                                this.set_status(false, "Project changed. Rescan before setup.", cx);
+                                return;
+                            }
+                            match ProjectPlan::inspect(&proj_path, proj_stack) {
+                                Ok(plan) => this.open_confirm(
+                                    "Review project files",
+                                    "Only this project changes. Review .envrc before running direnv allow.",
+                                    Some(plan.preview()),
+                                    if this.cfg.dry_run.value { "Simulate" } else { "Create files" },
+                                    false,
+                                    ConfirmAction::Project(plan),
+                                    cx,
+                                ),
+                                Err(e) => this.set_status(false, e, cx),
                             }
                         }),
                     )

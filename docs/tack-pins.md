@@ -4,7 +4,7 @@ StrataOS includes an **opt-in** overlay for keeping selected fast-moving open-so
 
 - **Default builds are untouched:** `overlays.tack-pins` is opt-in.
 - **Zero runtime overhead:** Nix reads [`.tack/pins.toml`](../.tack/pins.toml) and [`.tack/pins.lock.json`](../.tack/pins.lock.json) directly via `builtins.fetchTree`.
-- **Single-app rollback:** Run `tack undo` to revert just one broken update without rolling back your entire OS.
+- **Single-app rollback:** Use the recovery command below to revert just one broken update without rolling back your entire OS.
 
 ## Enable the overlay
 
@@ -16,30 +16,17 @@ In your NixOS module or custom flake configuration:
 }
 ```
 
-## Add, bump, or roll back a package
+## Review a MangoHud revision
 
-1. **Add or update a pin** (from the repo root):
-   ```sh
-   tack rm <name>   # only when replacing an existing pin
-   tack add --fetch [--submodules] <name> 'git+https://github.com/<org>/<repo>?rev=<commit-sha>'
-   ```
-2. **Add a recipe** in [`nix/tack-pins.nix`](../nix/tack-pins.nix) (only needed the first time for a new package):
-   ```nix
-   recipes = prev: {
-     <name> = pin: prev.<name>.overrideAttrs (_: {
-       version = versionFor "<name>" pin;
-       src = (builtins.fetchTree pin).outPath;
-     });
-   };
-   ```
-3. **Verify:**
-   ```sh
-   nix build --no-link .#checks.x86_64-linux.tack-pins
-   ```
-4. **Roll back** if an upstream update breaks:
-   ```sh
-   tack undo
-   ```
+Prepare the candidate in a separate Tack checkout. Keep both generated files together in its `.tack` directory. Run these commands in the Strata development shell. Preview reads both pairs without fetching or writing files.
+
+```sh
+python3 scripts/tack-pins.py preview /path/to/candidate/.tack
+python3 scripts/tack-pins.py test /path/to/candidate/.tack
+python3 scripts/tack-pins.py apply /path/to/candidate/.tack --reviewed TOKEN
+```
+
+Replace TOKEN with the preview token. Apply builds MangoHud from an isolated copy with the repository’s pinned nixpkgs, then checks both pairs again. A failed build leaves the current pins untouched. The two files are replaced individually, so avoid running a rebuild during publication. If interrupted, run `python3 scripts/tack-pins.py recover` to restore the previous pair from `.tack/previous.bak`. Recovery refuses unrelated edits. Rebuild the opted-in system separately to activate a change.
 
 ## Currently pinned
 - `mangohud` (`0.8.4`, submodules enabled)
