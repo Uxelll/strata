@@ -71,8 +71,10 @@ in
     };
 
     programs.kde-pim.enable = lib.mkIf (plasma && cfg.edition == "origin") false;
+    services.speechd.enable = lib.mkIf (cfg.edition == "origin") (lib.mkForce false);
     environment.plasma6.excludePackages = with pkgs.kdePackages; lib.optionals plasma ([
       plasma-browser-integration
+      plasma-workspace-wallpapers
       konsole
       oxygen
       elisa

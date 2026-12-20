@@ -27,8 +27,13 @@ in
   environment.etc."strata/install-media".text =
     if offlineSeed == null then "network" else "seeded";
   imports = [
-    "${nixpkgs}/nixos/modules/installer/cd-dvd/installation-cd-graphical-base.nix"
+    "${nixpkgs}/nixos/modules/installer/cd-dvd/installation-cd-minimal.nix"
   ];
+
+  # Align the live ISO kernel with strata-origin so SquashFS stores one kernel/module tree.
+  boot.kernelPackages = lib.mkDefault pkgs.linuxPackages_latest;
+  hardware.graphics.enable = lib.mkDefault true;
+  services.speechd.enable = lib.mkForce false;
 
   services.desktopManager.plasma6.enable = lib.mkIf (!minimalGui) true;
   services.displayManager = lib.mkIf (!minimalGui) {
