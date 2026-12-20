@@ -1103,5 +1103,27 @@ mod tests {
             "indexed attribute filtering took {}ms (expected <100ms)",
             elapsed_ms
         );
+
+        // Edge cases for zero-allocation ASCII case-insensitive matching
+        let mut edge_index = vec![
+            "kdePackages.okular".into(),
+            "okular-extra".into(),
+            "a".into(),
+            "café-pkg".into(),
+            "RipGrep".into(),
+        ];
+        assert_eq!(filter_and_rank_attr_index(&edge_index, "RIPGREP", 10), vec!["RipGrep"]);
+        assert_eq!(
+            filter_and_rank_attr_index(&edge_index, "OKULAR", 10),
+            vec!["kdePackages.okular", "okular-extra"]
+        );
+        assert_eq!(
+            filter_and_rank_attr_index(&edge_index, "kde okular", 10),
+            vec!["kdePackages.okular"]
+        );
+        assert!(filter_and_rank_attr_index(&edge_index, "   ", 10).is_empty());
+        assert!(filter_and_rank_attr_index(&edge_index, "needle-much-longer-than-a", 10).is_empty());
+        edge_index.push("café-tool".into());
+        assert_eq!(filter_and_rank_attr_index(&edge_index, "cafe", 10).len(), 0);
     }
 }

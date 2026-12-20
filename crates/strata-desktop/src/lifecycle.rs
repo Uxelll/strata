@@ -1448,6 +1448,53 @@ pub fn check_flake_inputs(cfg: &AppConfig) -> Result<Vec<FlakeInputStatus>, Stri
     Ok(inputs)
 }
 
+/// Refreshes `flake.lock` inputs (e.g. `nixpkgs` on `nixos-unstable`) inside `cfg.flake_dir`.
+pub fn update_flake_inputs(
+    cfg: &AppConfig,
+    on_progress: &mut dyn FnMut(ProgressEvent),
+) -> Result<String, String> {
+    let flake_dir = &cfg.flake_dir.value;
+    if !flake_dir.join("flake.nix").exists() {
+        return Err(format!(
+            "No flake.nix found in {} — cannot update Nix package versions.",
+            flake_dir.display()
+        ));
+    }
+    if cfg.dry_run.value {
+        on_progress(ProgressEvent {
+            percent: 100,
+            phase: "Simulation Complete".into(),
+            detail: format!("Would run `nix flake update` in {}", flake_dir.display()),
+            log_line: None,
+        });
+        return Ok(format!(
+            "[Simulation Mode] Would refresh flake.lock in {}.",
+            flake_dir.display()
+        ));
+    }
+    let mut cmd = Command::new("nix");
+    cmd.args([
+        "--extra-experimental-features",
+        "nix-command flakes",
+        "flake",
+        "update",
+        "--flake",
+    ])
+    .arg(flake_dir);
+    run_streaming_command(
+        &mut cmd,
+        "Updating Nix package lockfile",
+        10,
+        95,
+        on_progress,
+    )
+    .map_err(|(err, _)| err)?;
+    Ok(format!(
+        "Updated flake.lock in {}. Run Review & Apply to rebuild with newer package versions.",
+        flake_dir.display()
+    ))
+}
+
 pub fn parse_generation_nixos_label(store_path: &str) -> String {
     let base = Path::new(store_path)
         .file_name()
@@ -2010,6 +2057,30 @@ mod tests {
         assert_eq!(after_clear.source, DiffSource::BackupFallback);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_json_semantically_eq_edge_cases() {
+        let a = JsonValue::parse(r#"{"a":1,"b":{"x":2,"y":3.0}}"#).unwrap();
+        let b = JsonValue::parse(r#"{"b":{"y":3.0000000001,"x":2},"a":1}"#).unwrap();
+        assert!(json_semantically_eq(&a, &b));
+
+        let diff_len = JsonValue::parse(r#"{"a":1}"#).unwrap();
+        let diff_key = JsonValue::parse(r#"{"a":1,"c":2}"#).unwrap();
+        assert!(!json_semantically_eq(&diff_len, &diff_key));
+
+        let same_len_diff_key = JsonValue::parse(r#"{"b":1}"#).unwrap();
+        assert!(!json_semantically_eq(&diff_len, &same_len_diff_key));
+
+        let arr1 = JsonValue::parse(r#"[1,2]"#).unwrap();
+        let arr2 = JsonValue::parse(r#"[2,1]"#).unwrap();
+        assert!(!json_semantically_eq(&arr1, &arr2));
+
+        let num = JsonValue::parse(r#"1.0"#).unwrap();
+        let far_num = JsonValue::parse(r#"1.01"#).unwrap();
+        let str_num = JsonValue::parse(r#""1""#).unwrap();
+        assert!(!json_semantically_eq(&num, &far_num));
+        assert!(!json_semantically_eq(&num, &str_num));
     }
 
     #[test]

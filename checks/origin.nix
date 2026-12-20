@@ -80,6 +80,7 @@ let
     (!(builtins.elem "/var/lib/flatpak" (mountWants originDesktopCfg)))
     (originDesktopCfg.strata.features.flatpak == false)
     (originDesktopCfg.services.flatpak.enable == false)
+    (!(originDesktopCfg.systemd.services ? strata-flatpak-flathub))
     (originDesktopCfg.strata.desktop.kdeConnect == false)
     (!originDesktopCfg.programs.kde-pim.enable)
     (lib.intersectLists [
@@ -123,6 +124,7 @@ let
     (originOverrideCfg.services.chrony.enableNTS == true)
     (originOverrideCfg.strata.features.flatpak == true)
     (originOverrideCfg.services.flatpak.enable == true)
+    (originOverrideCfg.systemd.services ? strata-flatpak-flathub)
 
     # 7. Headless Origin server purity (no GUI or browser policies)
     (originServerCfg.strata.desktop.enable == false)

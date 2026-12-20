@@ -7,7 +7,7 @@ use super::design_system::{
 use super::state::{ConfirmAction, PathTarget};
 use super::software::{FEATURED, PICKS};
 use super::StrataApp;
-use crate::lifecycle::check_flake_inputs;
+use crate::lifecycle::{check_flake_inputs, update_flake_inputs};
 use crate::packages::{
     builtin_package_group, compute_package_sync_for_config, redundant_builtin_packages,
     PackageSyncReport, PackageSyncState, PackageVerifyInfo, VerifyStatus,
@@ -1206,13 +1206,27 @@ impl StrataApp {
                     "distrobox-export --app <name>",
                     cx,
                 ),
-                copy_row(
-                    "src-copy-update",
-                    "Update Nix package versions",
-                    "Refresh nixpkgs (nixos-unstable) lockfile",
-                    "nix flake update",
-                    cx,
-                ),
+                row(&t)
+                    .child(row_text(
+                        "Update Nix package versions",
+                        "Refresh nixpkgs (nixos-unstable) lockfile in one click",
+                        &t,
+                    ))
+                    .child(btn_click(
+                        "src-update-flake",
+                        "Update Nix",
+                        BtnVariant::Suggested,
+                        self.worker_busy,
+                        &t,
+                        cx.listener(|this, _, _, cx| {
+                            let cfg = this.cfg.clone();
+                            this.run_with_progress(
+                                "Updating Nix packages",
+                                move |on_progress| update_flake_inputs(&cfg, on_progress),
+                                cx,
+                            );
+                        }),
+                    )),
             ],
         );
 
