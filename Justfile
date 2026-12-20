@@ -74,3 +74,24 @@ vm-resume:
 # Always install onto a blank disk and cold boot twice.
 vm-install:
     python3 tests/install-vm.py --gnome install
+
+# Preview installer edits incrementally, with host disks and services hidden
+installer:
+    bash scripts/preview-installer.sh
+
+# Boot the existing ISO in UEFI with a disposable installation target
+vm-iso output="result":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    images=({{quote(output)}}/iso/*.iso)
+    [[ ${#images[@]} == 1 && -f ${images[0]} ]] || { echo "Build .#origin-iso or run just iso-lite first" >&2; exit 1; }
+    temp=$(mktemp -d)
+    trap 'rm -rf -- "$temp"' EXIT
+    firmware="$(dirname "$(realpath "$(command -v qemu-system-x86_64)")")/../share/qemu"
+    cp "$firmware/edk2-i386-vars.fd" "$temp/vars.fd"
+    chmod u+w "$temp/vars.fd"
+    qemu-img create -f qcow2 "$temp/target" 40G
+    qemu-system-x86_64 -machine q35,accel=kvm:tcg -m 6G -smp 4 -vga virtio -device usb-ehci -device usb-tablet \
+      -drive if=pflash,format=raw,readonly=on,file="$firmware/edk2-x86_64-code.fd" \
+      -drive if=pflash,format=raw,file="$temp/vars.fd" \
+      -drive if=virtio,format=qcow2,file="$temp/target" -cdrom "${images[0]}" -boot once=d

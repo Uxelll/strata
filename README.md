@@ -103,6 +103,28 @@ Existing user profiles remain on disk and can be managed with `nix profile`. Upd
 
 ## Quick Start
 
+### Developing the installer without a USB
+
+From a local Wayland or X11 session, enter the development shell once.
+
+```bash
+nix develop
+just installer
+```
+
+Edit the Rust code, close the window with **Ctrl+Q**, then rerun `just installer`.
+The first run compiles the desktop with Cargo using the pinned Nix sources.
+Subsequent runs reuse `target/`. The preview starts in simulation with a
+synthetic 64 GiB drive and a temporary home. Host disks, network and privilege
+services stay unavailable even if you exit simulation. Use dummy data.
+
+For boot and packaging changes, run `nix build .#origin-iso` once, then
+`just vm-iso` to boot `result/iso/*.iso` in a UEFI VM. For a different Nix
+output link use `just vm-iso result-iso`. Each launch uses 6 GiB RAM and a
+fresh 40 GiB sparse disk that is discarded when QEMU exits. Reopening the VM
+reuses the image. Rebuild to include source changes. Use `just test-ui` for
+automated window checks on a virtual display.
+
 ### 1. Installing StrataOS
 
 **Fast path: prepare an Origin USB once.** On an x86-64 Linux build machine,
