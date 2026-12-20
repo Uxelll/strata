@@ -3,9 +3,11 @@
 
 let
   strataPkgs = import ../nix/packages.nix { inherit pkgs diskoPkg; };
-  strataDesktopTested = strataPkgs.strata-desktop.overrideAttrs (_: {
+  strataDesktopTested = strataPkgs.strata-desktop.overrideAttrs (prev: {
     doCheck = true;
+    nativeCheckInputs = (prev.nativeCheckInputs or [ ]) ++ [ pkgs.direnv ];
     STRATA_TEST_FLATPAK = "${pkgs.flatpak}/bin/flatpak";
+    STRATA_TEST_DIRENV = "${pkgs.direnv}/bin/direnv";
   });
   strataPrivHelperTested = strataPkgs.strata-priv-helper.overrideAttrs (_: {
     doCheck = true;

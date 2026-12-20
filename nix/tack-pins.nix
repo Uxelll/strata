@@ -50,22 +50,24 @@ let
 
   # Per-package override recipes. Only packages present in `.tack/pins.lock.json`
   # are overridden; every other package continues coming untouched from nixpkgs.
-  recipes = prev: {
+  recipes = prev: fetcher: {
     mangohud = pin:
       (prev.mangohud.override { lowerBitnessSupport = false; }).overrideAttrs (_: {
         version = versionFor "mangohud" pin;
-        src = (builtins.fetchTree pin).outPath;
+        src = (fetcher pin).outPath;
       });
   };
 
-  overlay = _final: prev:
+  mkOverlay = { pins, fetcher ? builtins.fetchTree }: _final: prev:
     let
-      rs = recipes prev;
-      applicable = lib.filterAttrs (name: _: rs ? ${name}) validatedPins;
+      rs = recipes prev fetcher;
+      applicable = lib.filterAttrs (name: _: rs ? ${name}) pins;
     in
     builtins.mapAttrs (name: pin: rs.${name} pin) applicable;
+
+  overlay = mkOverlay { pins = validatedPins; };
 in
 {
-  inherit overlay validatedPins specs versionFor;
+  inherit overlay mkOverlay validatedPins specs versionFor;
   pinNames = builtins.attrNames validatedPins;
 }

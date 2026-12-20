@@ -122,14 +122,13 @@ impl StrataApp {
                 segment("pkg-tab-devenv", "Dev Envs", self.packages.tab == 3, &t).on_click(
                     cx.listener(|this, _, _, cx| {
                         this.packages.tab = 3;
-                        if this.packages.devenv_projects.is_none() {
-                            this.packages.devenv_projects = Some(
-                                default_projects_dir()
-                                    .map(|d| scan_projects_dir(&d))
-                                    .unwrap_or_default(),
-                            );
+                        if this.packages.devenv_projects.is_none()
+                            && !this.packages.devenv_loading
+                        {
+                            this.trigger_async_devenv_scan(cx);
+                        } else {
+                            cx.notify();
                         }
-                        cx.notify();
                     }),
                 ),
             );
@@ -1095,11 +1094,16 @@ impl StrataApp {
             .get_path(&["features", "containers"])
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
-        let preset = doc
-            .get_path(&["persistence", "preset"])
-            .and_then(|v| v.as_str())
-            .unwrap_or(if is_origin { "minimal" } else { "workstation" });
-        let user_scope = preset == "minimal";
+        let flatpak_decision = crate::packages::flatpak_install_scope(&self.cfg, &doc);
+        let scope_note = match &flatpak_decision {
+            Ok(scope) if scope.is_user() => {
+                "Installs per-user so apps persist on the active minimal layout.".to_string()
+            }
+            Ok(_) => "Install sandboxed GUI apps for all users without rebuilding.".to_string(),
+            Err(e) => e.clone(),
+        };
+        let flatpak_blocked = flatpak_decision.is_err();
+        let doc_for_click = doc.clone();
 
         let fp_input = self.packages.flatpak_input.clone();
 
@@ -1112,7 +1116,7 @@ impl StrataApp {
                         "src-flatpak-install",
                         "Install",
                         BtnVariant::Suggested,
-                        self.worker_busy,
+                        self.worker_busy || flatpak_blocked,
                         &t,
                         cx.listener(move |this, _, _, cx| {
                             let app_id = fp_input.read(cx).text().trim().to_string();
@@ -1120,14 +1124,27 @@ impl StrataApp {
                                 this.set_status(false, "Enter a reverse-DNS app ID", cx);
                                 return;
                             }
-                            let scope = if user_scope { "this user" } else { "all users" };
-                            this.review_software(
-                                format!("Install {app_id} immediately for {scope}."),
-                                "Register Flathub if missing. The Nix manifest stays unchanged.",
-                                "Install",
-                                ConfirmAction::Flatpak(app_id, user_scope, Box::new(doc.clone())),
-                                cx,
-                            );
+                            match crate::packages::flatpak_install_scope(
+                                &this.cfg,
+                                &doc_for_click,
+                            ) {
+                                Ok(scope) => {
+                                    let user_scope = scope.is_user();
+                                    let label = scope.label();
+                                    this.review_software(
+                                        format!("Install {app_id} immediately for {label}."),
+                                        "Register Flathub if missing. The Nix manifest stays unchanged.",
+                                        "Install",
+                                        ConfirmAction::Flatpak(
+                                            app_id,
+                                            user_scope,
+                                            Box::new(doc_for_click.clone()),
+                                        ),
+                                        cx,
+                                    );
+                                }
+                                Err(e) => this.set_status(false, e, cx),
+                            }
                         }),
                     ))
             } else {
@@ -1186,11 +1203,7 @@ impl StrataApp {
                     .flex_col()
                     .child(section_title(
                         "Flathub",
-                        Some(if user_scope {
-                            "Installs per-user so apps persist on Origin's minimal layout."
-                        } else {
-                            "Install sandboxed GUI apps without rebuilding."
-                        }),
+                        Some(scope_note.as_str()),
                         None,
                         &t,
                     ))
@@ -1230,28 +1243,58 @@ impl StrataApp {
         sections.into_any_element()
     }
 
+    pub(super) fn trigger_async_devenv_scan(&mut self, cx: &mut Context<Self>) {
+        self.packages.devenv_scan_seq = self.packages.devenv_scan_seq.wrapping_add(1);
+        let seq = self.packages.devenv_scan_seq;
+        self.packages.devenv_loading = true;
+        cx.notify();
+        self.run_bg(
+            move || {
+                default_projects_dir()
+                    .map(|d| scan_projects_dir(&d))
+                    .unwrap_or_default()
+            },
+            move |this, projects, cx| {
+                if this.packages.devenv_scan_seq != seq {
+                    return;
+                }
+                this.packages.devenv_loading = false;
+                this.packages.devenv_projects = Some(projects);
+                cx.notify();
+            },
+            cx,
+        );
+    }
+
     fn render_packages_devenv(&self, cx: &mut Context<Self>) -> AnyElement {
         let t = self.tokens;
         let projects = self.packages.devenv_projects.as_deref().unwrap_or(&[]);
+        let loading = self.packages.devenv_loading;
 
         let refresh_btn = btn_click(
             "devenv-refresh",
             "Rescan",
             BtnVariant::Flat,
-            false,
+            loading,
             &t,
             cx.listener(|this, _, _, cx| {
-                this.packages.devenv_projects = Some(
-                    default_projects_dir()
-                        .map(|d| scan_projects_dir(&d))
-                        .unwrap_or_default(),
-                );
-                cx.notify();
+                this.trigger_async_devenv_scan(cx);
             }),
         )
         .into_any_element();
 
-        let content = if projects.is_empty() {
+        let content = if projects.is_empty() && loading {
+            rows_card(
+                &t,
+                vec![row(&t)
+                    .child(icon("terminal", 16.0, t.fg_muted))
+                    .child(row_text(
+                        "Scanning projects…",
+                        "Looking for language markers under ~/Projects.",
+                        &t,
+                    ))],
+            )
+        } else if projects.is_empty() {
             rows_card(
                 &t,
                 vec![row(&t)
@@ -1284,22 +1327,34 @@ impl StrataApp {
                         false,
                         &t,
                         cx.listener(move |this, _, _, cx| {
-                            if crate::devenv::detect_stack(&proj_path) != proj_stack {
-                                this.set_status(false, "Project changed. Rescan before setup.", cx);
-                                return;
-                            }
-                            match ProjectPlan::inspect(&proj_path, proj_stack) {
-                                Ok(plan) => this.open_confirm(
-                                    "Review project files",
-                                    "Only this project changes. Review .envrc before running direnv allow.",
-                                    Some(plan.preview()),
-                                    if this.cfg.dry_run.value { "Simulate" } else { "Create files" },
-                                    false,
-                                    ConfirmAction::Project(plan),
-                                    cx,
-                                ),
-                                Err(e) => this.set_status(false, e, cx),
-                            }
+                            let path = proj_path.clone();
+                            this.run_bg(
+                                move || {
+                                    if crate::devenv::detect_stack(&path) != proj_stack {
+                                        return Err(
+                                            "Project changed. Rescan before setup.".to_string()
+                                        );
+                                    }
+                                    ProjectPlan::inspect(&path, proj_stack)
+                                },
+                                move |this, res, cx| match res {
+                                    Ok(plan) => this.open_confirm(
+                                        "Review project files",
+                                        "Only this project changes. Review .envrc before running direnv allow.",
+                                        Some(plan.preview()),
+                                        if this.cfg.dry_run.value {
+                                            "Simulate"
+                                        } else {
+                                            "Create files"
+                                        },
+                                        false,
+                                        ConfirmAction::Project(plan),
+                                        cx,
+                                    ),
+                                    Err(e) => this.set_status(false, e, cx),
+                                },
+                                cx,
+                            );
                         }),
                     )
                     .into_any_element()

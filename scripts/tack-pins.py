@@ -1,11 +1,13 @@
 """Review and build a candidate MangoHud pin before replacing the local pair."""
 import argparse
+import ctypes
 import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import tempfile
 import tomllib
@@ -22,47 +24,182 @@ def read(directory):
     return [(directory / name).read_text() for name in FILES]
 
 
+def validation_pair(pair, label="pin pair"):
+    if not isinstance(pair, list) or len(pair) != len(FILES):
+        raise ValueError(f"{label} must contain exactly {len(FILES)} file contents")
+    if not all(isinstance(item, str) for item in pair):
+        raise ValueError(f"{label} contents must be strings")
+    return pair
+
+
 def revision(pair):
-    specs = tomllib.loads(pair[0])["inputs"]
-    pins = json.loads(pair[1])
+    validation_pair(pair)
+    try:
+        specs = tomllib.loads(pair[0])["inputs"]
+        pins = json.loads(pair[1])
+    except (KeyError, TypeError, tomllib.TOMLDecodeError, json.JSONDecodeError) as error:
+        raise ValueError(f"Invalid pin file contents: {error}") from error
+    if not isinstance(specs, dict) or not isinstance(pins, dict):
+        raise ValueError("Pin declarations must be JSON/TOML objects")
     if set(specs) != {"mangohud"} or set(pins) != set(specs):
         raise ValueError("Only the reviewed MangoHud recipe is supported")
     pin, spec = pins["mangohud"], specs["mangohud"]
-    rev = pin["rev"]
+    if not isinstance(pin, dict) or not isinstance(spec, dict):
+        raise ValueError("Pin declarations must be objects")
+    rev = pin.get("rev")
     url = "https://github.com/flightlessmango/MangoHud"
-    if not (re.fullmatch("[0-9a-f]{40}", rev) and pin["type"] == "git"
-            and pin["url"] == url and spec["url"] == f"git+{url}?rev={rev}"
-            and spec["type"] == "fetch" and pin["submodules"] is True
-            and spec["submodules"] is True and pin["narHash"].startswith("sha256-")):
+    if not (isinstance(rev, str) and re.fullmatch("[0-9a-f]{40}", rev)
+            and pin.get("type") == "git"
+            and pin.get("url") == url and spec.get("url") == f"git+{url}?rev={rev}"
+            and spec.get("type") == "fetch" and pin.get("submodules") is True
+            and spec.get("submodules") is True
+            and isinstance(pin.get("narHash"), str)
+            and pin["narHash"].startswith("sha256-")):
         raise ValueError("Invalid source or mismatched spec and lock")
     return rev
 
 
-def replace(path, text):
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False, mode="w") as tmp:
+def validate_backup_payload(data):
+    if not isinstance(data, list) or len(data) != 2:
+        raise ValueError("Backup must contain exactly previous and attempted pairs")
+    old, attempted = data
+    validation_pair(old, "previous pair")
+    validation_pair(attempted, "attempted pair")
+    revision(old)
+    revision(attempted)
+    return old, attempted
+
+
+def fsync_dir(path):
+    fd = os.open(path, os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def stage_text(directory, text):
+    with tempfile.NamedTemporaryFile(dir=directory, delete=False, mode="w") as tmp:
         tmp.write(text)
         tmp.flush()
         os.fsync(tmp.fileno())
-    os.replace(tmp.name, path)
+        return Path(tmp.name)
+
+
+def replace(path, text):
+    tmp = stage_text(path.parent, text)
+    os.replace(tmp, path)
+    fsync_dir(path.parent)
+
+
+def conflict_path(path, suffix, nonce):
+    candidate = path.with_name(f"{path.name}.conflict-{nonce}-{suffix}")
+    counter = 0
+    while candidate.exists() or candidate.is_symlink():
+        counter += 1
+        candidate = path.with_name(f"{path.name}.conflict-{nonce}-{counter}-{suffix}")
+    return candidate
+
+
+def preserve_conflict(path, content, suffix, nonce):
+    destination = conflict_path(path, suffix, nonce)
+    tmp = stage_text(path.parent, content)
+    try:
+        os.link(tmp, destination)
+    finally:
+        try:
+            os.unlink(tmp)
+        except FileNotFoundError:
+            pass
+    fsync_dir(path.parent)
+    return destination
+
+
+def exchange(path, staged):
+    at_fdcwd, rename_exchange = -100, 2
+    renameat2 = ctypes.CDLL(None, use_errno=True).renameat2
+    renameat2.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int,
+                          ctypes.c_char_p, ctypes.c_uint]
+    if renameat2(at_fdcwd, os.fsencode(path), at_fdcwd, os.fsencode(staged), rename_exchange):
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error), path)
 
 
 def publish(before, after):
-    for name, old, new in zip(FILES, before, after):
-        path = LIVE / name
-        if path.is_symlink() or path.read_text() != old:
-            raise ValueError(f"{name} changed. Inspect before recovery")
-        replace(path, new)
-    if read(LIVE) != after:
-        raise ValueError("Verification failed. Inspect previous.bak")
+    validation_pair(before, "current pair")
+    validation_pair(after, "replacement pair")
+    current = read(LIVE)
+    if len(current) != len(FILES) or len(current) != len(before):
+        raise ValueError("Local edits detected. Recovery stopped")
+    if current != before:
+        for name, old, new in zip(FILES, before, after, strict=True):
+            path = LIVE / name
+            if path.read_text() != old:
+                preserve_conflict(path, new, "proposed", os.getpid())
+        raise ValueError("Local edits detected. Recovery stopped")
+    nonce = f"{os.getpid()}-{hashlib.sha256(json.dumps([before, after]).encode()).hexdigest()[:12]}"
+    staged = []
+    published = []
+    try:
+        for name, text in zip(FILES, after, strict=True):
+            staged.append((name, stage_text(LIVE, text)))
+        for (name, tmp), old, new in zip(staged, before, after, strict=True):
+            path = LIVE / name
+            if path.is_symlink():
+                raise ValueError(f"Refusing symlinked pins: {name}")
+            exchange(path, tmp)
+            published.append((path, old, new, tmp))
+            fsync_dir(LIVE)
+            if tmp.is_symlink() or tmp.read_text() != old:
+                preserve_conflict(path, new, "proposed", nonce)
+                raise ValueError(
+                    f"{name} changed during publication. Conflicting versions preserved for manual recovery"
+                )
+        if read(LIVE) != after:
+            raise ValueError("Verification failed. Inspect preserved conflicts")
+        for path, old, new, held_path in published:
+            if held_path.exists() and held_path.read_text() != old:
+                preserve_conflict(path, held_path.read_text(), "concurrent", nonce)
+                preserve_conflict(path, new, "proposed", nonce)
+                raise ValueError(
+                    f"{path.name} was modified through an open descriptor during publication. Conflicting versions preserved for manual recovery"
+                )
+    except Exception:
+        for path, old, new, held_path in reversed(published):
+            if not path.is_symlink() and path.read_text() == new:
+                exchange(path, held_path)
+            if held_path.is_symlink() or held_path.read_text() not in (old, new):
+                held_path.rename(conflict_path(path, "concurrent", nonce))
+            fsync_dir(LIVE)
+        for _, tmp in staged:
+            tmp.unlink(missing_ok=True)
+        raise
+    for _, tmp in staged:
+        tmp.unlink()
+    fsync_dir(LIVE)
 
 
 def recover():
     if BACKUP.is_symlink():
         raise ValueError("Refusing symlinked backup")
-    old, attempted = json.loads(BACKUP.read_text())
+    try:
+        backup_stat = os.lstat(BACKUP)
+    except FileNotFoundError as error:
+        raise ValueError("No backup available for recovery") from error
+    if not stat.S_ISREG(backup_stat.st_mode):
+        raise ValueError("Refusing non-regular backup")
+    try:
+        data = json.loads(BACKUP.read_text())
+    except json.JSONDecodeError as error:
+        raise ValueError(f"Malformed backup JSON: {error}") from error
+    old, attempted = validate_backup_payload(data)
     current = read(LIVE)
-    revision(old)
-    if any(c not in (a, b) for c, a, b in zip(current, old, attempted)):
+    if (len(current) != len(FILES) or len(old) != len(FILES)
+            or len(attempted) != len(FILES)):
+        raise ValueError("Local edits detected. Recovery stopped")
+    if len(current) != len(old) or len(old) != len(attempted):
+        raise ValueError("Local edits detected. Recovery stopped")
+    if any(c not in (a, b) for c, a, b in zip(current, old, attempted, strict=True)):
         raise ValueError("Local edits detected. Recovery stopped")
     publish(current, old)
     print("Restored", revision(old))
@@ -117,8 +254,13 @@ def main():
     replace(BACKUP, json.dumps([old, new]))
     try:
         publish(old, new)
-    except Exception:
-        recover()
+    except Exception as error:
+        try:
+            recover()
+        except Exception as recovery:
+            raise ValueError(
+                f"{error}; automatic recovery stopped: {recovery}"
+            ) from error
         raise
     print("Verified", revision(read(LIVE)))
 

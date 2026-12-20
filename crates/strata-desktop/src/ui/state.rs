@@ -274,6 +274,8 @@ pub struct PackagesState {
     pub(super) last_search_hits: Vec<super::software::StoreApp>,
     pub last_search_error: Option<String>,
     pub devenv_projects: Option<Vec<crate::devenv::ProjectEntry>>,
+    pub devenv_loading: bool,
+    pub devenv_scan_seq: u64,
 }
 
 pub struct PersistenceState {
@@ -431,6 +433,7 @@ pub struct InstallerState {
     pub gpus_cache: Vec<String>,
     pub prime_cache: Option<JsonValue>,
     pub preseed_imported: bool,
+    pub selected_disk: Option<crate::installer::DiskIdentity>,
     pub mounts_cache: String,
 }
 

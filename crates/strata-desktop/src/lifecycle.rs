@@ -6,8 +6,8 @@ use crate::contract::reserved_usernames;
 use crate::installer::hash_password;
 use crate::json::JsonValue;
 use crate::lock::{
-    format_unix_timestamp_utc, is_permission_denied, is_root, priv_helper_command,
-    privileged_command, run_priv_op, sha256_hex, write_private_file_atomic,
+    format_unix_timestamp_utc, is_permission_denied, is_root, is_writable_path,
+    priv_helper_command, privileged_command, run_priv_op, sha256_hex, write_private_file_atomic,
     write_secret_file_direct, FileLock, FwupdRefreshSwitchGuard,
 };
 use crate::schema::{is_valid_username, normalize_to_v2, validate_manifest};
@@ -15,8 +15,9 @@ use crate::snapshot::list_snapshots;
 use crate::state::{default_manifest_template, get_edition, load_manifest};
 use crate::VERSION;
 use std::env;
-use std::fs;
-use std::io::{BufRead, BufReader};
+use std::fs::{self, OpenOptions};
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -1451,31 +1452,314 @@ pub fn check_flake_inputs(cfg: &AppConfig) -> Result<Vec<FlakeInputStatus>, Stri
     Ok(inputs)
 }
 
-/// Refreshes `flake.lock` inputs (e.g. `nixpkgs` on `nixos-unstable`) inside `cfg.flake_dir`.
+struct TempDirGuard {
+    path: PathBuf,
+}
+
+impl TempDirGuard {
+    fn create(path: PathBuf) -> Result<Self, String> {
+        fs::create_dir(&path).map_err(|e| format!("failed to create {}: {}", path.display(), e))?;
+        let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o700));
+        Ok(Self { path })
+    }
+}
+
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
+fn validate_flake_update_dir(cfg: &AppConfig) -> Result<PathBuf, String> {
+    let raw = &cfg.flake_dir.value;
+    if matches!(
+        raw.to_str(),
+        Some("/persist/etc/nixos" | "/etc/nixos" | "/etc/strata/flake")
+    ) {
+        return Err(format!(
+            "Refusing to update flake.lock in installed system configuration '{}'. Lockfile updates are restricted to writable development checkouts; do not make the system flake user-writable.",
+            raw.display()
+        ));
+    }
+    let canon = fs::canonicalize(raw)
+        .map_err(|e| format!("No flake directory found at {}: {}", raw.display(), e))?;
+    let meta = fs::metadata(&canon)
+        .map_err(|e| format!("Cannot inspect flake directory {}: {}", canon.display(), e))?;
+    if !meta.is_dir() {
+        return Err(format!(
+            "Flake path {} is not a directory.",
+            canon.display()
+        ));
+    }
+    if is_canonical_flake_dir(&canon) || canon.starts_with("/etc/strata") {
+        return Err(format!(
+            "Refusing to update flake.lock in installed system configuration '{}'. Lockfile updates are restricted to writable development checkouts.",
+            canon.display()
+        ));
+    }
+    if !is_writable_path(&canon) || (meta.permissions().mode() & 0o222) == 0 {
+        return Err(format!(
+            "Flake checkout {} is not writable by this user. Lockfile updates require a writable development checkout.",
+            canon.display()
+        ));
+    }
+    let flake_nix = canon.join("flake.nix");
+    let flake_meta = fs::symlink_metadata(&flake_nix)
+        .map_err(|_| format!("No flake.nix found in {}.", canon.display()))?;
+    if flake_meta.file_type().is_symlink() || !flake_meta.is_file() {
+        return Err(format!(
+            "Refusing non-regular flake.nix at {}.",
+            flake_nix.display()
+        ));
+    }
+    let lock_path = canon.join("flake.lock");
+    match fs::symlink_metadata(&lock_path) {
+        Ok(m) if m.file_type().is_symlink() || !m.is_file() => {
+            return Err(format!(
+                "Refusing non-regular flake.lock at {}.",
+                lock_path.display()
+            ));
+        }
+        Ok(m) => {
+            if !is_writable_path(&lock_path) || (m.permissions().mode() & 0o222) == 0 {
+                return Err(format!(
+                    "flake.lock at {} is not writable by this user. Updating is restricted to writable development checkouts.",
+                    lock_path.display()
+                ));
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => {
+            return Err(format!("Cannot inspect {}: {}", lock_path.display(), e));
+        }
+    }
+    Ok(canon)
+}
+
+fn validate_flake_lock_candidate(doc: &JsonValue) -> Result<(), String> {
+    let nodes = doc
+        .get("nodes")
+        .and_then(JsonValue::as_object)
+        .ok_or_else(|| "flake.lock is missing a nodes object".to_string())?;
+    if nodes.is_empty() || nodes.iter().all(|(name, _)| name == "root") {
+        return Err("flake.lock has no input nodes".into());
+    }
+    let root = doc
+        .get_path(&["nodes", "root"])
+        .ok_or_else(|| "flake.lock is missing nodes.root".to_string())?;
+    if let Some(inputs) = root.get("inputs").and_then(JsonValue::as_object) {
+        for (name, target) in inputs {
+            let first = match target {
+                JsonValue::String(s) => Some(s.as_str()),
+                JsonValue::Array(a) => a.first().and_then(JsonValue::as_str),
+                _ => None,
+            };
+            let Some(first) = first else {
+                return Err(format!(
+                    "flake.lock root input '{}' has no target node",
+                    name
+                ));
+            };
+            if first == "root" || !nodes.iter().any(|(k, _)| k == first) {
+                return Err(format!(
+                    "flake.lock root input '{}' references missing node '{}'",
+                    name, first
+                ));
+            }
+        }
+    }
+    for (name, node) in nodes {
+        if name == "root" {
+            continue;
+        }
+        let locked = node
+            .get("locked")
+            .and_then(JsonValue::as_object)
+            .ok_or_else(|| format!("flake.lock node '{}' has no locked object", name))?;
+        let relative = node
+            .get_path(&["locked", "type"])
+            .and_then(JsonValue::as_str)
+            == Some("path")
+            && node
+                .get_path(&["locked", "path"])
+                .and_then(JsonValue::as_str)
+                .is_some_and(|p| !p.is_empty() && Path::new(p).is_relative())
+            && node.get("parent").and_then(JsonValue::as_array).is_some();
+        if !relative
+            && !locked
+                .iter()
+                .any(|(k, v)| k == "narHash" && v.as_str().is_some_and(|s| !s.is_empty()))
+        {
+            return Err(format!("flake.lock node '{}' has no locked narHash", name));
+        }
+    }
+    Ok(())
+}
+
+fn lock_input_label(node: &JsonValue) -> String {
+    let locked = node.get("locked");
+    let rev = locked
+        .and_then(|l| l.get("rev"))
+        .and_then(JsonValue::as_str)
+        .map(|s| s.chars().take(12).collect::<String>());
+    if let Some(rev) = rev {
+        return rev;
+    }
+    locked
+        .and_then(|l| l.get("narHash"))
+        .and_then(JsonValue::as_str)
+        .map(|s| s.chars().take(19).collect::<String>())
+        .or_else(|| {
+            locked
+                .and_then(|l| l.get("type"))
+                .and_then(JsonValue::as_str)
+                .map(|s| s.to_string())
+        })
+        .unwrap_or_else(|| "(unknown)".into())
+}
+
+fn describe_lock_input_diff(
+    old: Option<&JsonValue>,
+    new: &JsonValue,
+) -> Result<Vec<String>, String> {
+    let new_nodes = new
+        .get("nodes")
+        .and_then(JsonValue::as_object)
+        .ok_or_else(|| "new flake.lock is missing nodes".to_string())?;
+    let old_nodes = old
+        .and_then(|d| d.get("nodes"))
+        .and_then(JsonValue::as_object);
+    let mut names: Vec<String> = new_nodes
+        .iter()
+        .filter(|(name, _)| name != "root")
+        .map(|(name, _)| name.clone())
+        .collect();
+    if let Some(old_nodes) = old_nodes {
+        for (name, _) in old_nodes {
+            if name != "root" && !names.contains(name) {
+                names.push(name.clone());
+            }
+        }
+    }
+    names.sort();
+    let mut lines = Vec::new();
+    for name in names {
+        let old_node =
+            old_nodes.and_then(|nodes| nodes.iter().find(|(k, _)| k == &name).map(|(_, v)| v));
+        let new_node = new_nodes.iter().find(|(k, _)| k == &name).map(|(_, v)| v);
+        match (old_node, new_node) {
+            (Some(a), Some(b)) if a == b => {}
+            (Some(a), Some(b)) => lines.push(format!(
+                "{}: {} -> {}",
+                name,
+                lock_input_label(a),
+                lock_input_label(b)
+            )),
+            (None, Some(b)) => lines.push(format!("{}: added ({})", name, lock_input_label(b))),
+            (Some(a), None) => lines.push(format!("{}: removed ({})", name, lock_input_label(a))),
+            (None, None) => {}
+        }
+    }
+    Ok(lines)
+}
+
+fn atomic_publish_lockfile(path: &Path, bytes: &[u8], mode: u32) -> Result<(), String> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| format!("{} has no parent directory", path.display()))?;
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp = parent.join(format!(".flake.lock.{}.{}.tmp", std::process::id(), nanos));
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&tmp)
+        .map_err(|e| format!("failed to stage {}: {}", tmp.display(), e))?;
+    let result = file
+        .write_all(bytes)
+        .and_then(|_| file.sync_all())
+        .and_then(|_| file.set_permissions(fs::Permissions::from_mode(mode)))
+        .and_then(|_| fs::rename(&tmp, path));
+    if let Err(e) = result {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("failed to publish {}: {}", path.display(), e));
+    }
+    if let Ok(dir) = fs::File::open(parent) {
+        let _ = dir.sync_all();
+    }
+    Ok(())
+}
+
+/// Refreshes all unlocked flake inputs inside a writable development checkout.
+/// Stages the candidate lockfile, shows the input diff, validates it, and publishes atomically.
 pub fn update_flake_inputs(
     cfg: &AppConfig,
     on_progress: &mut dyn FnMut(ProgressEvent),
 ) -> Result<String, String> {
-    let flake_dir = &cfg.flake_dir.value;
-    if !flake_dir.join("flake.nix").exists() {
-        return Err(format!(
-            "No flake.nix found in {} — cannot update Nix package versions.",
-            flake_dir.display()
-        ));
-    }
+    update_flake_inputs_with_nix(cfg, "nix", on_progress)
+}
+
+fn update_flake_inputs_with_nix(
+    cfg: &AppConfig,
+    nix_bin: &str,
+    on_progress: &mut dyn FnMut(ProgressEvent),
+) -> Result<String, String> {
+    let flake_dir = validate_flake_update_dir(cfg)?;
+    let lock_path = flake_dir.join("flake.lock");
     if cfg.dry_run.value {
         on_progress(ProgressEvent {
             percent: 100,
             phase: "Simulation Complete".into(),
-            detail: format!("Would run `nix flake update` in {}", flake_dir.display()),
+            detail: format!(
+                "Would stage, validate, and atomically replace flake.lock in {}",
+                flake_dir.display()
+            ),
             log_line: None,
         });
         return Ok(format!(
-            "[Simulation Mode] Would refresh flake.lock in {}.",
+            "[Simulation Mode] Would refresh all unlocked flake inputs in {}.",
             flake_dir.display()
         ));
     }
-    let mut cmd = Command::new("nix");
+
+    let _lock = FileLock::acquire(&cfg.lock_file.value, true)?;
+
+    let old_bytes = match fs::read(&lock_path) {
+        Ok(bytes) => Some(bytes),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(format!("failed to read {}: {}", lock_path.display(), e)),
+    };
+    let old_doc = match &old_bytes {
+        Some(bytes) => {
+            let raw = std::str::from_utf8(bytes)
+                .map_err(|_| format!("{} is not valid UTF-8", lock_path.display()))?;
+            let doc = JsonValue::parse(raw)
+                .map_err(|e| format!("existing flake.lock is invalid: {}", e))?;
+            validate_flake_lock_candidate(&doc)?;
+            Some(doc)
+        }
+        None => None,
+    };
+    let old_mode = fs::symlink_metadata(&lock_path)
+        .ok()
+        .map(|m| m.permissions().mode() & 0o777)
+        .unwrap_or(0o644);
+
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let stage_dir = TempDirGuard::create(env::temp_dir().join(format!(
+        "strata-flake-lock-{}-{}",
+        std::process::id(),
+        nonce
+    )))?;
+    let candidate_path = stage_dir.path.join("flake.lock");
+
+    let mut cmd = Command::new(nix_bin);
     cmd.args([
         "--extra-experimental-features",
         "nix-command flakes",
@@ -1483,18 +1767,104 @@ pub fn update_flake_inputs(
         "update",
         "--flake",
     ])
-    .arg(flake_dir);
+    .arg(&flake_dir)
+    .arg("--output-lock-file")
+    .arg(&candidate_path);
     run_streaming_command(
         &mut cmd,
-        "Updating Nix package lockfile",
+        "Staging updated flake.lock candidate",
         10,
-        95,
+        55,
         on_progress,
     )
-    .map_err(|(err, _)| err)?;
+    .map_err(|(err, recent)| {
+        if recent.is_empty() {
+            err
+        } else {
+            format!("{}\n{}", err, recent.join("\n"))
+        }
+    })?;
+
+    let candidate_raw = fs::read_to_string(&candidate_path)
+        .map_err(|e| format!("candidate flake.lock was not produced: {}", e))?;
+    let candidate_doc = JsonValue::parse(&candidate_raw)
+        .map_err(|e| format!("staged flake.lock candidate is invalid JSON: {}", e))?;
+    validate_flake_lock_candidate(&candidate_doc)?;
+    let diff_lines = describe_lock_input_diff(old_doc.as_ref(), &candidate_doc)?;
+    for line in &diff_lines {
+        on_progress(ProgressEvent {
+            percent: 60,
+            phase: "Reviewing flake.lock diff".into(),
+            detail: line.clone(),
+            log_line: Some(format!("flake.lock input diff: {}", line)),
+        });
+    }
+
+    let mut validate_cmd = Command::new(nix_bin);
+    validate_cmd
+        .args([
+            "--extra-experimental-features",
+            "nix-command flakes",
+            "flake",
+            "metadata",
+            "--json",
+            "--no-write-lock-file",
+            "--no-update-lock-file",
+            "--reference-lock-file",
+        ])
+        .arg(&candidate_path)
+        .arg(&flake_dir);
+    run_streaming_command(
+        &mut validate_cmd,
+        "Validating flake.lock candidate",
+        60,
+        85,
+        on_progress,
+    )
+    .map_err(|(err, recent)| {
+        if recent.is_empty() {
+            format!("flake.lock candidate validation failed: {}", err)
+        } else {
+            format!(
+                "flake.lock candidate validation failed: {}\n{}",
+                err,
+                recent.join("\n")
+            )
+        }
+    })?;
+
+    let current_bytes = match fs::read(&lock_path) {
+        Ok(bytes) => Some(bytes),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(format!("failed to re-read {}: {}", lock_path.display(), e)),
+    };
+    if current_bytes != old_bytes {
+        return Err(format!(
+            "{} changed while the candidate was being prepared; retry the update.",
+            lock_path.display()
+        ));
+    }
+    validate_flake_update_dir(cfg)?;
+    atomic_publish_lockfile(&lock_path, candidate_raw.as_bytes(), old_mode)?;
+
+    let diff_summary = if diff_lines.is_empty() {
+        "no input revisions changed".to_string()
+    } else {
+        diff_lines.join("; ")
+    };
+    on_progress(ProgressEvent {
+        percent: 100,
+        phase: "flake.lock Updated".into(),
+        detail: format!("Inputs: {}", diff_summary),
+        log_line: Some(format!(
+            ":: Published flake.lock input changes: {}",
+            diff_summary
+        )),
+    });
     Ok(format!(
-        "Updated flake.lock in {}. Run Review & Apply to rebuild with newer package versions.",
-        flake_dir.display()
+        "Updated all unlocked inputs in {} ({}). Run Review & Apply to rebuild with newer package versions.",
+        lock_path.display(),
+        diff_summary
     ))
 }
 
@@ -2177,5 +2547,213 @@ mod tests {
             json_semantically_eq(&canon_sparse, &canon_act),
             "sparse laptop manifest should match materialized NixOS defaults without drift"
         );
+    }
+
+    fn fixture_lock(rev_a: &str, rev_b: &str) -> String {
+        format!(
+            r#"{{
+              "nodes": {{
+                "root": {{ "inputs": {{ "nixpkgs": "nixpkgs", "disko": "disko" }} }},
+                "nixpkgs": {{ "locked": {{ "type": "github", "rev": "{rev_a}", "narHash": "sha256-a" }} }},
+                "disko": {{ "locked": {{ "type": "github", "rev": "{rev_b}", "narHash": "sha256-b" }} }}
+              }},
+              "root": "root",
+              "version": 7
+            }}"#
+        )
+    }
+
+    #[test]
+    fn test_flake_lock_validation_diff_and_atomic_publish() {
+        let old = JsonValue::parse(&fixture_lock("111111111111", "222222222222")).unwrap();
+        let new = JsonValue::parse(&fixture_lock("333333333333", "444444444444")).unwrap();
+        assert!(validate_flake_lock_candidate(&old).is_ok());
+        assert!(validate_flake_lock_candidate(&new).is_ok());
+        let diff = describe_lock_input_diff(Some(&old), &new).unwrap();
+        assert_eq!(diff.len(), 2);
+        assert!(diff
+            .iter()
+            .any(|l| l.contains("nixpkgs: 111111111111 -> 333333333333")));
+        assert!(diff
+            .iter()
+            .any(|l| l.contains("disko: 222222222222 -> 444444444444")));
+        let malformed = JsonValue::parse(r#"{"nodes":{"root":{}}}"#).unwrap();
+        assert!(validate_flake_lock_candidate(&malformed).is_err());
+        let missing = JsonValue::parse(&fixture_lock("111111111111", "222222222222")).unwrap();
+        let mut missing = missing;
+        missing.set_path(
+            &["nodes", "root", "inputs", "disko"],
+            JsonValue::String("missing".into()),
+        );
+        assert!(validate_flake_lock_candidate(&missing).is_err());
+        let nested = JsonValue::parse(&fixture_lock("111111111111", "222222222222")).unwrap();
+        let mut nested = nested;
+        nested.set_path(
+            &["nodes", "disko", "inputs", "nixpkgs"],
+            JsonValue::Array(vec![JsonValue::String("nixpkgs".into())]),
+        );
+        assert!(validate_flake_lock_candidate(&nested).is_ok());
+
+        let dir = env::temp_dir().join(format!("strata-lock-publish-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let lock = dir.join("flake.lock");
+        fs::write(&lock, fixture_lock("111111111111", "222222222222")).unwrap();
+        fs::set_permissions(&lock, fs::Permissions::from_mode(0o644)).unwrap();
+        atomic_publish_lockfile(&lock, new.to_string_compact().as_bytes(), 0o644).unwrap();
+        assert_eq!(
+            JsonValue::parse(&fs::read_to_string(&lock).unwrap()).unwrap(),
+            new
+        );
+        assert_eq!(
+            fs::metadata(&lock).unwrap().permissions().mode() & 0o777,
+            0o644
+        );
+        let leftovers: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().contains(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn relative_input_uses_parent_instead_of_hash() {
+        let mut lock = JsonValue::parse(r#"{"nodes":{"dep":{"locked":{"path":"./sub","type":"path"},"original":{"path":"./sub","type":"path"},"parent":[]},"root":{"inputs":{"dep":"dep"}}},"root":"root","version":7}"#).unwrap();
+        validate_flake_lock_candidate(&lock).unwrap();
+        lock.set_path(
+            &["nodes", "dep", "locked", "path"],
+            JsonValue::String("/absolute".into()),
+        );
+        assert!(validate_flake_lock_candidate(&lock).is_err());
+    }
+
+    fn fake_nix(path: &Path, new_lock: &str, metadata_ok: bool) {
+        let script = format!(
+            r#"#!/bin/sh
+case " $* " in
+  *" flake update "*)
+    prev=""
+    for arg in "$@"; do
+      if [ "$prev" = "--output-lock-file" ]; then
+        cat > "$arg" <<'EOF'
+{new_lock}
+EOF
+        exit 0
+      fi
+      prev="$arg"
+    done
+    exit 2
+    ;;
+  *" flake metadata "*)
+    case " $* " in *" path:"*) exit 4 ;; esac
+    prev=""
+    for arg in "$@"; do
+      if [ "$prev" = "--reference-lock-file" ]; then
+        test -s "$arg" && grep -q '333333333333' "$arg" || exit 3
+        exit {metadata_status}
+      fi
+      prev="$arg"
+    done
+    exit 2
+    ;;
+esac
+exit 2
+"#,
+            metadata_status = if metadata_ok { 0 } else { 1 }
+        );
+        fs::write(path, script).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    #[test]
+    fn test_flake_update_stages_diffs_validates_and_publishes_atomically() {
+        let dir = env::temp_dir().join(format!("strata-lock-update-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let flake_nix = dir.join("flake.nix");
+        fs::write(&flake_nix, "{ outputs = _: {}; }\n").unwrap();
+        let lock = dir.join("flake.lock");
+        let old_lock = fixture_lock("111111111111", "222222222222");
+        let new_lock = fixture_lock("333333333333", "444444444444");
+        fs::write(&lock, &old_lock).unwrap();
+        fs::set_permissions(&lock, fs::Permissions::from_mode(0o644)).unwrap();
+        let fake = dir.join("fake-nix");
+        fake_nix(&fake, &new_lock, true);
+        let mut cfg = AppConfig::resolve_with_env(
+            &ConfigOverrides::default(),
+            &std::collections::BTreeMap::new(),
+        )
+        .unwrap();
+        cfg.flake_dir.value = dir.clone();
+        cfg.manifest_path.value = dir.join("manifest.json");
+        cfg.manifest_path.origin = Origin::Env;
+        cfg.lock_file.value = dir.join("strata.lock");
+        let mut logs = Vec::new();
+        let result = update_flake_inputs_with_nix(&cfg, fake.to_str().unwrap(), &mut |ev| {
+            if let Some(line) = ev.log_line {
+                logs.push(line);
+            }
+        })
+        .unwrap();
+        assert!(
+            result.contains("nixpkgs: 111111111111 -> 333333333333"),
+            "got {result}"
+        );
+        assert!(
+            result.contains("disko: 222222222222 -> 444444444444"),
+            "got {result}"
+        );
+        assert!(logs.iter().any(|l| l.contains("flake.lock input diff")));
+        assert_eq!(
+            JsonValue::parse(&fs::read_to_string(&lock).unwrap()).unwrap(),
+            JsonValue::parse(&new_lock).unwrap()
+        );
+        assert_eq!(
+            fs::metadata(&lock).unwrap().permissions().mode() & 0o777,
+            0o644
+        );
+
+        fs::write(&lock, &old_lock).unwrap();
+        fs::set_permissions(&lock, fs::Permissions::from_mode(0o644)).unwrap();
+        fake_nix(&fake, &new_lock, false);
+        let err =
+            update_flake_inputs_with_nix(&cfg, fake.to_str().unwrap(), &mut |_| {}).unwrap_err();
+        assert!(err.contains("candidate validation failed"), "got {err}");
+        assert_eq!(fs::read_to_string(&lock).unwrap(), old_lock);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_flake_update_rejects_installed_system_and_readonly_checkout() {
+        let mut cfg = AppConfig::resolve_with_env(
+            &ConfigOverrides::default(),
+            &std::collections::BTreeMap::new(),
+        )
+        .unwrap();
+        cfg.flake_dir.value = PathBuf::from("/persist/etc/nixos");
+        assert!(validate_flake_update_dir(&cfg)
+            .unwrap_err()
+            .contains("installed system configuration"));
+        cfg.flake_dir.value = PathBuf::from("/etc/nixos");
+        assert!(validate_flake_update_dir(&cfg).is_err());
+
+        let dir = env::temp_dir().join(format!("strata-lock-readonly-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("flake.nix"), "{ outputs = _: {}; }\n").unwrap();
+        fs::write(
+            dir.join("flake.lock"),
+            fixture_lock("111111111111", "222222222222"),
+        )
+        .unwrap();
+        fs::set_permissions(&dir.join("flake.lock"), fs::Permissions::from_mode(0o444)).unwrap();
+        cfg.flake_dir.value = dir.clone();
+        cfg.manifest_path.value = dir.join("manifest.json");
+        cfg.manifest_path.origin = Origin::Env;
+        let err = validate_flake_update_dir(&cfg).unwrap_err();
+        assert!(err.contains("not writable"), "got {err}");
+        let _ = fs::remove_dir_all(&dir);
     }
 }

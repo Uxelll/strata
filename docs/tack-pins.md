@@ -26,7 +26,7 @@ python3 scripts/tack-pins.py test /path/to/candidate/.tack
 python3 scripts/tack-pins.py apply /path/to/candidate/.tack --reviewed TOKEN
 ```
 
-Replace TOKEN with the preview token. Apply builds MangoHud from an isolated copy with the repository’s pinned nixpkgs, then checks both pairs again. A failed build leaves the current pins untouched. The two files are replaced individually, so avoid running a rebuild during publication. If interrupted, run `python3 scripts/tack-pins.py recover` to restore the previous pair from `.tack/previous.bak`. Recovery refuses unrelated edits. Rebuild the opted-in system separately to activate a change.
+Replace TOKEN with the preview token. Apply builds MangoHud from an isolated copy with the repository’s pinned nixpkgs, then checks both pairs again. A failed build leaves the current pins untouched. The two files are replaced individually, so avoid running a rebuild during publication. If interrupted, run `python3 scripts/tack-pins.py recover` to restore the previous pair from `.tack/previous.bak`. Recovery validates both backup pairs and refuses unrelated edits; concurrent conflicting versions are preserved as sibling `.conflict-*` files for manual recovery. Rebuild the opted-in system separately to activate a change.
 
 ## Currently pinned
 - `mangohud` (`0.8.4`, submodules enabled)

@@ -5,7 +5,10 @@ use crate::config::AppConfig;
 use crate::hardware::{
     compute_nix_resource_profile, detect_cpu_count, read_memory_telemetry, NixResourceProfile,
 };
-use crate::installer::disks::{is_live_or_backing_disk, is_whole_disk_path, is_whole_disk_target};
+use crate::installer::disks::{
+    capture_disk_identity, is_live_or_backing_disk, is_whole_disk_path, is_whole_disk_target,
+    verify_unchanged_disk, DiskIdentity,
+};
 use crate::json::JsonValue;
 use crate::lock::{is_root, write_secret_file_direct, O_NOFOLLOW_FLAG};
 use crate::schema::{normalize_to_v2, validate_manifest, validate_preseed};
@@ -20,6 +23,42 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const INSTALL_LOG_PATH: &str = "/tmp/strata-install.log";
+pub const LITE_MIN_LIVE_STORE_BYTES: u64 = 1024 * 1024 * 1024;
+
+pub fn install_media_is_network_text(raw: &str) -> bool {
+    raw.trim() == "network"
+}
+
+pub fn is_network_install_media(mounts_content: &str) -> bool {
+    if let Ok(v) = env::var("STRATA_INSTALL_MEDIA") {
+        return install_media_is_network_text(&v);
+    }
+    match fs::read_to_string("/etc/strata/install-media") {
+        Ok(raw) => install_media_is_network_text(&raw),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            crate::hardware::is_live_cd_mounts(mounts_content)
+        }
+        Err(_) => false,
+    }
+}
+
+fn live_store_available_bytes() -> Result<u64, String> {
+    let st = rustix::fs::statvfs("/nix/store")
+        .map_err(|e| format!("failed to inspect available /nix/store capacity: {}", e))?;
+    let block = if st.f_frsize > 0 { st.f_frsize } else { st.f_bsize };
+    Ok(st.f_bavail.saturating_mul(block))
+}
+
+pub fn ensure_live_store_capacity(available: u64, required: u64) -> Result<u64, String> {
+    if available < required {
+        return Err(format!(
+            "Insufficient live-store capacity for the lightweight installer: {} MiB available, {} MiB required. Disk unchanged. Use the seeded installer image or add live storage.",
+            available / (1024 * 1024),
+            required / (1024 * 1024)
+        ));
+    }
+    Ok(available)
+}
 
 struct LuksKeyGuard {
     path: PathBuf,
@@ -416,6 +455,7 @@ pub fn sanitize_manifest_for_target(preseed_or_v2: &JsonValue) -> JsonValue {
     clean.remove("passwordHash");
     clean.remove("luksPassword");
     clean.remove("confirmDisk");
+    clean.remove("diskIdentity");
     if let Some(storage) = clean.get_mut("storage") {
         storage.remove("luksKeyFile");
     }
@@ -1180,6 +1220,23 @@ pub fn execute_install_pipeline(
         ));
     }
 
+    let confirmed_identity = match raw_preseed.get("diskIdentity") {
+        Some(value) => DiskIdentity::from_json(value)
+            .map_err(|e| format!("Invalid disk identity in installation plan: {}", e))?,
+        None => capture_disk_identity(&disk)?,
+    };
+    verify_unchanged_disk(&confirmed_identity, &disk, &mounts_content)?;
+
+    let network_media = is_network_install_media(&mounts_content);
+    if network_media {
+        let available = live_store_available_bytes()?;
+        ensure_live_store_capacity(available, LITE_MIN_LIVE_STORE_BYTES)?;
+        append_install_log(&format!(
+            "=== Install media: network (Lite) | live /nix/store available {} MiB ===",
+            available / (1024 * 1024)
+        ));
+    }
+
     let phase1_start = Instant::now();
     on_progress(ProgressEvent {
         percent: 5,
@@ -1309,10 +1366,6 @@ pub fn execute_install_pipeline(
         mem_before.format_compact(),
         res_profile.summary
     ));
-    // Build the clean target before granting Disko permission to destroy data.
-    // Keep a GC root outside the flake until nixos-install copies this exact closure.
-    use std::os::unix::fs::MetadataExt;
-    let device = fs::metadata(&disk).map_err(|e| e.to_string())?.rdev();
     let prepared = TempDirGuard::create(env::temp_dir().join(format!(
         "strata-prepared-{}-{run_nonce}",
         std::process::id()
@@ -1328,30 +1381,70 @@ pub fn execute_install_pipeline(
         return Err("Hardware detection failed before partitioning".into());
     }
     fs::write(source.join("hardware-configuration.nix"), hw.stdout).map_err(|e| e.to_string())?;
-    let system = prepared.path.join("system");
-    let mut preflight = Command::new("nix");
-    preflight
-        .args([
+    let prebuilt_system: Option<PathBuf> = if network_media {
+        let mut preflight = Command::new("nix");
+        preflight.args([
             "--extra-experimental-features",
             "nix-command flakes",
             "--log-format",
             "internal-json",
-            "build",
+            "eval",
+            "--raw",
             "--no-update-lock-file",
-            "--out-link",
-        ])
-        .arg(&system)
-        .arg(format!(
-            "path:{}#nixosConfigurations.strata.config.system.build.toplevel",
+        ]);
+        preflight.arg(format!(
+            "path:{}#nixosConfigurations.strata.config.system.build.toplevel.drvPath",
             source.display()
         ));
-    apply_nix_resource_args(&mut preflight, &res_profile, None);
-    run_capture_stdout_streaming_stderr(&mut preflight,"Checking target system before partitioning",9,15,on_progress)
+        apply_nix_resource_args(&mut preflight, &res_profile, None);
+        let drv = run_capture_stdout_streaming_stderr(
+            &mut preflight,
+            "Checking target configuration before partitioning",
+            9,
+            15,
+            on_progress,
+        )
         .map_err(|(_,lines)|format!("Target build failed. Disk unchanged. Check connectivity, available memory and the selected profile. Full log: {}.\n{}",INSTALL_LOG_PATH,lines.join("\n")))?;
-    let system = fs::canonicalize(system).map_err(|e| format!("Missing preflight system: {e}"))?;
-    if !system.join("bin/switch-to-configuration").is_file() {
-        return Err("Target system is incomplete. Disk unchanged.".into());
-    }
+        let drv = drv.trim();
+        if !drv.starts_with("/nix/store/") || !drv.ends_with(".drv") {
+            return Err(
+                "Target build failed. Disk unchanged. Evaluation returned no valid derivation."
+                    .into(),
+            );
+        }
+        append_install_log(&format!(
+            "=== Lite network media: evaluated target {} before partitioning ===",
+            drv
+        ));
+        None
+    } else {
+        let system_link = prepared.path.join("system");
+        let mut preflight = Command::new("nix");
+        preflight
+            .args([
+                "--extra-experimental-features",
+                "nix-command flakes",
+                "--log-format",
+                "internal-json",
+                "build",
+                "--no-update-lock-file",
+                "--out-link",
+            ])
+            .arg(&system_link)
+            .arg(format!(
+                "path:{}#nixosConfigurations.strata.config.system.build.toplevel",
+                source.display()
+            ));
+        apply_nix_resource_args(&mut preflight, &res_profile, None);
+        run_capture_stdout_streaming_stderr(&mut preflight,"Checking target system before partitioning",9,15,on_progress)
+            .map_err(|(_,lines)|format!("Target build failed. Disk unchanged. Check connectivity, available memory and the selected profile. Full log: {}.\n{}",INSTALL_LOG_PATH,lines.join("\n")))?;
+        let system = fs::canonicalize(system_link)
+            .map_err(|e| format!("Missing preflight system: {e}"))?;
+        if !system.join("bin/switch-to-configuration").is_file() {
+            return Err("Target system is incomplete. Disk unchanged.".into());
+        }
+        Some(system)
+    };
     timings.push(StageTiming {
         stage: "Preflight".into(),
         elapsed_ms: phase1_start.elapsed().as_millis() as u64,
@@ -1403,15 +1496,15 @@ pub fn execute_install_pipeline(
     )
     .map_err(|(_, lines)| format_install_diagnosis("Disko build", &lines, target_root))?;
     let script = Path::new(script.trim());
-    let mounts = fs::read_to_string("/proc/mounts").map_err(|e| e.to_string())?;
-    if !script.starts_with("/nix/store")
-        || !script.is_file()
-        || !is_whole_disk_target(&disk)
-        || fs::metadata(&disk).map_err(|e| e.to_string())?.rdev() != device
-        || is_live_or_backing_disk(&disk, &mounts)
-    {
-        return Err("Partition plan or target changed. Disk unchanged.".into());
+    if !script.starts_with("/nix/store") || !script.is_file() {
+        return Err("Partition plan changed. Disk unchanged.".into());
     }
+    if network_media {
+        let available = live_store_available_bytes()?;
+        ensure_live_store_capacity(available, LITE_MIN_LIVE_STORE_BYTES)?;
+    }
+    let mounts = fs::read_to_string("/proc/mounts").map_err(|e| e.to_string())?;
+    verify_unchanged_disk(&confirmed_identity, &disk, &mounts)?;
     run_logged_command_with_progress(
         &mut Command::new(script),
         "Phase 2/5: Disko Partitioning",
@@ -1498,9 +1591,13 @@ pub fn execute_install_pipeline(
         let _ = ensure_target_machine_id(target_root);
         let mut cmd = Command::new("nixos-install");
         cmd.args(["--no-root-passwd", "--no-channel-copy", "--root"])
-            .arg(target_root)
-            .arg("--system")
-            .arg(&system);
+            .arg(target_root);
+        if let Some(system) = &prebuilt_system {
+            cmd.arg("--system").arg(system);
+        } else {
+            cmd.arg("--flake")
+                .arg(format!("path:{}#strata", source.display()));
+        }
         apply_nix_resource_args(&mut cmd, &res_profile, disk_build_dir.as_deref());
         let phase_lbl = if attempt == 1 {
             "Phase 4/5: Installing NixOS & Bootloader".to_string()
@@ -2094,6 +2191,18 @@ exit 1"#,
             }),
             "ANSI escape codes must be stripped from streamed progress events"
         );
+    }
+
+    #[test]
+    fn test_install_media_capacity_helpers() {
+        assert!(install_media_is_network_text("network\n"));
+        assert!(install_media_is_network_text(" network "));
+        assert!(!install_media_is_network_text("seeded\n"));
+        assert_eq!(ensure_live_store_capacity(1024, 512).unwrap(), 1024);
+        let err = ensure_live_store_capacity(LITE_MIN_LIVE_STORE_BYTES - 1, LITE_MIN_LIVE_STORE_BYTES)
+            .unwrap_err();
+        assert!(err.contains("Insufficient live-store capacity"));
+        assert!(err.contains("Disk unchanged"));
     }
 
     #[test]

@@ -6,7 +6,7 @@
 
 use crate::config::AppConfig;
 use crate::json::JsonValue;
-use crate::lifecycle::load_active_baseline_manifest;
+use crate::lifecycle::{load_active_baseline_manifest, DiffSource};
 use crate::lock::write_private_file_atomic;
 use crate::schema::is_valid_pkg_attr;
 use crate::state::list_packages;
@@ -1024,6 +1024,261 @@ pub fn is_valid_flatpak_id(app_id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FlatpakScope {
+    User,
+    System,
+}
+
+impl FlatpakScope {
+    pub fn is_user(self) -> bool {
+        matches!(self, FlatpakScope::User)
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            FlatpakScope::User => "this user",
+            FlatpakScope::System => "all users",
+        }
+    }
+}
+
+fn effective_preset(doc: &JsonValue) -> String {
+    let origin = doc.get("edition").and_then(JsonValue::as_str) == Some("origin");
+    doc.get_path(&["persistence", "preset"])
+        .and_then(JsonValue::as_str)
+        .unwrap_or(if origin { "minimal" } else { "workstation" })
+        .to_string()
+}
+
+fn effective_flatpak_enabled(doc: &JsonValue) -> bool {
+    let origin = doc.get("edition").and_then(JsonValue::as_str) == Some("origin");
+    doc.get_path(&["features", "flatpak"])
+        .and_then(JsonValue::as_bool)
+        .unwrap_or(!origin)
+}
+
+fn effective_username(doc: &JsonValue) -> String {
+    doc.get("username")
+        .and_then(JsonValue::as_str)
+        .unwrap_or("user")
+        .to_string()
+}
+
+fn unescape_mount_path(raw: &str) -> String {
+    let unescaped = raw
+        .replace("\\040", " ")
+        .replace("\\011", "\t")
+        .replace("\\012", "\n")
+        .replace("\\134", "\\");
+    if unescaped.len() > 1 {
+        unescaped.trim_end_matches('/').to_string()
+    } else {
+        unescaped
+    }
+}
+
+fn path_persistently_mounted(path: &str, mountinfo: &str) -> bool {
+    let path = path.trim_end_matches('/');
+    let path = if path.is_empty() { "/" } else { path };
+    let mut best: Option<(usize, &str)> = None;
+    for line in mountinfo.lines() {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        if fields.len() < 6 {
+            continue;
+        }
+        let Some(sep) = fields.iter().position(|f| *f == "-") else {
+            continue;
+        };
+        let Some(fstype) = fields.get(sep + 1) else {
+            continue;
+        };
+        let mp = unescape_mount_path(fields[4]);
+        let covers = if mp == "/" {
+            path.starts_with('/')
+        } else {
+            path == mp || path.starts_with(&format!("{}/", mp))
+        };
+        if covers && best.map(|(len, _)| mp.len() > len).unwrap_or(true) {
+            best = Some((mp.len(), fstype));
+        }
+    }
+    let Some((_, fstype)) = best else {
+        return false;
+    };
+    !matches!(
+        fstype,
+        "tmpfs" | "ramfs" | "overlay" | "squashfs" | "iso9660"
+    )
+}
+
+fn ledger_lists_persistent_dir(ledger: &JsonValue, target: &str, home: &str) -> bool {
+    let (key, expected) = match std::path::Path::new(target).strip_prefix(home) {
+        Ok(relative) => ("userDirectories", relative),
+        Err(_) => ("systemDirectories", std::path::Path::new(target)),
+    };
+    let Some(entries) = ledger.get(key).and_then(JsonValue::as_array) else {
+        return false;
+    };
+    entries.iter().filter_map(JsonValue::as_str).any(|entry| {
+        let entry = entry.trim_end_matches('/');
+        !entry.is_empty() && expected.starts_with(entry)
+    })
+}
+
+pub fn resolve_flatpak_scope_from_state(
+    desired: &JsonValue,
+    active: Option<&JsonValue>,
+    ledger: Option<&JsonValue>,
+    mountinfo: &str,
+    home: &str,
+    target_path: &str,
+    require_active: bool,
+) -> Result<FlatpakScope, String> {
+    if require_active && active.is_none() {
+        return Err(
+            "Active generation manifest is unavailable; cannot verify which Flatpak storage scope is persistent. Reboot into the active generation and retry."
+                .into(),
+        );
+    }
+    if let Some(active) = active {
+        let pending = effective_preset(desired) != effective_preset(active)
+            || effective_flatpak_enabled(desired) != effective_flatpak_enabled(active)
+            || effective_username(desired) != effective_username(active);
+        if pending {
+            return Err(
+                "Saved configuration has pending persistence or Flatpak changes that are not active yet. Rebuild and switch to apply them before installing Flatpak apps so the installation scope matches persistent storage."
+                    .into(),
+            );
+        }
+    }
+    let state = active.unwrap_or(desired);
+    if !effective_flatpak_enabled(state) {
+        return Err(
+            "Flatpak is not enabled in the active generation. Enable it and rebuild/switch first."
+                .into(),
+        );
+    }
+    let scope = if effective_preset(state) == "minimal" {
+        FlatpakScope::User
+    } else {
+        FlatpakScope::System
+    };
+    if !path_persistently_mounted(target_path, mountinfo) {
+        return Err(format!(
+            "Flatpak scope for {} ({}) requires persistent storage at {}, but the active mount table does not show it as persistent. Rebuild/switch or fix persistence before installing.",
+            scope.label(),
+            effective_username(state),
+            target_path
+        ));
+    }
+    if let Some(ledger) = ledger {
+        if !ledger_lists_persistent_dir(ledger, target_path, home) {
+            return Err(format!(
+                "Active generation persistence ledger does not declare persistent Flatpak storage for scope '{}' at {}.",
+                scope.label(),
+                target_path
+            ));
+        }
+    }
+    Ok(scope)
+}
+
+fn is_installed_system_config(cfg: &AppConfig) -> bool {
+    if matches!(
+        cfg.manifest_path.value.to_str(),
+        Some(
+            "/persist/etc/nixos/manifest.json"
+                | "/etc/nixos/manifest.json"
+                | "/etc/strata/flake/manifest.json"
+        )
+    ) {
+        return true;
+    }
+    if cfg
+        .flake_dir
+        .value
+        .to_str()
+        .is_some_and(|p| p == "/etc/strata/flake" || p.starts_with("/etc/strata/"))
+    {
+        return true;
+    }
+    let canon =
+        fs::canonicalize(&cfg.flake_dir.value).unwrap_or_else(|_| cfg.flake_dir.value.clone());
+    canon == PathBuf::from("/persist/etc/nixos") || canon == PathBuf::from("/etc/nixos")
+}
+
+pub fn flatpak_install_scope(cfg: &AppConfig, desired: &JsonValue) -> Result<FlatpakScope, String> {
+    let require_active = is_installed_system_config(cfg) && !cfg.dry_run.value;
+    let active = match load_active_baseline_manifest(cfg) {
+        Some((doc, DiffSource::ActivatedGeneration)) => Some(doc),
+        Some((doc, _)) if !require_active => Some(doc),
+        _ => None,
+    };
+    let ledger_path = env::var("STRATA_PERSISTENCE_JSON")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/etc/strata/persistence.json"));
+    let ledger = fs::read_to_string(&ledger_path)
+        .ok()
+        .and_then(|raw| JsonValue::parse(&raw).ok());
+    let mountinfo_path = env::var("STRATA_MOUNTINFO")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/proc/self/mountinfo"));
+    let mountinfo = fs::read_to_string(&mountinfo_path).unwrap_or_default();
+    let state = active.as_ref().unwrap_or(desired);
+    let home = env::var("HOME").map_err(|_| "Cannot determine Flatpak home directory")?;
+    let variable = |key| {
+        env::var_os(key)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    };
+    let installation = if effective_preset(state) == "minimal" {
+        variable("FLATPAK_USER_DIR").unwrap_or_else(|| {
+            variable("XDG_DATA_HOME")
+                .unwrap_or_else(|| PathBuf::from(&home).join(".local/share"))
+                .join("flatpak")
+        })
+    } else {
+        variable("FLATPAK_SYSTEM_DIR").unwrap_or_else(|| PathBuf::from("/var/lib/flatpak"))
+    };
+    let installation = resolve_installation_path(&installation)?;
+    resolve_flatpak_scope_from_state(
+        desired,
+        active.as_ref(),
+        ledger.as_ref(),
+        &mountinfo,
+        &home,
+        installation
+            .to_str()
+            .ok_or("Invalid Flatpak installation path")?,
+        require_active,
+    )
+}
+
+fn resolve_installation_path(path: &std::path::Path) -> Result<PathBuf, String> {
+    if !path.is_absolute()
+        || path
+            .components()
+            .any(|c| c == std::path::Component::ParentDir)
+    {
+        return Err("Flatpak installation directory must be absolute without '..'".into());
+    }
+    for parent in path.ancestors() {
+        match fs::symlink_metadata(parent) {
+            Ok(_) => {
+                let base = fs::canonicalize(parent).map_err(|e| e.to_string())?;
+                return Ok(base.join(path.strip_prefix(parent).map_err(|e| e.to_string())?));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    Err("Cannot resolve Flatpak installation directory".into())
+}
+
 /// Installs an app from Flathub directly via `flatpak install --noninteractive -y`.
 pub fn install_flatpak_app(
     app_id: &str,
@@ -1369,6 +1624,167 @@ mod tests {
         );
         edge_index.push("café-tool".into());
         assert_eq!(filter_and_rank_attr_index(&edge_index, "cafe", 10).len(), 0);
+    }
+
+    #[test]
+    fn test_flatpak_scope_pending_preset_install_and_reboot() {
+        let minimal = JsonValue::parse(
+            r#"{
+              "edition": "standard",
+              "username": "user",
+              "features": { "flatpak": true },
+              "persistence": { "preset": "minimal" }
+            }"#,
+        )
+        .unwrap();
+        let workstation = JsonValue::parse(
+            r#"{
+              "edition": "standard",
+              "username": "user",
+              "features": { "flatpak": true },
+              "persistence": { "preset": "workstation" }
+            }"#,
+        )
+        .unwrap();
+        let ledger_minimal =
+            JsonValue::parse(r#"{ "userDirectories": [".local/share"], "systemDirectories": [] }"#)
+                .unwrap();
+        let ledger_workstation = JsonValue::parse(
+            r#"{ "userDirectories": [".local/share"], "systemDirectories": ["/var/lib/flatpak"] }"#,
+        )
+        .unwrap();
+        let mount_minimal = "10 1 0:1 / / rw - tmpfs tmpfs rw\n20 1 0:2 / /home/user/.local/share rw - btrfs /dev/vda2 rw\n";
+        let mount_workstation =
+            format!("{mount_minimal}30 1 0:2 / /var/lib/flatpak rw - btrfs /dev/vda2 rw\n");
+
+        let scope = resolve_flatpak_scope_from_state(
+            &minimal,
+            Some(&minimal),
+            Some(&ledger_minimal),
+            mount_minimal,
+            "/home/user",
+            "/home/user/.local/share/flatpak",
+            true,
+        )
+        .unwrap();
+        assert_eq!(scope, FlatpakScope::User);
+        let nested = format!(
+            "{mount_minimal}31 1 0:3 / /home/user/.local/share/flatpak rw - tmpfs tmpfs rw\n"
+        );
+        for path in ["/tmp/data/flatpak", "/home/user/.local/share/flatpak"] {
+            assert!(resolve_flatpak_scope_from_state(
+                &minimal,
+                Some(&minimal),
+                Some(&ledger_minimal),
+                &nested,
+                "/home/user",
+                path,
+                true
+            )
+            .is_err());
+        }
+        let custom = format!("{mount_minimal}32 1 0:2 / /home/user/data rw - btrfs /dev/vda2 rw\n");
+        let ledger = JsonValue::parse(r#"{"userDirectories":["data"]}"#).unwrap();
+        assert_eq!(
+            resolve_flatpak_scope_from_state(
+                &minimal,
+                Some(&minimal),
+                Some(&ledger),
+                &custom,
+                "/home/user",
+                "/home/user/data/flatpak",
+                true
+            )
+            .unwrap(),
+            FlatpakScope::User
+        );
+
+        let pending = resolve_flatpak_scope_from_state(
+            &workstation,
+            Some(&minimal),
+            Some(&ledger_minimal),
+            mount_minimal,
+            "/home/user",
+            "/home/user/.local/share/flatpak",
+            true,
+        )
+        .unwrap_err();
+        assert!(pending.contains("pending persistence"), "got {pending}");
+
+        let root =
+            std::env::temp_dir().join(format!("strata-flatpak-scope-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let user_store = root.join("persist/homes/user/.local/share");
+        let system_store = root.join("persist/var/lib/flatpak");
+        fs::create_dir_all(&user_store).unwrap();
+        fs::create_dir_all(&system_store).unwrap();
+        let app = "org.example.Fixture";
+        match scope {
+            FlatpakScope::User => {
+                fs::create_dir_all(user_store.join("flatpak/app").join(app)).unwrap();
+                fs::write(
+                    user_store.join("flatpak/app").join(app).join("marker"),
+                    "user",
+                )
+                .unwrap();
+            }
+            FlatpakScope::System => unreachable!(),
+        }
+        let rebooted_root = root.join("ephemeral-root");
+        fs::create_dir_all(&rebooted_root).unwrap();
+        let restored_user_app = root
+            .join("persist/homes/user/.local/share/flatpak/app")
+            .join(app);
+        assert_eq!(
+            fs::read_to_string(restored_user_app.join("marker")).unwrap(),
+            "user"
+        );
+        let _ = fs::remove_dir_all(&rebooted_root);
+
+        let system_scope = resolve_flatpak_scope_from_state(
+            &workstation,
+            Some(&workstation),
+            Some(&ledger_workstation),
+            &mount_workstation,
+            "/home/user",
+            "/var/lib/flatpak",
+            true,
+        )
+        .unwrap();
+        assert_eq!(system_scope, FlatpakScope::System);
+        fs::create_dir_all(system_store.join("app").join(app)).unwrap();
+        fs::write(system_store.join("app").join(app).join("marker"), "system").unwrap();
+        let still_system_after_reboot = resolve_flatpak_scope_from_state(
+            &workstation,
+            Some(&workstation),
+            Some(&ledger_workstation),
+            &mount_workstation,
+            "/home/user",
+            "/var/lib/flatpak",
+            true,
+        )
+        .unwrap();
+        assert_eq!(still_system_after_reboot, FlatpakScope::System);
+        assert_eq!(
+            fs::read_to_string(system_store.join("app").join(app).join("marker")).unwrap(),
+            "system"
+        );
+        let _ = fs::remove_dir_all(&root);
+
+        let nonpersistent = resolve_flatpak_scope_from_state(
+            &workstation,
+            Some(&workstation),
+            Some(&ledger_workstation),
+            mount_minimal,
+            "/home/user",
+            "/var/lib/flatpak",
+            true,
+        )
+        .unwrap_err();
+        assert!(
+            nonpersistent.contains("does not show it as persistent"),
+            "got {nonpersistent}"
+        );
     }
 
     #[test]

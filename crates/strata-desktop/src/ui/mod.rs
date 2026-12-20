@@ -309,6 +309,8 @@ impl StrataApp {
                 last_search_hits: Vec::new(),
                 last_search_error: None,
                 devenv_projects: None,
+                devenv_loading: false,
+                devenv_scan_seq: 0,
             },
             persist: PersistenceState {
                 preset: "workstation".into(),
@@ -473,6 +475,7 @@ impl StrataApp {
                 gpus_cache: Vec::new(),
                 prime_cache: None,
                 preseed_imported: false,
+                selected_disk: None,
                 mounts_cache: String::new(),
             },
         };

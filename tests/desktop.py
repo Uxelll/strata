@@ -98,7 +98,7 @@ def main():
             assert sorted(p.name for p in project.iterdir()) == ["Cargo.toml"]
         else:
             assert "languages.rust.enable = true;" in (project / "devenv.nix").read_text()
-            assert (project / ".envrc").read_text() == "use devenv\n"
+            assert (project / ".envrc").read_text() == 'eval "$(devenv direnvrc)"\nuse devenv\n'
 
     with launch(XDG_CURRENT_DESKTOP="GNOME", STRATA_THEMES_DIR=str(themes)) as window:
         capture(window, "overview", "first build")

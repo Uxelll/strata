@@ -5,7 +5,10 @@
 //! without overwriting existing configuration.
 
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
+
+pub const ENVRC_CONTENT: &str = "eval \"$(devenv direnvrc)\"\nuse devenv\n";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DevStack {
@@ -181,7 +184,31 @@ fn create(path: &Path, content: &str) -> Result<(), String> {
         .map_err(|e| format!("Inspect incomplete {}: {e}", path.display()))
 }
 fn verify(path: &Path, content: &str) -> Result<(), String> {
-    if present(path)? && fs::read(path).map_err(|e| e.to_string())? == content.as_bytes() {
+    use std::os::unix::fs::OpenOptionsExt;
+    let expected = content.as_bytes();
+    if !present(path)? {
+        return Err(format!(
+            "{} differs from preview. Inspect before retrying.",
+            path.display()
+        ));
+    }
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(crate::lock::O_NOFOLLOW_FLAG)
+        .open(path)
+        .map_err(|e| e.to_string())?;
+    let meta = file.metadata().map_err(|e| e.to_string())?;
+    if !meta.is_file() || meta.len() != expected.len() as u64 {
+        return Err(format!(
+            "{} differs from preview. Inspect before retrying.",
+            path.display()
+        ));
+    }
+    let mut buf = Vec::with_capacity(expected.len() + 1);
+    file.take(expected.len() as u64 + 1)
+        .read_to_end(&mut buf)
+        .map_err(|e| e.to_string())?;
+    if buf == expected {
         Ok(())
     } else {
         Err(format!(
@@ -225,9 +252,9 @@ impl ProjectPlan {
                 "Create"
             },
             if self.keep {
-                "Keep .envrc"
+                "Keep .envrc".to_string()
             } else {
-                "Create .envrc with use devenv"
+                format!("Create .envrc:\n{}", ENVRC_CONTENT.trim_end())
             },
             render_devenv_nix(&self.stack)
         )
@@ -258,9 +285,9 @@ impl ProjectPlan {
         }
         verify(&nix, &content)?;
         if !self.keep {
-            create(&env, "use devenv\n")
+            create(&env, ENVRC_CONTENT)
                 .map_err(|e| format!("devenv.nix retained. Rescan to retry .envrc: {e}"))?;
-            verify(&env, "use devenv\n")?;
+            verify(&env, ENVRC_CONTENT)?;
         } else if !present(&env)? {
             return Err(".envrc disappeared. Rescan.".into());
         }
@@ -291,6 +318,7 @@ mod tests {
         let stack = DevStack::default();
         let plan = ProjectPlan::inspect(&dir, stack).unwrap();
         assert!(plan.apply(true).unwrap().contains("use devenv"));
+        assert!(plan.preview().contains(ENVRC_CONTENT));
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
         let gate = std::sync::Barrier::new(8);
         std::thread::scope(|s| {
@@ -324,9 +352,101 @@ mod tests {
         retry.apply(false).unwrap();
         assert_eq!(
             fs::read_to_string(dir.join(".envrc")).unwrap(),
-            "use devenv\n"
+            ENVRC_CONTENT
         );
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn inspection_rejects_oversized_files_without_full_read() {
+        let dir = std::env::temp_dir().join(format!("strata-plan-large-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let nix = dir.join("devenv.nix");
+        let stack = DevStack::default();
+        fs::write(&nix, render_devenv_nix(&stack)).unwrap();
+        let expected_len = render_devenv_nix(&stack).len() as u64;
+        let file = fs::OpenOptions::new().write(true).open(&nix).unwrap();
+        file.set_len(expected_len + 128 * 1024 * 1024).unwrap();
+        let started = std::time::Instant::now();
+        let err = ProjectPlan::inspect(&dir, stack).unwrap_err();
+        assert!(err.contains("differs from preview"));
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn generated_envrc_activates_through_direnv() {
+        let Some(direnv) = std::env::var_os("STRATA_TEST_DIRENV") else {
+            return;
+        };
+        let root = std::env::temp_dir().join(format!(
+            "strata-plan-direnv-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let project = root.join("project");
+        let bin = root.join("bin");
+        fs::create_dir_all(&project).unwrap();
+        fs::create_dir_all(&bin).unwrap();
+        let devenv = bin.join("devenv");
+        fs::write(
+            &devenv,
+            "#!/bin/sh\ncase \"$1\" in\n  direnvrc) printf '%s\\n' 'use_devenv() { export STRATA_GENERATED_TOOL=active; }' ;;\n  *) exit 2 ;;\nesac\n",
+        )
+        .unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&devenv, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let stack = DevStack {
+            rust: true,
+            ..Default::default()
+        };
+        write_devenv_files(&project, &stack, false).unwrap();
+        assert_eq!(
+            fs::read_to_string(project.join(".envrc")).unwrap(),
+            ENVRC_CONTENT
+        );
+        let path = format!(
+            "{}:{}",
+            bin.display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        let allow = std::process::Command::new(&direnv)
+            .args(["allow"])
+            .arg(&project)
+            .env("HOME", &root)
+            .env("XDG_CONFIG_HOME", root.join(".config"))
+            .env("XDG_DATA_HOME", root.join(".local/share"))
+            .env("XDG_CACHE_HOME", root.join(".cache"))
+            .env("PATH", &path)
+            .output()
+            .unwrap();
+        assert!(
+            allow.status.success(),
+            "direnv allow failed: {}",
+            String::from_utf8_lossy(&allow.stderr)
+        );
+        let exec = std::process::Command::new(&direnv)
+            .args(["exec", project.to_str().unwrap(), "sh", "-c"])
+            .arg("test \"$STRATA_GENERATED_TOOL\" = active")
+            .env("HOME", &root)
+            .env("XDG_CONFIG_HOME", root.join(".config"))
+            .env("XDG_DATA_HOME", root.join(".local/share"))
+            .env("XDG_CACHE_HOME", root.join(".cache"))
+            .env("PATH", &path)
+            .output()
+            .unwrap();
+        assert!(
+            exec.status.success(),
+            "generated .envrc failed to activate: {}",
+            String::from_utf8_lossy(&exec.stderr)
+        );
+        let _ = fs::remove_dir_all(&root);
     }
     #[test]
     fn detects_markers_and_skips_hidden_and_symlinks() {

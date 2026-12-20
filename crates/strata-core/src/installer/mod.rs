@@ -89,6 +89,7 @@ pub struct InstallerWizardState {
     pub gpus: Vec<String>,
     pub prime: Option<JsonValue>,
     pub target_root: PathBuf,
+    pub disk_identity: Option<DiskIdentity>,
 }
 
 impl InstallerWizardState {
@@ -137,6 +138,7 @@ impl InstallerWizardState {
             gpus,
             prime,
             target_root: PathBuf::from("/mnt"),
+            disk_identity: None,
         }
     }
 
@@ -326,6 +328,9 @@ impl InstallerWizardState {
             ("hardware".into(), JsonValue::Object(hw_obj)),
         ]);
 
+        if let Some(identity) = &self.disk_identity {
+            doc.set("diskIdentity", identity.to_json());
+        }
         if self.encryption {
             let luks_pw = if self.use_login_pw_for_luks && !self.password.is_empty() {
                 self.password.clone()
@@ -475,6 +480,11 @@ impl InstallerWizardState {
             gpus,
             prime,
             target_root: PathBuf::from("/mnt"),
+            disk_identity: parsed
+                .get("diskIdentity")
+                .map(DiskIdentity::from_json)
+                .transpose()
+                .map_err(|e| vec![e])?,
         };
         Ok((st, warnings))
     }
@@ -483,6 +493,7 @@ impl InstallerWizardState {
         let mut doc = self.to_preseed_doc().map_err(|errs| errs.join("\n"))?;
         doc.remove("password");
         doc.remove("luksPassword");
+        doc.remove("diskIdentity");
         write_private_file_atomic(path, format!("{}\n", doc.to_string_pretty()).as_bytes())
             .map_err(|e| format!("failed to write preseed to {}: {}", path.display(), e))?;
         Ok(())
@@ -1131,5 +1142,29 @@ mod tests {
         assert_eq!(verified.len(), 4);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_disk_identity_preseed_is_validated_and_stripped() {
+        let mut doc = JsonValue::parse(include_str!(env!("STRATA_MANIFEST_EXAMPLE_JSON"))).unwrap();
+        let identity = JsonValue::parse(
+            r#"{
+              "path": "/dev/vda",
+              "rdev": 65024,
+              "major": 254,
+              "minor": 0,
+              "diskseq": 7,
+              "serial": "chosen",
+              "wwid": null,
+              "model": "VirtIO Block Disk",
+              "sizeBytes": 42949672960
+            }"#,
+        )
+        .unwrap();
+        doc.set("diskIdentity", identity);
+        assert_eq!(validate_preseed(&doc), Ok(()));
+        assert!(sanitize_manifest_for_target(&doc)
+            .get("diskIdentity")
+            .is_none());
     }
 }

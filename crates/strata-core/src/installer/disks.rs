@@ -1,11 +1,300 @@
 //! Block Storage Discovery, Partition Validation & Live-Media Erasure Guards.
 
+use crate::json::JsonValue;
 use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DiskIdentity {
+    pub path: String,
+    pub rdev: u64,
+    pub major: u32,
+    pub minor: u32,
+    pub diskseq: u64,
+    pub serial: Option<String>,
+    pub wwid: Option<String>,
+    pub model: Option<String>,
+    pub size_bytes: u64,
+}
+
+fn read_optional_trimmed(path: &Path) -> Option<String> {
+    fs::read_to_string(path)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+pub fn disk_major_minor(rdev: u64) -> (u32, u32) {
+    let major = (((rdev >> 8) & 0xfff) | ((rdev >> 32) & !0xfff)) as u32;
+    let minor = ((rdev & 0xff) | ((rdev >> 12) & !0xff)) as u32;
+    (major, minor)
+}
+
+fn read_diskseq(dev_path: &Path, kname: &str) -> Result<u64, String> {
+    let sysfs = Path::new("/sys/block").join(kname).join("diskseq");
+    if let Ok(raw) = fs::read_to_string(&sysfs) {
+        if let Ok(seq) = raw.trim().parse::<u64>() {
+            return Ok(seq);
+        }
+    }
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .open(dev_path)
+        .map_err(|e| {
+            format!(
+                "failed to open {} for BLKGETDISKSEQ: {}",
+                dev_path.display(),
+                e
+            )
+        })?;
+    unsafe {
+        let ctl = rustix::ioctl::Getter::<0x8008_1280u32, u64>::new();
+        rustix::ioctl::ioctl(&file, ctl).map_err(|e| {
+            format!(
+                "failed to read disk sequence number for {}: {}",
+                dev_path.display(),
+                e
+            )
+        })
+    }
+}
+
+fn parse_disk_identity_fields(
+    path: String,
+    rdev: u64,
+    diskseq: u64,
+    serial: Option<String>,
+    wwid: Option<String>,
+    model: Option<String>,
+    size_bytes: u64,
+) -> DiskIdentity {
+    let (major, minor) = disk_major_minor(rdev);
+    DiskIdentity {
+        path,
+        rdev,
+        major,
+        minor,
+        diskseq,
+        serial,
+        wwid,
+        model,
+        size_bytes,
+    }
+}
+
+pub fn capture_disk_identity(disk: &str) -> Result<DiskIdentity, String> {
+    if !is_whole_disk_target(disk) {
+        return Err(format!(
+            "Target disk '{}' must be a whole-disk block device.",
+            disk
+        ));
+    }
+    let canon = fs::canonicalize(disk)
+        .map_err(|e| format!("cannot resolve target disk '{}': {}", disk, e))?;
+    let canon_str = canon.display().to_string();
+    if !is_whole_disk_path(&canon_str) {
+        return Err(format!(
+            "Target disk '{}' does not resolve to a whole-disk block device.",
+            disk
+        ));
+    }
+    let meta = fs::metadata(&canon)
+        .map_err(|e| format!("cannot stat target disk '{}': {}", canon_str, e))?;
+    let rdev = {
+        use std::os::unix::fs::MetadataExt;
+        meta.rdev()
+    };
+    let kname = canonical_block_name(&canon, &canon_str)?;
+    let sys_dir = Path::new("/sys/block").join(&kname);
+    let diskseq = read_diskseq(&canon, &kname)?;
+    let serial = read_optional_trimmed(&sys_dir.join("serial"))
+        .or_else(|| read_optional_trimmed(&sys_dir.join("device/serial")));
+    let wwid = read_optional_trimmed(&sys_dir.join("device/wwid"))
+        .or_else(|| read_optional_trimmed(&sys_dir.join("wwid")));
+    let model = read_optional_trimmed(&sys_dir.join("device/model"));
+    let size_bytes = fs::read_to_string(sys_dir.join("size"))
+        .ok()
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .map(|sectors| sectors.saturating_mul(512))
+        .unwrap_or(0);
+    if size_bytes == 0 {
+        return Err(format!(
+            "Cannot determine disk size for target '{}'.",
+            canon_str
+        ));
+    }
+    Ok(parse_disk_identity_fields(
+        canon_str, rdev, diskseq, serial, wwid, model, size_bytes,
+    ))
+}
+
+fn canonical_block_name(canon: &Path, canon_str: &str) -> Result<String, String> {
+    let Some(name) = canon_str.strip_prefix("/dev/") else {
+        return Err(format!("Target '{}' is not under /dev.", canon_str));
+    };
+    if name.is_empty() || name.contains('/') {
+        return Err(format!(
+            "Target '{}' does not resolve to a direct block device.",
+            canon.display()
+        ));
+    }
+    Ok(name.to_string())
+}
+
+impl DiskIdentity {
+    pub fn from_json(doc: &JsonValue) -> Result<Self, String> {
+        let entries = doc
+            .as_object()
+            .ok_or_else(|| "diskIdentity must be a JSON object".to_string())?;
+        let allowed = [
+            "path",
+            "rdev",
+            "major",
+            "minor",
+            "diskseq",
+            "serial",
+            "wwid",
+            "model",
+            "sizeBytes",
+        ];
+        for (k, _) in entries {
+            if !allowed.contains(&k.as_str()) {
+                return Err(format!("unknown diskIdentity field '{}'", k));
+            }
+        }
+        let string_field = |key: &str| -> Result<String, String> {
+            doc.get(key)
+                .and_then(JsonValue::as_str)
+                .filter(|s| !s.is_empty())
+                .map(|s| s.to_string())
+                .ok_or_else(|| format!("diskIdentity.{} must be a non-empty string", key))
+        };
+        let u64_field = |key: &str| -> Result<u64, String> {
+            doc.get(key)
+                .and_then(JsonValue::as_i64)
+                .filter(|n| *n >= 0)
+                .map(|n| n as u64)
+                .ok_or_else(|| format!("diskIdentity.{} must be a non-negative integer", key))
+        };
+        let opt_field = |key: &str| -> Result<Option<String>, String> {
+            match doc.get(key) {
+                None | Some(JsonValue::Null) => Ok(None),
+                Some(v) => v
+                    .as_str()
+                    .map(|s| Some(s.to_string()))
+                    .ok_or_else(|| format!("diskIdentity.{} must be a string or null", key)),
+            }
+        };
+        let path = string_field("path")?;
+        if !is_whole_disk_path(&path) {
+            return Err("diskIdentity.path must be a whole-disk path under /dev".into());
+        }
+        let rdev = u64_field("rdev")?;
+        let major = u64_field("major")? as u32;
+        let minor = u64_field("minor")? as u32;
+        let (expected_major, expected_minor) = disk_major_minor(rdev);
+        if (major, minor) != (expected_major, expected_minor) {
+            return Err("diskIdentity major/minor do not match rdev".into());
+        }
+        Ok(Self {
+            path,
+            rdev,
+            major,
+            minor,
+            diskseq: u64_field("diskseq")?,
+            serial: opt_field("serial")?,
+            wwid: opt_field("wwid")?,
+            model: opt_field("model")?,
+            size_bytes: u64_field("sizeBytes")?,
+        })
+    }
+
+    pub fn to_json(&self) -> JsonValue {
+        let opt = |v: &Option<String>| {
+            v.as_ref()
+                .map(|s| JsonValue::String(s.clone()))
+                .unwrap_or(JsonValue::Null)
+        };
+        JsonValue::Object(vec![
+            ("path".into(), JsonValue::String(self.path.clone())),
+            ("rdev".into(), JsonValue::Number(self.rdev as f64)),
+            ("major".into(), JsonValue::Number(self.major as f64)),
+            ("minor".into(), JsonValue::Number(self.minor as f64)),
+            ("diskseq".into(), JsonValue::Number(self.diskseq as f64)),
+            ("serial".into(), opt(&self.serial)),
+            ("wwid".into(), opt(&self.wwid)),
+            ("model".into(), opt(&self.model)),
+            (
+                "sizeBytes".into(),
+                JsonValue::Number(self.size_bytes as f64),
+            ),
+        ])
+    }
+
+    pub fn mismatch_description(&self, current: &Self) -> Option<String> {
+        if self.path != current.path {
+            return Some(format!("path {} -> {}", self.path, current.path));
+        }
+        if self.rdev != current.rdev {
+            return Some(format!("device number {} -> {}", self.rdev, current.rdev));
+        }
+        if (self.major, self.minor) != (current.major, current.minor) {
+            return Some(format!(
+                "major:minor {}:{} -> {}:{}",
+                self.major, self.minor, current.major, current.minor
+            ));
+        }
+        if self.diskseq != current.diskseq {
+            return Some(format!("diskseq {} -> {}", self.diskseq, current.diskseq));
+        }
+        if self.serial != current.serial {
+            return Some(format!("serial {:?} -> {:?}", self.serial, current.serial));
+        }
+        if self.wwid != current.wwid {
+            return Some(format!("wwid {:?} -> {:?}", self.wwid, current.wwid));
+        }
+        if self.model != current.model {
+            return Some(format!("model {:?} -> {:?}", self.model, current.model));
+        }
+        if self.size_bytes != current.size_bytes {
+            return Some(format!(
+                "size {} -> {} bytes",
+                self.size_bytes, current.size_bytes
+            ));
+        }
+        None
+    }
+}
+
+pub fn verify_unchanged_disk(
+    confirmed: &DiskIdentity,
+    disk: &str,
+    mounts_content: &str,
+) -> Result<(), String> {
+    if !is_whole_disk_target(disk) {
+        return Err("Target disk is no longer a whole-disk block device. Disk unchanged.".into());
+    }
+    if is_live_or_backing_disk(disk, mounts_content) {
+        return Err(format!(
+            "Safety guard triggered: '{}' now backs the running system or live media. Disk unchanged.",
+            disk
+        ));
+    }
+    let current = capture_disk_identity(disk)
+        .map_err(|e| format!("Target disk identity check failed: {}. Disk unchanged.", e))?;
+    if let Some(diff) = confirmed.mismatch_description(&current) {
+        return Err(format!(
+            "Target disk identity changed since confirmation ({}). Disk unchanged; rescan and confirm installation again.",
+            diff
+        ));
+    }
+    Ok(())
+}
+
 #[derive(Clone, Debug)]
 pub struct DiskCandidate {
+    pub identity: Option<DiskIdentity>,
     pub path: String,
     pub name: String,
     pub model: String,
@@ -263,6 +552,7 @@ pub fn discover_candidate_disks(mounts_content: &str) -> Vec<DiskCandidate> {
                 }
             }
         }
+        let identity = capture_disk_identity(&dev_path).ok();
         let sectors: u64 = fs::read_to_string(sys_dir.join("size"))
             .ok()
             .and_then(|s| s.trim().parse::<u64>().ok())
@@ -326,6 +616,7 @@ pub fn discover_candidate_disks(mounts_content: &str) -> Vec<DiskCandidate> {
 
         let is_live_media = matches_protected_set(&dev_path, &protected_devs);
         disks.push(DiskCandidate {
+            identity,
             path: dev_path,
             name,
             model,
@@ -385,5 +676,55 @@ mod tests {
         assert_eq!(parse_sysfs_devtype(disk_uevent), Some("disk"));
         assert_eq!(parse_sysfs_devtype(part_uevent), Some("partition"));
         assert_eq!(parse_sysfs_devtype("MAJOR=1\n"), None);
+    }
+
+    fn identity(diskseq: u64) -> DiskIdentity {
+        DiskIdentity {
+            path: "/dev/vda".into(),
+            rdev: 0xfe00,
+            major: 254,
+            minor: 0,
+            diskseq,
+            serial: Some("chosen".into()),
+            wwid: None,
+            model: Some("VirtIO Block Disk".into()),
+            size_bytes: 40 * 1024 * 1024 * 1024,
+        }
+    }
+
+    #[test]
+    fn test_identity_rejects_same_rdev_replacement_disk() {
+        let original = identity(1);
+        let replacement = identity(3);
+        assert_eq!(original.rdev, replacement.rdev);
+        assert_eq!((original.major, original.minor), (254, 0));
+        let diff = original
+            .mismatch_description(&replacement)
+            .expect("diskseq replacement must differ");
+        assert!(diff.contains("diskseq 1 -> 3"), "got {diff}");
+        let mut changed_serial = original.clone();
+        changed_serial.diskseq = 1;
+        changed_serial.serial = Some("other".into());
+        assert!(original
+            .mismatch_description(&changed_serial)
+            .unwrap()
+            .contains("serial"));
+        assert_eq!(original.mismatch_description(&original), None);
+    }
+
+    #[test]
+    fn test_identity_json_roundtrip_and_validation() {
+        let original = identity(1);
+        let encoded = original.to_json();
+        assert_eq!(DiskIdentity::from_json(&encoded).unwrap(), original);
+        let mut bad = encoded.clone();
+        bad.set("diskseq", JsonValue::Number(1.5));
+        assert!(DiskIdentity::from_json(&bad).is_err());
+        let mut wrong_major = encoded.clone();
+        wrong_major.set("major", JsonValue::Number(1.0));
+        assert!(DiskIdentity::from_json(&wrong_major).is_err());
+        let mut unknown = encoded;
+        unknown.set("extra", JsonValue::Bool(true));
+        assert!(DiskIdentity::from_json(&unknown).is_err());
     }
 }

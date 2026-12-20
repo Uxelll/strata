@@ -159,7 +159,7 @@ def write_update(disk, system, inventory, challenge):
     disk.write(f"{challenge} {system} {blocks}\n".encode())
 
 
-def boot(directory, phase, iso, encrypted, target_id, password, *, gnome=False, snapshot=None, update=None):
+def boot(directory, phase, iso, encrypted, target_id, password, *, gnome=False, snapshot=None, update=None, memory_mb=None):
     start = time.monotonic()
     live = phase == "install"
     print(f"Starting {phase}, encrypted={encrypted}", flush=True)
@@ -179,9 +179,12 @@ def boot(directory, phase, iso, encrypted, target_id, password, *, gnome=False, 
     serial = directory / "serial"
     serial.write_text("")
     fmt = "qcow2" if gnome else "raw"
+    if memory_mb is None:
+        memory_mb = (("8192" if live else "4096") if gnome
+                     else ("6144" if os.environ.get("GITHUB_ACTIONS") else "4096"))
     args = [
         QEMU, "-machine", "q35,accel=kvm", "-cpu", "host", "-smp", VCPUS,
-        "-m", ("8192" if live else "4096") if gnome else ("6144" if os.environ.get("GITHUB_ACTIONS") else "4096"),
+        "-m", str(memory_mb),
         "-display", "none", "-no-reboot", "-nic", "user,model=virtio-net-pci",
         "-qmp", "unix:control,server=on,wait=off", "-serial", "file:serial",
         "-drive", f"if=pflash,format=raw,readonly=on,file={FIRMWARE}/edk2-x86_64-code.fd",
@@ -376,15 +379,20 @@ if __name__ == "__main__":
     parser.add_argument("iso", type=Path, nargs="?")
     parser.add_argument("mode", choices=["plain", "luks"], nargs="?")
     parser.add_argument("--gnome", choices=["install", "smoke", "resume"])
+    parser.add_argument("--lite", action="store_true",
+                        help="build and install from origin-iso-lite in the documented 6 GiB VM")
     args = parser.parse_args()
     if os.geteuid() == 0:
         parser.error("run unprivileged")
     if args.gnome:
-        if args.iso or args.mode:
+        if args.iso or args.mode or args.lite:
             parser.error("--gnome uses the current Origin flake and a plain disk")
+    elif args.lite:
+        if args.iso or args.mode:
+            parser.error("--lite builds and uses the current origin-iso-lite")
     else:
         if not args.iso or not args.mode:
-            parser.error("provide an ISO and disk mode or --gnome")
+            parser.error("provide an ISO and disk mode, --gnome, or --lite")
         iso = args.iso.resolve(strict=True)
         if not iso.is_file() or iso.suffix != ".iso":
             parser.error("expected a regular ISO file")
@@ -394,10 +402,19 @@ if __name__ == "__main__":
         if args.gnome:
             gnome_test(directory, args.gnome)
             raise SystemExit(0)
+        if args.lite:
+            output = subprocess.check_output([
+                "nix", "build", "--no-update-lock-file", "--cores", BUILD_CORES, "--max-jobs", "2",
+                "--no-link", "--print-out-paths", ".#origin-iso-lite",
+            ], text=True).strip()
+            iso, = (Path(output) / "iso").glob("*.iso")
+            if not iso.is_file():
+                raise RuntimeError("missing Lite ISO after build")
         shutil.copyfile(FIRMWARE / "edk2-i386-vars.fd", directory / "vars.fd")
         with (directory / "target").open("xb") as disk:
             disk.truncate(40 * 1024**3)
         target_id = "strata-" + secrets.token_hex(6)
         password = secrets.token_hex(12)
         for phase in ("install", "first", "second"):
-            boot(directory, phase, iso, args.mode == "luks", target_id, password)
+            boot(directory, phase, iso, args.mode == "luks" if not args.lite else False,
+                 target_id, password, memory_mb=6144 if args.lite else None)

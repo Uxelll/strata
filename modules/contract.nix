@@ -262,5 +262,6 @@
     "extraUsers"
     "extraPackages"
     "confirmDisk"
+    "diskIdentity"
   ];
 }

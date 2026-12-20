@@ -8,7 +8,10 @@ use super::design_system::{
 use super::state::{ConfirmAction, PathTarget};
 use super::StrataApp;
 use crate::contract::{dns_modes, palettes, profiles};
-use crate::installer::{stage_dry_run_install, InstallerWizardState, PreflightReport};
+use crate::installer::{
+    capture_disk_identity, format_bytes_human, is_network_install_media, stage_dry_run_install,
+    verify_unchanged_disk, InstallerWizardState, PreflightReport,
+};
 use crate::state::profile_detail_for;
 use crate::theme::get_theme;
 use crate::ProgressEvent;
@@ -80,6 +83,7 @@ impl StrataApp {
             self.installer.gpus_cache = pf.gpus.clone();
             self.installer.prime_cache = pf.prime.clone();
             if let Some(elig) = pf.disks.iter().find(|d| d.eligible()) {
+                self.installer.selected_disk = elig.identity.clone();
                 let dp = elig.path.clone();
                 self.installer.disk.update(cx, |i, cx| i.set_text(dp, cx));
             }
@@ -100,6 +104,9 @@ impl StrataApp {
                 self.installer.prime_cache = loaded.prime.clone();
                 self.installer.edition = loaded.edition.clone();
                 self.installer.preseed_imported = true;
+                self.installer.selected_disk = loaded.disk_identity.or_else(|| {
+                    capture_disk_identity(loaded.disk.trim()).ok()
+                });
                 self.installer.profile = loaded.profile.clone();
                 self.installer.desktop_environment = loaded.desktop_environment.clone();
                 self.installer.palette = loaded.palette.clone();
@@ -179,6 +186,7 @@ impl StrataApp {
             gpus: self.installer.gpus_cache.clone(),
             prime: self.installer.prime_cache.clone(),
             target_root: PathBuf::from(self.installer.target_root.read(cx).text()),
+            disk_identity: self.installer.selected_disk.clone(),
         }
     }
 
@@ -679,6 +687,7 @@ impl StrataApp {
                     let title = format!("{} · {} ({})", d.size_gib, d.model, d.transport);
                     let sub = format!("{} · {} · {}", d.path, state, parts);
                     let dpath = d.path.clone();
+                    let identity = d.identity.clone();
                     let elig = d.eligible();
                     let mut card_choice = choice_card(
                         format!("in-dsel-{}", ix),
@@ -689,6 +698,7 @@ impl StrataApp {
                     );
                     if elig && !is_selected {
                         card_choice = card_choice.on_click(cx.listener(move |this, _, _, cx| {
+                            this.installer.selected_disk = identity.clone();
                             this.installer
                                 .disk
                                 .update(cx, |i, cx| i.set_text(dpath.clone(), cx));
@@ -904,6 +914,24 @@ impl StrataApp {
                     .into_any_element(),
                 btn("in-s2-next", "Set up account", BtnVariant::Suggested, false, &t)
                     .on_click(cx.listener(|this, _, _, cx| {
+                        if !this.cfg.dry_run.value {
+                            let disk = this.installer.disk.read(cx).text().trim().to_owned();
+                            let current = match capture_disk_identity(&disk) {
+                                Ok(id) => id,
+                                Err(e) => return this.set_status(false, e, cx),
+                            };
+                            let scanned = this.installer.preflight.as_ref().and_then(|pf| {
+                                pf.disks.iter().find(|d| d.path == current.path)
+                            });
+                            let selected = this.installer.selected_disk.as_ref()
+                                .filter(|id| id.path == current.path);
+                            let expected = selected.or_else(|| scanned.and_then(|d| d.identity.as_ref()));
+                            if expected != Some(&current) {
+                                this.set_status(false, "Drive changed or unavailable. Rescan hardware and select the drive again.", cx);
+                                return;
+                            }
+                            this.installer.selected_disk = Some(current);
+                        }
                         this.installer.current_step = 2;
                         cx.notify();
                     }))
@@ -1483,9 +1511,28 @@ impl StrataApp {
                     this.set_status(false, errs.join("\n"), cx);
                     return;
                 }
+                let mut target = wiz.disk.clone();
+                let mut warning = "";
+                if !this.cfg.dry_run.value {
+                    let Some(identity) = &wiz.disk_identity else {
+                        this.set_status(false, "Rescan hardware and select a drive before installing.", cx);
+                        return;
+                    };
+                    if let Err(e) = verify_unchanged_disk(identity, wiz.disk.trim(), &mounts) {
+                        this.set_status(false, e, cx);
+                        return;
+                    }
+                    target = format!("{} · {} · {} · Serial: {}", wiz.disk,
+                        identity.model.as_deref().unwrap_or("Unknown model"),
+                        format_bytes_human(identity.size_bytes),
+                        identity.serial.as_deref().unwrap_or("unavailable"));
+                    if is_network_install_media(&mounts) {
+                        warning = " Lite downloads and builds the system after erasing the drive. A network or build failure can leave it unbootable.";
+                    }
+                }
                 let plan_detail = format!(
                     "Target Drive:     {} (ALL DATA WILL BE ERASED)\nTarget Root:      {}\nComputer / User:  {} / {}\nSystem Profile:   {} · {}\nColor Theme:      {}\nLUKS2 Encryption: {}\nLocalization:     {}, keymap={}, tz={}\nDNS Policy:       {}\nSimulation Mode:  {}",
-                    wiz.disk,
+                    target,
                     wiz.target_root.display(),
                     wiz.hostname,
                     wiz.username,
@@ -1502,8 +1549,8 @@ impl StrataApp {
                 this.open_confirm(
                     "Confirm StrataOS installation",
                     format!(
-                        "DESTRUCTIVE OPERATION: Erase ALL data on {} and install StrataOS 2.0?",
-                        wiz.disk
+                        "DESTRUCTIVE OPERATION: Erase ALL data on {} and install StrataOS 2.0?{}",
+                        wiz.disk, warning
                     ),
                     Some(plan_detail),
                     "Erase drive & install",

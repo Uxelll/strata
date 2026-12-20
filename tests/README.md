@@ -109,6 +109,8 @@ Btrfs or XFS with reflinks makes private copies much faster.
 | `just vm-install` | Build or reuse the current full ISO, reject an invalid plan, install GNOME on a new plain disk, log in graphically twice and test recovery. Creates the local baseline. |
 | `just vm-smoke` | Cold boot a copy of the first shutdown, log in graphically and rerun the second boot checks. |
 | `just vm-resume` | Build and activate current Origin GNOME changes on a private copy of the running guest. Run desktop, helper, GNOME, network and recovery checks. |
+| `just vm-lite` | Build `.#origin-iso-lite` and complete an actual network installation in the documented 6 GiB UEFI VM, then cold-boot the target twice. |
+| `just vm-disk-replace` | Replace a virtual target disk with another disk that reuses the same device number during preflight; assert Disko is never invoked and the replacement stays byte-for-byte unchanged. |
 
 Run `just vm-install` once to create the installed disk. Then use
 `just vm-resume` after edits. Nix includes changes to tracked files without

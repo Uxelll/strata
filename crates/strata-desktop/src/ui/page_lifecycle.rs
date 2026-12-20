@@ -163,8 +163,8 @@ impl StrataApp {
                     row(&t)
                         .child(row_icon("updates", BadgeTone::Info, &t))
                         .child(row_text(
-                            "Update Nix package lockfile",
-                            "Refresh nixpkgs (nixos-unstable) in flake.lock",
+                            "Update flake.lock inputs",
+                            "Refresh all unlocked inputs (nixpkgs, disko) in a writable development checkout",
                             &t,
                         ))
                         .child(btn_click(
@@ -176,7 +176,7 @@ impl StrataApp {
                             cx.listener(|this, _, _, cx| {
                                 let cfg = this.cfg.clone();
                                 this.run_with_progress(
-                                    "Updating Nix packages",
+                                    "Updating flake.lock inputs",
                                     move |on_progress| update_flake_inputs(&cfg, on_progress),
                                     cx,
                                 );

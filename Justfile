@@ -79,6 +79,14 @@ vm-install:
 installer:
     bash scripts/preview-installer.sh
 
+# Complete a real installation from the lightweight network ISO in the documented 6 GiB VM
+vm-lite:
+    python3 tests/install-vm.py --lite
+
+# Verify a replacement disk reusing the target device number aborts before Disko
+vm-disk-replace:
+    python3 -B tests/disk-replacement-vm.py
+
 # Boot the existing ISO in UEFI with a disposable installation target
 vm-iso output="result":
     #!/usr/bin/env bash

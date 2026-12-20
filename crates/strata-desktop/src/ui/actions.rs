@@ -40,10 +40,22 @@ impl StrataApp {
         let cfg = self.cfg.clone();
         match action {
             ConfirmAction::Project(plan) => {
-                let result = plan.apply(cfg.dry_run.value);
-                self.packages.devenv_projects = crate::devenv::default_projects_dir()
-                    .map(|dir| crate::devenv::scan_projects_dir(&dir));
-                self.set_status(result.is_ok(), result.unwrap_or_else(|e| e), cx);
+                let dry_run = cfg.dry_run.value;
+                self.run_bg(
+                    move || {
+                        let result = plan.apply(dry_run);
+                        let projects = crate::devenv::default_projects_dir()
+                            .map(|dir| crate::devenv::scan_projects_dir(&dir))
+                            .unwrap_or_default();
+                        (result, projects)
+                    },
+                    move |this, (result, projects), cx| {
+                        this.packages.devenv_loading = false;
+                        this.packages.devenv_projects = Some(projects);
+                        this.set_status(result.is_ok(), result.unwrap_or_else(|e| e), cx);
+                    },
+                    cx,
+                );
             }
             ConfirmAction::Flatpak(id, user, expected) => {
                 self.run_with_progress(
@@ -52,7 +64,19 @@ impl StrataApp {
                         if crate::state::load_manifest(&cfg.manifest_path.value)? != *expected {
                             return Err("Configuration changed. Preview again.".into());
                         }
-                        crate::packages::install_flatpak_app(&id, user, cfg.dry_run.value, progress)
+                        let scope = crate::packages::flatpak_install_scope(&cfg, &expected)?;
+                        if scope.is_user() != user {
+                            return Err(
+                                "Active persistence scope changed. Preview the installation again."
+                                    .into(),
+                            );
+                        }
+                        crate::packages::install_flatpak_app(
+                            &id,
+                            scope.is_user(),
+                            cfg.dry_run.value,
+                            progress,
+                        )
                     },
                     cx,
                 );

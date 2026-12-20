@@ -142,9 +142,14 @@ and the packages used by `manifest.origin.json`. Nix reuses matching store
 paths while building your actual configuration. Keep networking available for
 hardware-specific packages, custom selections and missing build dependencies.
 For a smaller network-dependent image, build `.#origin-iso-lite`. It launches
-the installer directly in Cage. Both variants build the selected system in
-the live environment before partitioning. If the build fails, check the
-network and available live memory, then retry with the disk unchanged.
+the installer directly in Cage. The seeded image realizes the selected system
+in the live environment before partitioning. The Lite image checks live-store
+capacity, evaluates the selected configuration before partitioning, and
+realizes it into the target store after partitioning so the default
+installation fits the documented 6 GiB VM. If evaluation fails, check the
+network and selected profile, then retry with the disk unchanged. Run
+`just vm-lite` to complete an installation acceptance test from the Lite ISO
+in that 6 GiB configuration.
 
 **Alternative: stock NixOS LiveCD** (builds the installer on first use).
 
