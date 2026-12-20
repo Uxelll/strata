@@ -383,6 +383,7 @@ in
       tree
       neovim
     ]
+    ++ lib.optional cfg.features.containers pkgs.distrobox
     ++ lib.optional (cfg.features.scanning && cfg.desktop.enable) pkgs.kdePackages.skanpage
     ++ map (p: lib.getAttrFromPath (pkgAttrPath p) pkgs) (builtins.filter hasValidPkg cfg.extraPackages);
   };

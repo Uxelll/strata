@@ -129,6 +129,21 @@
           };
         };
 
+        strata-origin-iso-lite = nixpkgs.lib.nixosSystem {
+          system = defaultSystem;
+          modules = [
+            (import ./modules/iso.nix {
+              inherit nixpkgs disko self;
+              edition = "origin";
+            })
+            {
+              # Fast dev/test ISO: omits the offline target closure & nixpkgs/disko store seed
+              # and uses fast zstd compression for quick rebuilds and VM iteration.
+              isoImage.squashfsCompression = "zstd -Xcompression-level 3";
+            }
+          ];
+        };
+
         strata-origin-iso = nixpkgs.lib.nixosSystem {
           system = defaultSystem;
           modules = [
@@ -280,6 +295,7 @@
         } // nixpkgs.lib.optionalAttrs (system == defaultSystem) {
           iso = self.nixosConfigurations.strata-iso.config.system.build.isoImage;
           origin-iso = self.nixosConfigurations.strata-origin-iso.config.system.build.isoImage;
+          origin-iso-lite = self.nixosConfigurations.strata-origin-iso-lite.config.system.build.isoImage;
         }
       );
 

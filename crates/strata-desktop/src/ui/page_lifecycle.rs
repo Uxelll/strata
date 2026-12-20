@@ -101,19 +101,19 @@ impl StrataApp {
             ),
             Some((crate::lifecycle::PendingState::RebootRequired, _)) => (
                 "Restart to finish applying changes".into(),
-                "A new system version is staged for the next boot.".into(),
+                "A new system version is staged for the next boot.",
                 BadgeTone::Warn,
                 "power",
             ),
             Some((crate::lifecycle::PendingState::Synced, _)) => (
                 "System is up to date".into(),
-                "Your running system matches your saved configuration.".into(),
+                "Your running system matches your saved configuration.",
                 BadgeTone::Ok,
                 "check-circle",
             ),
             _ => (
                 "Build a preview before switching".into(),
-                "Review the closure diff so you know what will change. A preview does not modify the running system.".into(),
+                "Review the closure diff so you know what will change. A preview does not modify the running system.",
                 BadgeTone::Info,
                 "updates",
             ),

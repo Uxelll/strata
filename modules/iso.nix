@@ -29,6 +29,11 @@ in
   networking.hostName = if isOrigin then "strata-origin-live" else "strata-live";
   networking.networkmanager.enable = lib.mkDefault true;
 
+  # Trim live installer size & speed up squashfs compression (full offline images override as needed).
+  documentation.enable = lib.mkDefault false;
+  documentation.nixos.enable = lib.mkDefault false;
+  isoImage.squashfsCompression = lib.mkDefault "zstd -Xcompression-level 6";
+
   nix.settings.experimental-features = [
     "nix-command"
     "flakes"

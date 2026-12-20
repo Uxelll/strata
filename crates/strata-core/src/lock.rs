@@ -594,27 +594,13 @@ impl FwupdRefreshSwitchGuard {
     }
 
     fn enter_with_bin(systemctl: String) -> Self {
-        // Query both units in a single systemctl invocation instead of separate is-active/show/is-failed calls.
-        let states_out = Command::new(&systemctl)
-            .args([
-                "show",
-                "-p",
-                "ActiveState",
-                "--value",
-                "fwupd-refresh.timer",
-                "fwupd-refresh.service",
-            ])
+        let timer_was_active = Command::new(&systemctl)
+            .args(["is-active", "--quiet", "fwupd-refresh.timer"])
             .stdin(Stdio::null())
+            .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .output()
-            .ok()
-            .filter(|o| o.status.success())
-            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-            .unwrap_or_default();
-        let mut lines = states_out.lines().map(str::trim);
-        let timer_state = lines.next().unwrap_or_default();
-        let service_state = lines.next().unwrap_or_default();
-        let timer_was_active = timer_state == "active";
+            .status()
+            .is_ok_and(|s| s.success());
 
         if timer_was_active {
             let _ = Command::new(&systemctl)
@@ -626,8 +612,27 @@ impl FwupdRefreshSwitchGuard {
         }
 
         // `fwupd-refresh.service` is Type=oneshot, so while executing its ActiveState is
-        // `activating` (where `systemctl is-active` returns 3).
-        if matches!(service_state, "active" | "activating" | "reloading") {
+        // `activating` (where `systemctl is-active` returns 3). Query ActiveState directly.
+        let service_state = Command::new(&systemctl)
+            .args([
+                "show",
+                "-p",
+                "ActiveState",
+                "--value",
+                "fwupd-refresh.service",
+            ])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .unwrap_or_default();
+
+        if matches!(
+            service_state.as_str(),
+            "active" | "activating" | "reloading"
+        ) {
             let _ = Command::new(&systemctl)
                 .args(["stop", "fwupd-refresh.service"])
                 .stdin(Stdio::null())
@@ -636,7 +641,15 @@ impl FwupdRefreshSwitchGuard {
                 .status();
         }
 
-        if service_state == "failed" {
+        let service_failed = service_state == "failed"
+            || Command::new(&systemctl)
+                .args(["is-failed", "--quiet", "fwupd-refresh.service"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success());
+        if service_failed {
             let _ = Command::new(&systemctl)
                 .args(["reset-failed", "fwupd-refresh.service"])
                 .stdin(Stdio::null())

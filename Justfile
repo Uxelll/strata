@@ -47,6 +47,10 @@ test-ui:
 # Check the packaged application and exercise its graphical workflows
 test-e2e: test-integration test-ui
 
+# Build the fast, lightweight Origin ISO for quick testing (no offline store seed)
+iso-lite:
+    nix --extra-experimental-features 'nix-command flakes' build .#origin-iso-lite
+
 # All 11 host-platform Nix checks
 check:
     scripts/verify.sh check

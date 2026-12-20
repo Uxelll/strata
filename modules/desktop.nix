@@ -79,6 +79,42 @@ in
       Indexing-Enabled=false
     ''; };
 
+    # ── GNOME Debloat (Mirror Plasma Exclusions & Disable Unused Daemons) ───
+    services.gnome = lib.mkIf (!plasma) {
+      games.enable = false;
+      gnome-initial-setup.enable = false;
+      localsearch.enable = false;
+      tinysparql.enable = false;
+      rygel.enable = false;
+      gnome-user-share.enable = false;
+      gnome-remote-desktop.enable = false;
+      gnome-software.enable = false;
+      gnome-browser-connector.enable = false;
+      evolution-data-server.enable = lib.mkIf (cfg.edition == "origin") false;
+    };
+
+    environment.gnome.excludePackages = with pkgs; lib.optionals (!plasma) ([
+      gnome-tour
+      gnome-user-docs
+      yelp
+      epiphany
+      gnome-console
+      gnome-maps
+      gnome-weather
+      gnome-contacts
+      gnome-calendar
+      gnome-clocks
+      gnome-music
+      gnome-characters
+      gnome-connections
+      gnome-font-viewer
+      gnome-logs
+      gnome-backgrounds
+      decibels
+      showtime
+      snapshot
+    ] ++ lib.optional (!cfg.features.scanning) simple-scan);
+
     # ── PipeWire Low-Latency Audio & Multimedia ─────────────────────────────
     services.pulseaudio.enable = false;
     services.pipewire = {
@@ -160,6 +196,27 @@ in
     };
 
     services.flatpak.enable = cfg.features.flatpak;
+
+    # Register Flathub automatically when Flatpak is enabled (non-blocking, offline-safe).
+    systemd.services.strata-flatpak-flathub = lib.mkIf cfg.features.flatpak {
+      description = "Ensure Flathub remote is registered for Flatpak";
+      after = [ "network-online.target" ];
+      wants = [ "network-online.target" ];
+      wantedBy = [ "multi-user.target" ];
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = true;
+      };
+      script = ''
+        ${pkgs.flatpak}/bin/flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo || true
+      '';
+    };
+
+    # Run AppImages directly from GitHub Releases with zero packaging wait.
+    programs.appimage = {
+      enable = true;
+      binfmt = true;
+    };
 
     # ── Curated Everyday Desktop Suite ──────────────────────────────────────
     environment.systemPackages = with pkgs; [

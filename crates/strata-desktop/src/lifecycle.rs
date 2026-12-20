@@ -14,7 +14,6 @@ use crate::schema::{is_valid_username, normalize_to_v2, validate_manifest};
 use crate::snapshot::list_snapshots;
 use crate::state::{default_manifest_template, get_edition, load_manifest};
 use crate::VERSION;
-use std::collections::BTreeMap;
 use std::env;
 use std::fs;
 use std::io::{BufRead, BufReader};
