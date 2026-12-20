@@ -7,4 +7,5 @@ build/
 *.bak-*
 *.qcow2
 .direnv/
+.devenv/
 /artifacts/
