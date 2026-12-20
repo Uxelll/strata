@@ -57,7 +57,7 @@ in
   # Trim live installer size & speed up squashfs compression (full offline images override as needed).
   documentation.enable = lib.mkDefault false;
   documentation.nixos.enable = lib.mkDefault false;
-  isoImage.squashfsCompression = lib.mkDefault "zstd -Xcompression-level 6";
+  isoImage.squashfsCompression = lib.mkDefault "zstd -Xcompression-level 1";
 
   nix.settings.experimental-features = [
     "nix-command"

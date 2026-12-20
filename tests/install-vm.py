@@ -341,7 +341,8 @@ def gnome_test(directory, mode):
             return
 
         output = subprocess.check_output([
-            "nix", "build", "--no-update-lock-file", "--no-link", "--print-out-paths", ".#origin-iso",
+            "nix", "build", "--no-update-lock-file", "--cores", BUILD_CORES, "--max-jobs", "2",
+            "--no-link", "--print-out-paths", ".#origin-iso",
         ], text=True).strip()
         iso, = (Path(output) / "iso").glob("*.iso")
         if not iso.is_file() or flake_source() != source:

@@ -158,7 +158,7 @@
             {
               # Fast dev/test ISO: minimal cage Wayland kiosk, no offline store seed,
               # and fast zstd compression for quick rebuilds and VM iteration.
-              isoImage.squashfsCompression = "zstd -Xcompression-level 3";
+              isoImage.squashfsCompression = "zstd -Xcompression-level 1";
             }
           ];
         };
@@ -169,6 +169,7 @@
             (import ./modules/iso.nix {
               inherit nixpkgs disko self;
               edition = "origin";
+              session = "cage";
               offlineSeed = (strataLib.mkStrataSystem {
                 system = defaultSystem;
                 manifestFile = ./manifest.origin.json;
