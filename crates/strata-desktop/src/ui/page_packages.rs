@@ -8,13 +8,13 @@ use super::state::{ConfirmAction, PathTarget};
 use super::software::{FEATURED, PICKS};
 use super::StrataApp;
 use crate::devenv::{default_projects_dir, scan_projects_dir, write_devenv_files};
-use crate::lifecycle::{check_flake_inputs, update_flake_inputs};
+use crate::lifecycle::check_flake_inputs;
 use crate::packages::{
     builtin_package_group, compute_package_sync_for_config, install_flatpak_app,
     redundant_builtin_packages, PackageSyncReport, PackageSyncState, PackageVerifyInfo,
     VerifyStatus,
 };
-use crate::state::{add_packages, list_packages, parse_package_input, remove_packages, set_feature};
+use crate::state::{add_packages, list_packages, parse_package_input, remove_packages};
 use gpui::{div, prelude::*, px, AnyElement, ClipboardItem, Context, Div, FontWeight, Window};
 use std::collections::{HashMap, HashSet};
 
@@ -1079,116 +1079,64 @@ impl StrataApp {
             .and_then(|v| v.as_str())
             .unwrap_or("origin")
             == "origin";
-        let feat = |name: &str, default: bool| {
-            doc.get_path(&["features", name])
-                .and_then(|v| v.as_bool())
-                .unwrap_or(default)
-        };
-        let flatpak_on = feat("flatpak", !is_origin);
-        let containers_on = feat("containers", false);
-        let nix_ld_on = feat("nixLd", false);
-
-        let toggle_btn = |id: &'static str, feature: &'static str, enabled: bool, cx: &mut Context<Self>| {
-            let cfg = self.cfg.clone();
-            let next = !enabled;
-            btn_click(
-                id,
-                if enabled { "Disable" } else { "Enable" },
-                if enabled {
-                    BtnVariant::Flat
-                } else {
-                    BtnVariant::Suggested
-                },
-                false,
-                &t,
-                cx.listener(move |this, _, _, cx| {
-                    let cfg = cfg.clone();
-                    this.run_save(None, move || set_feature(&cfg, feature, next), cx);
-                }),
-            )
-        };
-
-        let source_rows = vec![
-            row(&t)
-                .child(icon("package", 18.0, t.accent))
-                .child(row_text(
-                    "Flatpak (Flathub)",
-                    "Sandboxed, up-to-date GUI apps without rebuilding NixOS. Flathub is registered automatically after rebuild.",
-                    &t,
-                ))
-                .child(status_badge(
-                    if flatpak_on { "ENABLED" } else { "OFF" },
-                    if flatpak_on {
-                        BadgeTone::Ok
-                    } else {
-                        BadgeTone::Muted
-                    },
-                    &t,
-                ))
-                .child(toggle_btn("src-toggle-flatpak", "flatpak", flatpak_on, cx)),
-            row(&t)
-                .child(icon("terminal", 18.0, t.accent))
-                .child(row_text(
-                    "Distrobox (Arch Linux · pacman & AUR)",
-                    "Run Arch inside Podman with yay/paru and export apps to your desktop menu via distrobox-export.",
-                    &t,
-                ))
-                .child(status_badge(
-                    if containers_on { "ENABLED" } else { "OFF" },
-                    if containers_on {
-                        BadgeTone::Ok
-                    } else {
-                        BadgeTone::Muted
-                    },
-                    &t,
-                ))
-                .child(toggle_btn(
-                    "src-toggle-containers",
-                    "containers",
-                    containers_on,
-                    cx,
-                )),
-            row(&t)
-                .child(icon("apps", 18.0, t.accent))
-                .child(row_text(
-                    "AppImage (GitHub Releases)",
-                    "Run downloaded .AppImage apps directly on desktop via programs.appimage + binfmt.",
-                    &t,
-                ))
-                .child(status_badge("BUILT IN", BadgeTone::Ok, &t)),
-            row(&t)
-                .child(icon("settings", 18.0, t.accent))
-                .child(row_text(
-                    "Generic Linux Binaries (nix-ld)",
-                    "Allows running unpatched prebuilt Linux CLI binaries and tarballs.",
-                    &t,
-                ))
-                .child(status_badge(
-                    if nix_ld_on { "ENABLED" } else { "OFF" },
-                    if nix_ld_on {
-                        BadgeTone::Ok
-                    } else {
-                        BadgeTone::Muted
-                    },
-                    &t,
-                ))
-                .child(toggle_btn("src-toggle-nixld", "nixLd", nix_ld_on, cx)),
-        ];
-
+        let flatpak_on = doc
+            .get_path(&["features", "flatpak"])
+            .and_then(|v| v.as_bool())
+            .unwrap_or(!is_origin);
+        let containers_on = doc
+            .get_path(&["features", "containers"])
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
         let preset = doc
             .get_path(&["persistence", "preset"])
             .and_then(|v| v.as_str())
             .unwrap_or(if is_origin { "minimal" } else { "workstation" });
-        let flatpak_cmd = if preset == "minimal" {
-            "flatpak install --user flathub <app-id>"
-        } else {
-            "flatpak install flathub <app-id>"
-        };
-        let flatpak_hint = if preset == "minimal" {
-            "Uses --user so apps persist on Origin's minimal layout"
-        } else {
-            "After enabling Flatpak & rebuilding"
-        };
+        let user_scope = preset == "minimal";
+
+        let fp_input = self.packages.flatpak_input.clone();
+        let fp_dry_run = self.cfg.dry_run.value;
+        let flathub_card = rows_card(
+            &t,
+            vec![if flatpak_on {
+                row(&t)
+                    .child(div().flex_1().min_w(px(220.0)).child(fp_input.clone()))
+                    .child(btn_click(
+                        "src-flatpak-install",
+                        "Install",
+                        BtnVariant::Suggested,
+                        self.worker_busy,
+                        &t,
+                        cx.listener(move |this, _, _, cx| {
+                            let app_id = fp_input.read(cx).text().trim().to_string();
+                            this.run_with_progress(
+                                "Installing from Flathub",
+                                move |on_progress| {
+                                    install_flatpak_app(&app_id, user_scope, fp_dry_run, on_progress)
+                                },
+                                cx,
+                            );
+                        }),
+                    ))
+            } else {
+                row(&t)
+                    .child(icon("package", 16.0, t.fg_muted))
+                    .child(row_text(
+                        "Flatpak is off",
+                        "Enable it in Usage & features to install Flathub apps here.",
+                        &t,
+                    ))
+                    .child(btn_click(
+                        "src-open-features",
+                        "Open Usage & features",
+                        BtnVariant::Flat,
+                        false,
+                        &t,
+                        cx.listener(|this, _, _, cx| {
+                            this.switch_to_page("profiles", cx);
+                        }),
+                    ))
+            }],
+        );
 
         let copy_row = |id: &'static str,
                         title: &'static str,
@@ -1211,109 +1159,62 @@ impl StrataApp {
                 ))
         };
 
-        let user_scope = preset == "minimal";
-        let fp_input = self.packages.flatpak_input.clone();
-        let fp_dry_run = self.cfg.dry_run.value;
-        let flatpak_install_row = row(&t)
-            .child(div().flex_1().min_w(px(220.0)).child(fp_input.clone()))
-            .child(btn_click(
-                "src-flatpak-install",
-                "Install from Flathub",
-                BtnVariant::Suggested,
-                self.worker_busy || !flatpak_on,
-                &t,
-                cx.listener(move |this, _, _, cx| {
-                    let app_id = fp_input.read(cx).text().trim().to_string();
-                    this.run_with_progress(
-                        "Installing from Flathub",
-                        move |on_progress| {
-                            install_flatpak_app(&app_id, user_scope, fp_dry_run, on_progress)
-                        },
-                        cx,
-                    );
-                }),
-            ));
-
-        let quick_cmds = rows_card(
-            &t,
-            vec![
-                flatpak_install_row,
-                copy_row("src-copy-flatpak", "Install from Flathub (CLI)", flatpak_hint, flatpak_cmd, cx),
-                copy_row(
-                    "src-copy-arch",
-                    "Create Arch + AUR container",
-                    "After enabling Distrobox & rebuilding",
-                    "distrobox create --name arch --image archlinux:latest",
-                    cx,
-                ),
-                copy_row(
-                    "src-copy-export",
-                    "Export Arch app to desktop menu",
-                    "Inside the Arch container",
-                    "distrobox-export --app <name>",
-                    cx,
-                ),
-                row(&t)
-                    .child(row_text(
-                        "Update Nix package versions",
-                        "Refresh nixpkgs (nixos-unstable) lockfile in one click",
-                        &t,
-                    ))
-                    .child(btn_click(
-                        "src-update-flake",
-                        "Update Nix",
-                        BtnVariant::Suggested,
-                        self.worker_busy,
-                        &t,
-                        cx.listener(|this, _, _, cx| {
-                            let cfg = this.cfg.clone();
-                            this.run_with_progress(
-                                "Updating Nix packages",
-                                move |on_progress| update_flake_inputs(&cfg, on_progress),
-                                cx,
-                            );
-                        }),
-                    )),
-            ],
-        );
-
-        let review_btn = btn_click(
-            "src-review-apply",
-            "Review & Apply",
-            BtnVariant::Suggested,
-            false,
-            &t,
-            cx.listener(|this, _, _, cx| {
-                this.switch_to_page("lifecycle", cx);
-            }),
-        )
-        .into_any_element();
-
-        div()
+        let mut sections = div()
             .w_full()
             .min_w(px(0.0))
             .flex()
             .flex_col()
             .gap(px(16.0))
-            .child(notice(
-                BadgeTone::Info,
-                "Install software from multiple sources",
-                "Toggle Flatpak, Distrobox (Arch/AUR), or nix-ld below, then review and apply your changes.",
-                Some(review_btn),
-                &t,
-            ))
-            .child(rows_card(&t, source_rows))
             .child(
                 div()
                     .w_full()
                     .min_w(px(0.0))
                     .flex()
                     .flex_col()
-                    .gap(px(8.0))
-                    .child(section_title("Quick commands", None, None, &t))
-                    .child(quick_cmds),
-            )
-            .into_any_element()
+                    .child(section_title(
+                        "Flathub",
+                        Some(if user_scope {
+                            "Installs per-user so apps persist on Origin's minimal layout."
+                        } else {
+                            "Install sandboxed GUI apps without rebuilding."
+                        }),
+                        None,
+                        &t,
+                    ))
+                    .child(flathub_card),
+            );
+
+        if containers_on {
+            sections = sections.child(
+                div()
+                    .w_full()
+                    .min_w(px(0.0))
+                    .flex()
+                    .flex_col()
+                    .child(section_title("Arch / AUR (Distrobox)", None, None, &t))
+                    .child(rows_card(
+                        &t,
+                        vec![
+                            copy_row(
+                                "src-copy-arch",
+                                "Create Arch container",
+                                "Run once in a terminal",
+                                "distrobox create --name arch --image archlinux:latest",
+                                cx,
+                            ),
+                            copy_row(
+                                "src-copy-export",
+                                "Export GUI app",
+                                "Run inside the Arch container",
+                                "distrobox-export --app <name>",
+                                cx,
+                            ),
+                        ],
+                    )),
+            );
+        }
+
+        sections.into_any_element()
     }
 
     fn render_packages_devenv(&self, cx: &mut Context<Self>) -> AnyElement {
