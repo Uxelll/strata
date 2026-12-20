@@ -25,7 +25,8 @@ use strata_core::installer::{
 use strata_core::json::JsonValue;
 use strata_core::lock::{
     ensure_no_symlink_components, ensure_subtree_has_no_symlinks, is_root, sha256_hex,
-    write_secret_file_direct, FileLock, FwupdRefreshSwitchGuard, O_NOFOLLOW_FLAG,
+    unique_snapshot_path, write_secret_file_direct, FileLock, FwupdRefreshSwitchGuard,
+    O_NOFOLLOW_FLAG,
 };
 use strata_core::schema::{is_valid_username, validate_manifest};
 use strata_core::state::atomic_write_manifest_file;
@@ -764,23 +765,7 @@ pub fn handle_priv_op(op: &str, args: &[String]) -> Result<(), String> {
                 .duration_since(UNIX_EPOCH)
                 .map(|d| d.as_secs())
                 .unwrap_or(0);
-            let mut dest = snap_dir.join(format!("{}-{}", label, ts));
-            if fs::symlink_metadata(&dest).is_ok() {
-                let mut chosen = None;
-                for suffix in 1..=99u32 {
-                    let cand = snap_dir.join(format!("{}-{}-{}", label, ts, suffix));
-                    if fs::symlink_metadata(&cand).is_err() {
-                        chosen = Some(cand);
-                        break;
-                    }
-                }
-                dest = chosen.ok_or_else(|| {
-                    format!(
-                        "snapshot name collision at {} (wait 1s or choose a different label)",
-                        dest.display()
-                    )
-                })?;
-            }
+            let dest = unique_snapshot_path(&snap_dir, &label, ts)?;
             let mut cmd = Command::new("btrfs");
             cmd.args(["subvolume", "snapshot", "-r", "--", "/persist"])
                 .arg(&dest);
