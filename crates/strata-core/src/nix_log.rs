@@ -29,22 +29,61 @@ struct RawNixLog<'a> {
     fields: Option<Vec<serde_json::Value>>,
 }
 
+/// Strips ANSI CSI (`\x1b[...`) and OSC (`\x1b]...`) escape sequences from log text.
+pub fn strip_ansi(input: &str) -> String {
+    if !input.contains('\x1b') {
+        return input.to_string();
+    }
+    let mut out = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' {
+            match chars.peek().copied() {
+                Some('[') => {
+                    let _ = chars.next();
+                    for next in chars.by_ref() {
+                        if ('@'..='~').contains(&next) {
+                            break;
+                        }
+                    }
+                }
+                Some(']') => {
+                    let _ = chars.next();
+                    while let Some(next) = chars.next() {
+                        if next == '\x07' {
+                            break;
+                        }
+                        if next == '\x1b' && chars.peek() == Some(&'\\') {
+                            let _ = chars.next();
+                            break;
+                        }
+                    }
+                }
+                _ => out.push(c),
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 /// Parses a single stderr/stdout line emitted by Nix (with or without `--log-format internal-json`).
 /// Returns `None` for noisy low-level internal-json events (e.g. `stop`, `setPhase`, `result` ticks)
 /// that do not carry user-facing status lines.
 pub fn parse_nix_log_line(line: &str) -> Option<NixLogEvent> {
     let trimmed = line.trim();
     let Some(json_part) = trimmed.strip_prefix("@nix ") else {
-        return Some(NixLogEvent::Plain(line.to_string()));
+        return Some(NixLogEvent::Plain(strip_ansi(line)));
     };
 
     let Ok(raw) = serde_json::from_str::<RawNixLog<'_>>(json_part) else {
-        return Some(NixLogEvent::Plain(line.to_string()));
+        return Some(NixLogEvent::Plain(strip_ansi(line)));
     };
 
     match raw.action {
         "msg" => {
-            let text = raw.msg.unwrap_or_default().trim().to_string();
+            let text = strip_ansi(raw.msg.unwrap_or_default().trim());
             if text.is_empty() {
                 None
             } else {
@@ -93,7 +132,7 @@ pub fn parse_nix_log_line(line: &str) -> Option<NixLogEvent> {
                     Some(NixLogEvent::SubstituteStart { path })
                 }
                 _ => {
-                    let text = raw.text.unwrap_or_default().trim().to_string();
+                    let text = strip_ansi(raw.text.unwrap_or_default().trim());
                     if text.is_empty() {
                         None
                     } else {
@@ -157,6 +196,31 @@ mod tests {
         assert_eq!(
             parse_nix_log_line("setting up /etc..."),
             Some(NixLogEvent::Plain("setting up /etc...".into()))
+        );
+    }
+
+    #[test]
+    fn test_strip_ansi_removes_nix_color_codes() {
+        let colored = r#"@nix {"action":"msg","level":0,"msg":"\u001b[31;1merror:\u001b[0m Cannot build '\u001b[35;1m/nix/store/abc-foo.drv\u001b[0m'."}"#;
+        assert_eq!(
+            parse_nix_log_line(colored),
+            Some(NixLogEvent::Message {
+                text: "error: Cannot build '/nix/store/abc-foo.drv'.".into(),
+                is_error: true,
+            })
+        );
+        assert_eq!(
+            parse_nix_log_line("\x1b[31;1merror:\x1b[0m plain"),
+            Some(NixLogEvent::Plain("error: plain".into()))
+        );
+        // OSC 8 hyperlinks terminated by BEL (\x07) and ST (\x1b\\)
+        assert_eq!(
+            strip_ansi("\x1b]8;;https://nixos.org\x07NixOS\x1b]8;;\x07"),
+            "NixOS"
+        );
+        assert_eq!(
+            strip_ansi("\x1b]8;;https://nixos.org\x1b\\NixOS\x1b]8;;\x1b\\"),
+            "NixOS"
         );
     }
 }

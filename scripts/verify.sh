@@ -42,7 +42,7 @@ verify() {
       system=$("${nix_cmd[@]}" eval --impure --raw --expr builtins.currentSystem)
       local checks=(app)
       if [[ $mode == check ]]; then
-        checks+=(origin stateless storage performance network security desktop design-system orchestration matrix)
+        checks+=(origin stateless storage performance network security desktop design-system orchestration matrix tack-pins)
       fi
       echo "Running ${#checks[@]} Strata checks for $system (cores=$cores, max-jobs=$jobs)..."
       local target targets=()
@@ -61,7 +61,7 @@ verify() {
         local pids=() fail=0
         local g1=(".#checks.$system.matrix")
         local g2=(".#checks.$system.performance" ".#checks.$system.app" ".#checks.$system.orchestration" ".#checks.$system.stateless")
-        local g3=(".#checks.$system.desktop" ".#checks.$system.origin" ".#checks.$system.storage" ".#checks.$system.network" ".#checks.$system.security" ".#checks.$system.design-system")
+        local g3=(".#checks.$system.desktop" ".#checks.$system.origin" ".#checks.$system.storage" ".#checks.$system.network" ".#checks.$system.security" ".#checks.$system.design-system" ".#checks.$system.tack-pins")
         local per_group_cores=$(( (cores + 2) / 3 ))
         (( per_group_cores < 1 )) && per_group_cores=1
         local gbuild=("${nix_cmd[@]}" build --no-link --no-update-lock-file --cores "$per_group_cores" --max-jobs 1 -L)

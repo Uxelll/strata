@@ -169,7 +169,7 @@
             (import ./modules/iso.nix {
               inherit nixpkgs disko self;
               edition = "origin";
-              session = "cage";
+              session = "plasma";
               offlineSeed = (strataLib.mkStrataSystem {
                 system = defaultSystem;
                 manifestFile = ./manifest.origin.json;

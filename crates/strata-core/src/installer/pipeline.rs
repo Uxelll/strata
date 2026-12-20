@@ -594,6 +594,8 @@ fn run_logged_command_with_progress(
     }
     drop(tx);
 
+    let mut first_err: Vec<String> = Vec::new();
+    let mut saw_err = false;
     let mut recent_lines: VecDeque<String> = VecDeque::with_capacity(64);
     let mut line_count: usize = 0;
     let mut copied_count: usize = 0;
@@ -606,8 +608,10 @@ fn run_logged_command_with_progress(
     let mut exited_at: Option<Instant> = None;
     const PROGRESS_THROTTLE: Duration = Duration::from_millis(50);
 
-    let handle_line = |line: String,
+    let handle_line = |raw_line: String,
                        logger: &mut BufferedInstallLogger,
+                       first_err: &mut Vec<String>,
+                       saw_err: &mut bool,
                        recent_lines: &mut VecDeque<String>,
                        line_count: &mut usize,
                        copied_count: &mut usize,
@@ -616,8 +620,19 @@ fn run_logged_command_with_progress(
                        last_detail: &mut String,
                        last_emit: &mut Instant,
                        emit: &mut dyn FnMut(ProgressEvent)| {
+        let line = crate::nix_log::strip_ansi(&raw_line);
         *line_count += 1;
         logger.write_line(&line);
+        if !*saw_err {
+            let lower = line.to_ascii_lowercase();
+            if lower.contains("error:") || lower.contains("failed") || lower.contains("cannot build")
+            {
+                *saw_err = true;
+            }
+        }
+        if *saw_err && first_err.len() < 20 {
+            first_err.push(line.clone());
+        }
         if recent_lines.len() >= 60 {
             recent_lines.pop_front();
         }
@@ -674,6 +689,8 @@ fn run_logged_command_with_progress(
                 handle_line(
                     line,
                     &mut logger,
+                    &mut first_err,
+                    &mut saw_err,
                     &mut recent_lines,
                     &mut line_count,
                     &mut copied_count,
@@ -699,6 +716,8 @@ fn run_logged_command_with_progress(
                             handle_line(
                                 line,
                                 &mut logger,
+                                &mut first_err,
+                                &mut saw_err,
                                 &mut recent_lines,
                                 &mut line_count,
                                 &mut copied_count,
@@ -750,10 +769,13 @@ fn run_logged_command_with_progress(
         });
         Ok(())
     } else {
-        Err((
-            status.code().unwrap_or(1),
-            recent_lines.into_iter().collect(),
-        ))
+        let mut combined = first_err;
+        for line in recent_lines {
+            if !combined.iter().any(|existing| existing == &line) {
+                combined.push(line);
+            }
+        }
+        Err((status.code().unwrap_or(1), combined))
     }
 }
 
@@ -803,6 +825,8 @@ fn run_capture_stdout_streaming_stderr(
     drop(tx);
 
     let mut stdout_lines: Vec<String> = Vec::new();
+    let mut first_err: Vec<String> = Vec::new();
+    let mut saw_err = false;
     let mut recent_err: VecDeque<String> = VecDeque::with_capacity(64);
     let mut line_count: usize = 0;
     let start = Instant::now();
@@ -810,22 +834,37 @@ fn run_capture_stdout_streaming_stderr(
     let mut exit_status: Option<std::process::ExitStatus> = None;
     let mut exited_at: Option<Instant> = None;
 
+    let mut record_err = |logger: &mut BufferedInstallLogger, line: &str| -> Option<String> {
+        let parsed = crate::nix_log::parse_nix_log_line(line)?;
+        let clean_line = crate::nix_log::format_nix_log_event(&parsed);
+        logger.write_line(&clean_line);
+        if !saw_err {
+            let lower = clean_line.to_ascii_lowercase();
+            if lower.contains("error:") || lower.contains("failed") || lower.contains("cannot build")
+            {
+                saw_err = true;
+            }
+        }
+        if saw_err && first_err.len() < 20 {
+            first_err.push(clean_line.clone());
+        }
+        if recent_err.len() >= 60 {
+            recent_err.pop_front();
+        }
+        recent_err.push_back(clean_line.clone());
+        Some(clean_line)
+    };
+
     loop {
         match rx.recv_timeout(Duration::from_millis(200)) {
             Ok((is_out, line)) => {
                 if is_out {
                     stdout_lines.push(line);
                 } else {
-                    let Some(parsed) = crate::nix_log::parse_nix_log_line(&line) else {
+                    let Some(clean_line) = record_err(&mut logger, &line) else {
                         continue;
                     };
-                    let clean_line = crate::nix_log::format_nix_log_event(&parsed);
                     line_count += 1;
-                    logger.write_line(&clean_line);
-                    if recent_err.len() >= 60 {
-                        recent_err.pop_front();
-                    }
-                    recent_err.push_back(clean_line.clone());
                     if last_emit.elapsed() < Duration::from_millis(50) {
                         continue;
                     }
@@ -862,11 +901,7 @@ fn run_capture_stdout_streaming_stderr(
                             if is_out {
                                 stdout_lines.push(line);
                             } else {
-                                logger.write_line(&line);
-                                if recent_err.len() >= 60 {
-                                    recent_err.pop_front();
-                                }
-                                recent_err.push_back(line);
+                                let _ = record_err(&mut logger, &line);
                             }
                         }
                         break;
@@ -902,7 +937,13 @@ fn run_capture_stdout_streaming_stderr(
     if status.success() {
         Ok(stdout_lines.join("\n").trim().to_string())
     } else {
-        Err((status.code().unwrap_or(1), recent_err.into_iter().collect()))
+        let mut combined = first_err;
+        for line in recent_err {
+            if !combined.iter().any(|existing| existing == &line) {
+                combined.push(line);
+            }
+        }
+        Err((status.code().unwrap_or(1), combined))
     }
 }
 
@@ -1306,7 +1347,7 @@ pub fn execute_install_pipeline(
         ));
     apply_nix_resource_args(&mut preflight, &res_profile, None);
     run_capture_stdout_streaming_stderr(&mut preflight,"Checking target system before partitioning",9,15,on_progress)
-        .map_err(|(_,lines)|format!("Target build failed. Disk unchanged. Check connectivity, available memory and the selected profile. {}",lines.join("\n")))?;
+        .map_err(|(_,lines)|format!("Target build failed. Disk unchanged. Check connectivity, available memory and the selected profile. Full log: {}.\n{}",INSTALL_LOG_PATH,lines.join("\n")))?;
     let system = fs::canonicalize(system).map_err(|e| format!("Missing preflight system: {e}"))?;
     if !system.join("bin/switch-to-configuration").is_file() {
         return Err("Target system is incomplete. Disk unchanged.".into());
@@ -2013,5 +2054,66 @@ mod tests {
                 .as_deref()
                 .is_some_and(|l| l.contains("Created EFI boot entry"))
         }));
+    }
+
+    #[test]
+    fn test_capture_stdout_streaming_stderr_preserves_root_error_and_strips_ansi() {
+        let mut cmd = Command::new("sh");
+        cmd.args([
+            "-c",
+            r#"printf '@nix {"action":"msg","level":0,"msg":"\u001b[31;1merror:\u001b[0m root fetch failed: DNS timeout"}\n' >&2
+i=0
+while [ $i -lt 90 ]; do
+  printf '@nix {"action":"msg","level":0,"msg":"\u001b[31;1merror:\u001b[0m Cannot build drv-%d.drv (1 dependency failed)"}\n' "$i" >&2
+  i=$((i + 1))
+done
+exit 1"#,
+        ]);
+        let mut events = Vec::new();
+        let (_, lines) =
+            run_capture_stdout_streaming_stderr(&mut cmd, "Preflight", 9, 15, &mut |ev| {
+                events.push(ev)
+            })
+            .expect_err("command must fail");
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("root fetch failed: DNS timeout")),
+            "root error must not be evicted by 90 cascading lines: {:?}",
+            lines
+        );
+        assert!(
+            lines.iter().all(|l| !l.contains('\x1b')),
+            "ANSI escape codes must be stripped from error lines"
+        );
+        assert!(
+            events.iter().all(|e| {
+                e.log_line
+                    .as_deref()
+                    .is_none_or(|l| !l.contains('\x1b'))
+            }),
+            "ANSI escape codes must be stripped from streamed progress events"
+        );
+    }
+
+    #[test]
+    fn test_logged_command_preserves_root_error_and_strips_ansi() {
+        let mut cmd = Command::new("sh");
+        cmd.args([
+            "-c",
+            r#"printf '\033[31;1merror:\033[0m root disk failure\n' >&2
+i=0
+while [ $i -lt 85 ]; do
+  printf 'cascade line %d\n' "$i" >&2
+  i=$((i + 1))
+done
+exit 1"#,
+        ]);
+        let mut events = Vec::new();
+        let (_, lines) =
+            run_logged_command_with_progress(&mut cmd, "Disko", 25, 42, &mut |ev| events.push(ev))
+                .expect_err("command must fail");
+        assert!(lines.iter().any(|l| l.contains("root disk failure")));
+        assert!(lines.iter().all(|l| !l.contains('\x1b')));
     }
 }
