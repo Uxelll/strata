@@ -307,6 +307,7 @@ impl StrataApp {
                 last_search_query: String::new(),
                 last_search_hits: Vec::new(),
                 last_search_error: None,
+                devenv_projects: None,
             },
             persist: PersistenceState {
                 preset: "workstation".into(),

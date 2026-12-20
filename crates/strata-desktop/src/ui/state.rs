@@ -269,6 +269,7 @@ pub struct PackagesState {
     pub last_search_query: String,
     pub(super) last_search_hits: Vec<super::software::StoreApp>,
     pub last_search_error: Option<String>,
+    pub devenv_projects: Option<Vec<crate::devenv::ProjectEntry>>,
 }
 
 pub struct PersistenceState {

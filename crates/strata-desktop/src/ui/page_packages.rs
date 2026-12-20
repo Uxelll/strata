@@ -7,6 +7,7 @@ use super::design_system::{
 use super::state::{ConfirmAction, PathTarget};
 use super::software::{FEATURED, PICKS};
 use super::StrataApp;
+use crate::devenv::{default_projects_dir, scan_projects_dir, write_devenv_files};
 use crate::lifecycle::{check_flake_inputs, update_flake_inputs};
 use crate::packages::{
     builtin_package_group, compute_package_sync_for_config, install_flatpak_app,
@@ -122,6 +123,25 @@ impl StrataApp {
                     this.packages.tab = 2;
                     cx.notify();
                 })),
+            )
+            .child(
+                segment(
+                    "pkg-tab-devenv",
+                    "Dev Envs",
+                    self.packages.tab == 3,
+                    &t,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.packages.tab = 3;
+                    if this.packages.devenv_projects.is_none() {
+                        this.packages.devenv_projects = Some(
+                            default_projects_dir()
+                                .map(|d| scan_projects_dir(&d))
+                                .unwrap_or_default(),
+                        );
+                    }
+                    cx.notify();
+                })),
             );
 
         let toolbar = div()
@@ -198,8 +218,10 @@ impl StrataApp {
             self.render_packages_installed(all_pkgs, doc, sync, overlap_set, cx)
         } else if self.packages.tab == 1 {
             self.render_packages_discover(doc, &declared_set, cx)
-        } else {
+        } else if self.packages.tab == 2 {
             self.render_packages_sources(doc, cx)
+        } else {
+            self.render_packages_devenv(cx)
         };
 
         div()
@@ -1291,6 +1313,109 @@ impl StrataApp {
                     .child(section_title("Quick commands", None, None, &t))
                     .child(quick_cmds),
             )
+            .into_any_element()
+    }
+
+    fn render_packages_devenv(&self, cx: &mut Context<Self>) -> AnyElement {
+        let t = self.tokens;
+        let projects = self.packages.devenv_projects.as_deref().unwrap_or(&[]);
+
+        let refresh_btn = btn_click(
+            "devenv-refresh",
+            "Rescan",
+            BtnVariant::Flat,
+            false,
+            &t,
+            cx.listener(|this, _, _, cx| {
+                this.packages.devenv_projects = Some(
+                    default_projects_dir()
+                        .map(|d| scan_projects_dir(&d))
+                        .unwrap_or_default(),
+                );
+                cx.notify();
+            }),
+        )
+        .into_any_element();
+
+        let content = if projects.is_empty() {
+            rows_card(
+                &t,
+                vec![row(&t)
+                    .child(icon("terminal", 16.0, t.fg_muted))
+                    .child(row_text(
+                        "No projects found in ~/Projects",
+                        "Create a project folder under ~/Projects and click Rescan to detect its stack.",
+                        &t,
+                    ))],
+            )
+        } else {
+            let mut rows_out = Vec::with_capacity(projects.len());
+            for (idx, proj) in projects.iter().enumerate() {
+                let labels = proj.detected.labels();
+                let subtitle = if labels.is_empty() {
+                    "No language markers detected".to_string()
+                } else {
+                    format!("Detected: {}", labels.join(", "))
+                };
+                let proj_path = proj.path.clone();
+                let proj_stack = proj.detected;
+                let proj_name = proj.name.clone();
+                let action = if proj.has_devenv {
+                    status_badge("READY", BadgeTone::Ok, &t).into_any_element()
+                } else {
+                    btn_click(
+                        format!("devenv-create-{idx}"),
+                        "Create devenv.nix",
+                        BtnVariant::Suggested,
+                        false,
+                        &t,
+                        cx.listener(move |this, _, _, cx| {
+                            match write_devenv_files(&proj_path, &proj_stack, false) {
+                                Ok(msg) => {
+                                    this.packages.devenv_projects = Some(
+                                        default_projects_dir()
+                                            .map(|d| scan_projects_dir(&d))
+                                            .unwrap_or_default(),
+                                    );
+                                    this.set_status(true, msg, cx);
+                                }
+                                Err(err) => {
+                                    this.set_status(
+                                        false,
+                                        format!("Could not set up {proj_name}: {err}"),
+                                        cx,
+                                    );
+                                }
+                            }
+                        }),
+                    )
+                    .into_any_element()
+                };
+
+                rows_out.push(
+                    row(&t)
+                        .child(icon("terminal", 16.0, t.accent))
+                        .child(row_text(proj.name.clone(), subtitle, &t))
+                        .child(action),
+                );
+            }
+            rows_card(&t, rows_out)
+        };
+
+        div()
+            .w_full()
+            .min_w(px(0.0))
+            .flex()
+            .flex_col()
+            .gap(px(16.0))
+            .child(notice(
+                BadgeTone::Info,
+                "Per-project dev environments (devenv)",
+                "Scans ~/Projects for Cargo.toml, pyproject.toml, package.json, go.mod, and CMakeLists.txt, and creates devenv.nix + .envrc without touching existing files.",
+                Some(refresh_btn),
+                &t,
+            ))
+            .child(content)
             .into_any_element()
     }
 }
