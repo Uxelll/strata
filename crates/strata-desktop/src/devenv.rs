@@ -7,8 +7,18 @@
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 pub const ENVRC_CONTENT: &str = "eval \"$(devenv direnvrc)\"\nuse devenv\n";
+const MAX_ENVRC_BYTES: usize = 64 * 1024;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DirenvState {
+    #[default]
+    Unavailable,
+    Allowed,
+    Blocked,
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DevStack {
@@ -99,39 +109,128 @@ impl ProjectEntry {
 
 #[derive(Default)]
 pub(crate) struct ProjectScan {
-    pub projects: Vec<(ProjectEntry, Setup)>,
+    pub projects: Vec<(ProjectEntry, Setup, DirenvState)>,
     pub missing: Vec<&'static str>,
 }
 
-fn missing_tools(path: &std::ffi::OsStr) -> Vec<&'static str> {
+fn find_tool(path: &std::ffi::OsStr, name: &str) -> Option<PathBuf> {
     use std::os::unix::fs::PermissionsExt;
+    std::env::split_paths(path).find_map(|dir| {
+        if !dir.is_absolute() {
+            return None;
+        }
+        let candidate = dir.join(name);
+        candidate
+            .metadata()
+            .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+            .then_some(candidate)
+    })
+}
+
+fn find_direnv() -> Option<PathBuf> {
+    find_tool(&std::env::var_os("PATH").unwrap_or_default(), "direnv")
+}
+
+fn missing_tools(path: &std::ffi::OsStr) -> Vec<&'static str> {
     ["devenv", "direnv"]
         .into_iter()
-        .filter(|name| {
-            !std::env::split_paths(path).any(|dir| {
-                dir.is_absolute()
-                    && dir
-                        .join(name)
-                        .metadata()
-                        .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-            })
-        })
+        .filter(|name| find_tool(path, name).is_none())
         .collect()
 }
 
+fn apply_env_overrides(cmd: &mut Command, env_overrides: &[(&str, &std::ffi::OsStr)]) {
+    for &(key, val) in env_overrides {
+        cmd.env(key, val);
+    }
+}
+
+fn direnv_status_with(
+    direnv: &Path,
+    dir: &Path,
+    env_overrides: &[(&str, &std::ffi::OsStr)],
+) -> DirenvState {
+    let expected = match fs::canonicalize(dir.join(".envrc")) {
+        Ok(p) => p,
+        Err(_) => return DirenvState::Unavailable,
+    };
+    let mut cmd = Command::new(direnv);
+    cmd.args(["status", "--json"])
+        .current_dir(dir)
+        .stdin(Stdio::null());
+    apply_env_overrides(&mut cmd, env_overrides);
+    let Ok(out) = cmd.output() else {
+        return DirenvState::Unavailable;
+    };
+    if !out.status.success() {
+        return DirenvState::Unavailable;
+    }
+    let Ok(doc) = serde_json::from_slice::<serde_json::Value>(&out.stdout) else {
+        return DirenvState::Unavailable;
+    };
+    let Some(found) = doc.pointer("/state/foundRC") else {
+        return DirenvState::Unavailable;
+    };
+    let Some(found_path) = found.get("path").and_then(|v| v.as_str()) else {
+        return DirenvState::Unavailable;
+    };
+    let found_canon = fs::canonicalize(found_path).unwrap_or_else(|_| PathBuf::from(found_path));
+    if found_canon != expected {
+        return DirenvState::Unavailable;
+    }
+    match found.get("allowed").and_then(|v| v.as_i64()) {
+        Some(0) => DirenvState::Allowed,
+        Some(1) | Some(2) => DirenvState::Blocked,
+        _ => DirenvState::Unavailable,
+    }
+}
+
+fn run_direnv_cmd(
+    direnv: &Path,
+    subcmd: &str,
+    target: &Path,
+    env_overrides: &[(&str, &std::ffi::OsStr)],
+) -> Result<(), String> {
+    let mut cmd = Command::new(direnv);
+    cmd.arg(subcmd).arg(target).stdin(Stdio::null());
+    apply_env_overrides(&mut cmd, env_overrides);
+    let out = cmd
+        .output()
+        .map_err(|e| format!("failed to run direnv {subcmd}: {e}"))?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        if stderr.is_empty() {
+            Err(format!("direnv {subcmd} exited with {}", out.status))
+        } else {
+            Err(stderr)
+        }
+    }
+}
+
 pub(crate) fn scan_workspace() -> ProjectScan {
+    let path_env = std::env::var_os("PATH").unwrap_or_default();
+    let direnv = find_tool(&path_env, "direnv");
     let projects = default_projects_dir()
         .map(|dir| scan_projects_dir(&dir))
         .unwrap_or_default()
         .into_iter()
         .map(|project| {
             let setup = project.setup();
-            (project, setup)
+            let direnv_state = if project.has_envrc {
+                direnv
+                    .as_deref()
+                    .map(|bin| direnv_status_with(bin, &project.path, &[]))
+                    .unwrap_or(DirenvState::Unavailable)
+            } else {
+                DirenvState::Unavailable
+            };
+            (project, setup, direnv_state)
         })
         .collect();
     ProjectScan {
         projects,
-        missing: missing_tools(&std::env::var_os("PATH").unwrap_or_default()),
+        missing: missing_tools(&path_env),
     }
 }
 
@@ -284,6 +383,124 @@ fn verify(path: &Path, content: &str) -> Result<(), String> {
         ))
     }
 }
+fn read_bounded_regular(path: &Path, limit: usize) -> Result<Vec<u8>, String> {
+    use std::os::unix::fs::OpenOptionsExt;
+    if !present(path)? {
+        return Err(format!("{} is missing. Rescan before continuing.", path.display()));
+    }
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(crate::lock::O_NOFOLLOW_FLAG)
+        .open(path)
+        .map_err(|e| e.to_string())?;
+    let meta = file.metadata().map_err(|e| e.to_string())?;
+    if !meta.is_file() {
+        return Err(format!("Refusing non-regular file {}", path.display()));
+    }
+    if meta.len() > limit as u64 {
+        return Err(format!(
+            "{} exceeds the {} KiB preview limit. Review and allow it manually.",
+            path.display(),
+            limit / 1024
+        ));
+    }
+    let mut buf = Vec::with_capacity((meta.len() as usize).min(limit) + 1);
+    file.take(limit as u64 + 1)
+        .read_to_end(&mut buf)
+        .map_err(|e| e.to_string())?;
+    if buf.len() > limit {
+        return Err(format!(
+            "{} exceeds the {} KiB preview limit. Review and allow it manually.",
+            path.display(),
+            limit / 1024
+        ));
+    }
+    Ok(buf)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DirenvAllowPlan {
+    path: PathBuf,
+    identity: (u64, u64),
+    content: Vec<u8>,
+}
+
+impl DirenvAllowPlan {
+    pub fn inspect(dir: &Path) -> Result<Self, String> {
+        use std::os::fd::AsRawFd;
+        use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+        let meta = fs::symlink_metadata(dir).map_err(|e| e.to_string())?;
+        if !meta.is_dir() {
+            return Err("Expected a real project directory".into());
+        }
+        let fd = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(crate::lock::O_NOFOLLOW_FLAG)
+            .open(dir)
+            .map_err(|e| e.to_string())?;
+        let fd_meta = fd.metadata().map_err(|e| e.to_string())?;
+        if (fd_meta.dev(), fd_meta.ino()) != (meta.dev(), meta.ino()) || !fd_meta.is_dir() {
+            return Err("Project changed. Rescan.".into());
+        }
+        let root = PathBuf::from(format!("/proc/self/fd/{}", fd.as_raw_fd()));
+        let content = read_bounded_regular(&root.join(".envrc"), MAX_ENVRC_BYTES)?;
+        Ok(Self {
+            path: dir.into(),
+            identity: (fd_meta.dev(), fd_meta.ino()),
+            content,
+        })
+    }
+
+    pub fn preview(&self) -> String {
+        let body = String::from_utf8_lossy(&self.content);
+        format!("{}\n\n{}", self.path.join(".envrc").display(), body.trim_end())
+    }
+
+    pub fn apply(&self, dry_run: bool) -> Result<String, String> {
+        let direnv = find_direnv();
+        self.apply_with_direnv(dry_run, direnv.as_deref(), &[])
+    }
+
+    fn apply_with_direnv(
+        &self,
+        dry_run: bool,
+        direnv: Option<&Path>,
+        env_overrides: &[(&str, &std::ffi::OsStr)],
+    ) -> Result<String, String> {
+        use std::os::fd::AsRawFd;
+        use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+        if dry_run {
+            return Ok(self.preview());
+        }
+        let direnv = direnv.ok_or_else(|| {
+            "direnv is not installed. Enable developer tools first.".to_string()
+        })?;
+        let fd = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(crate::lock::O_NOFOLLOW_FLAG)
+            .open(&self.path)
+            .map_err(|e| e.to_string())?;
+        let meta = fd.metadata().map_err(|e| e.to_string())?;
+        if (meta.dev(), meta.ino()) != self.identity || !meta.is_dir() {
+            return Err("Project changed. Rescan.".into());
+        }
+        let root = PathBuf::from(format!("/proc/self/fd/{}", fd.as_raw_fd()));
+        let env_fd_path = root.join(".envrc");
+        let current = read_bounded_regular(&env_fd_path, MAX_ENVRC_BYTES)?;
+        if current != self.content {
+            return Err(".envrc changed since preview. Rescan and review again.".into());
+        }
+        let envrc_path = self.path.join(".envrc");
+        run_direnv_cmd(direnv, "allow", &envrc_path, env_overrides)?;
+        let after = read_bounded_regular(&env_fd_path, MAX_ENVRC_BYTES);
+        if after.as_deref() != Ok(self.content.as_slice()) {
+            let _ = run_direnv_cmd(direnv, "deny", &envrc_path, env_overrides);
+            return Err(".envrc changed during approval and was denied. Rescan.".into());
+        }
+        Ok(format!("Allowed direnv for {}.", self.path.display()))
+    }
+}
+
 impl ProjectPlan {
     pub fn inspect(dir: &Path, stack: DevStack) -> Result<Self, String> {
         use std::os::unix::fs::MetadataExt;
@@ -309,6 +526,10 @@ impl ProjectPlan {
             keep,
         })
     }
+    pub fn keeps_envrc(&self) -> bool {
+        self.keep
+    }
+
     pub fn preview(&self) -> String {
         format!(
             "{} · {} devenv.nix · {}\n{}",
@@ -321,12 +542,23 @@ impl ProjectPlan {
             if self.keep {
                 "Keep .envrc".to_string()
             } else {
-                format!("Create .envrc:\n{}", ENVRC_CONTENT.trim_end())
+                format!("Create and allow .envrc:\n{}", ENVRC_CONTENT.trim_end())
             },
             render_devenv_nix(&self.stack)
         )
     }
+
     pub fn apply(&self, dry_run: bool) -> Result<String, String> {
+        let direnv = find_direnv();
+        self.apply_with_direnv(dry_run, direnv.as_deref(), &[])
+    }
+
+    fn apply_with_direnv(
+        &self,
+        dry_run: bool,
+        direnv: Option<&Path>,
+        env_overrides: &[(&str, &std::ffi::OsStr)],
+    ) -> Result<String, String> {
         use std::os::fd::AsRawFd;
         use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
         if dry_run {
@@ -351,10 +583,28 @@ impl ProjectPlan {
             create(&nix, &content)?;
         }
         verify(&nix, &content)?;
+        let mut direnv_note: Option<String> = None;
         if !self.keep {
             create(&env, ENVRC_CONTENT)
                 .map_err(|e| format!("devenv.nix retained. Rescan to retry .envrc: {e}"))?;
             verify(&env, ENVRC_CONTENT)?;
+            if let Some(direnv) = direnv {
+                let envrc_path = self.path.join(".envrc");
+                match run_direnv_cmd(direnv, "allow", &envrc_path, env_overrides) {
+                    Ok(()) => {
+                        if verify(&env, ENVRC_CONTENT).is_err() {
+                            let _ = run_direnv_cmd(direnv, "deny", &envrc_path, env_overrides);
+                            return Err(
+                                ".envrc changed during approval and was denied. Rescan.".into(),
+                            );
+                        }
+                        direnv_note = Some(" and allowed direnv.".to_string());
+                    }
+                    Err(e) => {
+                        direnv_note = Some(format!(" (direnv allow failed: {e})."));
+                    }
+                }
+            }
         } else if !present(&env)? {
             return Err(".envrc disappeared. Rescan.".into());
         }
@@ -364,7 +614,7 @@ impl ProjectPlan {
             if self.keep {
                 " (kept existing .envrc)."
             } else {
-                "."
+                direnv_note.as_deref().unwrap_or(".")
             }
         ))
     }
@@ -447,6 +697,7 @@ mod tests {
         let Some(direnv) = std::env::var_os("STRATA_TEST_DIRENV") else {
             return;
         };
+        let direnv = PathBuf::from(direnv);
         let root = std::env::temp_dir().join(format!(
             "strata-plan-direnv-{}-{}",
             std::process::id(),
@@ -456,8 +707,12 @@ mod tests {
                 .unwrap_or(0)
         ));
         let project = root.join("project");
+        let existing = root.join("existing");
+        let kept = root.join("kept");
         let bin = root.join("bin");
         fs::create_dir_all(&project).unwrap();
+        fs::create_dir_all(&existing).unwrap();
+        fs::create_dir_all(&kept).unwrap();
         fs::create_dir_all(&bin).unwrap();
         let devenv = bin.join("devenv");
         fs::write(
@@ -469,50 +724,99 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             fs::set_permissions(&devenv, fs::Permissions::from_mode(0o755)).unwrap();
         }
+        let path_val = std::ffi::OsString::from(format!(
+            "{}:{}",
+            bin.display(),
+            std::env::var("PATH").unwrap_or_default()
+        ));
+        let cfg_home = root.join(".config");
+        let data_home = root.join(".local/share");
+        let cache_home = root.join(".cache");
+        let env_overrides: [(&str, &std::ffi::OsStr); 5] = [
+            ("HOME", root.as_os_str()),
+            ("XDG_CONFIG_HOME", cfg_home.as_os_str()),
+            ("XDG_DATA_HOME", data_home.as_os_str()),
+            ("XDG_CACHE_HOME", cache_home.as_os_str()),
+            ("PATH", path_val.as_os_str()),
+        ];
+
         let stack = DevStack {
             rust: true,
             ..Default::default()
         };
-        write_devenv_files(&project, &stack, false).unwrap();
+        let plan = ProjectPlan::inspect(&project, stack).unwrap();
+        let msg = plan
+            .apply_with_direnv(false, Some(&direnv), &env_overrides)
+            .unwrap();
+        assert!(msg.contains("allowed direnv"), "unexpected msg: {msg}");
         assert_eq!(
             fs::read_to_string(project.join(".envrc")).unwrap(),
             ENVRC_CONTENT
         );
-        let path = format!(
-            "{}:{}",
-            bin.display(),
-            std::env::var("PATH").unwrap_or_default()
+        assert_eq!(
+            direnv_status_with(&direnv, &project, &env_overrides),
+            DirenvState::Allowed
         );
-        let allow = std::process::Command::new(&direnv)
-            .args(["allow"])
-            .arg(&project)
-            .env("HOME", &root)
-            .env("XDG_CONFIG_HOME", root.join(".config"))
-            .env("XDG_DATA_HOME", root.join(".local/share"))
-            .env("XDG_CACHE_HOME", root.join(".cache"))
-            .env("PATH", &path)
-            .output()
-            .unwrap();
-        assert!(
-            allow.status.success(),
-            "direnv allow failed: {}",
-            String::from_utf8_lossy(&allow.stderr)
-        );
-        let exec = std::process::Command::new(&direnv)
+        let exec = Command::new(&direnv)
             .args(["exec", project.to_str().unwrap(), "sh", "-c"])
             .arg("test \"$STRATA_GENERATED_TOOL\" = active")
             .env("HOME", &root)
-            .env("XDG_CONFIG_HOME", root.join(".config"))
-            .env("XDG_DATA_HOME", root.join(".local/share"))
-            .env("XDG_CACHE_HOME", root.join(".cache"))
-            .env("PATH", &path)
+            .env("XDG_CONFIG_HOME", &cfg_home)
+            .env("XDG_DATA_HOME", &data_home)
+            .env("XDG_CACHE_HOME", &cache_home)
+            .env("PATH", &path_val)
             .output()
             .unwrap();
         assert!(
             exec.status.success(),
-            "generated .envrc failed to activate: {}",
+            "generated .envrc failed to activate without manual direnv allow: {}",
             String::from_utf8_lossy(&exec.stderr)
         );
+
+        fs::write(existing.join("devenv.nix"), "{ }\n").unwrap();
+        fs::write(existing.join(".envrc"), ENVRC_CONTENT).unwrap();
+        assert_eq!(
+            direnv_status_with(&direnv, &existing, &env_overrides),
+            DirenvState::Blocked
+        );
+        let stale = DirenvAllowPlan::inspect(&existing).unwrap();
+        assert!(stale.preview().contains("use devenv"));
+        fs::write(existing.join(".envrc"), "export CHANGED=1\n").unwrap();
+        assert!(stale
+            .apply_with_direnv(false, Some(&direnv), &env_overrides)
+            .is_err());
+        assert_eq!(
+            direnv_status_with(&direnv, &existing, &env_overrides),
+            DirenvState::Blocked
+        );
+        fs::write(existing.join(".envrc"), ENVRC_CONTENT).unwrap();
+        let fresh = DirenvAllowPlan::inspect(&existing).unwrap();
+        fresh
+            .apply_with_direnv(true, Some(&direnv), &env_overrides)
+            .unwrap();
+        assert_eq!(
+            direnv_status_with(&direnv, &existing, &env_overrides),
+            DirenvState::Blocked
+        );
+        fresh
+            .apply_with_direnv(false, Some(&direnv), &env_overrides)
+            .unwrap();
+        assert_eq!(
+            direnv_status_with(&direnv, &existing, &env_overrides),
+            DirenvState::Allowed
+        );
+
+        fs::write(kept.join(".envrc"), "# user custom envrc\n").unwrap();
+        let keep_plan = ProjectPlan::inspect(&kept, stack).unwrap();
+        assert!(keep_plan.keeps_envrc());
+        keep_plan
+            .apply_with_direnv(false, Some(&direnv), &env_overrides)
+            .unwrap();
+        assert_eq!(
+            direnv_status_with(&direnv, &kept, &env_overrides),
+            DirenvState::Blocked
+        );
+
         let _ = fs::remove_dir_all(&root);
     }
     #[test]

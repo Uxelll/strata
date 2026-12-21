@@ -154,6 +154,40 @@ exit 1
         assert (custom / "devenv.nix").read_text() == "{}"
         assert not (custom / ".envrc").exists()
 
+    tools_bin = Path.home() / "tools-bin"
+    tools_bin.mkdir()
+    allowed_db = Path("/tmp/direnv-allowed.txt")
+    (tools_bin / "devenv").write_text("#!/bin/sh\nexit 0\n")
+    (tools_bin / "devenv").chmod(0o700)
+    (tools_bin / "direnv").write_text(f"""#!/bin/sh
+db="{allowed_db}"
+case "$1" in
+  status)
+    p="$PWD/.envrc"
+    code=1
+    if [ -f "$db" ] && grep -Fxq "$p" "$db"; then code=0; fi
+    printf '{{"state":{{"foundRC":{{"allowed":%s,"path":"%s"}}}}}}\\n' "$code" "$p"
+    ;;
+  allow)
+    printf '%s\\n' "$2" >> "$db"
+    ;;
+  deny)
+    if [ -f "$db" ]; then grep -Fxv "$2" "$db" > "$db.tmp" || true; mv "$db.tmp" "$db"; fi
+    ;;
+esac
+""")
+    (tools_bin / "direnv").chmod(0o700)
+    with launch(STRATA_PAGE="packages", STRATA_DRY_RUN="0",
+                PATH=f"{tools_bin}:{os.environ['PATH']}") as window:
+        capture(window, "direnv-packages", "installed apps")
+        x("mousemove", "--window", window, "525", "170", "click", "1")
+        capture(window, "direnv-blocked", "direnv blocked")
+        x("mousemove", "--window", window, "1099", "333", "click", "1")
+        capture(window, "direnv-confirm", "allow direnv for this project", crop="440x60+390+255")
+        x("mousemove", "--window", window, "738", "476", "click", "1")
+        capture(window, "direnv-allowed", "active (direnv allowed)", absent="direnv blocked")
+    assert str(project / ".envrc") in allowed_db.read_text().splitlines()
+
     manifest = Path.home() / "manifest.json"
     original = json.loads(Path("/fixture/manifest.json").read_text())
     del original["features"]["projectTools"]

@@ -7,7 +7,7 @@ use super::design_system::{
 use super::software::{FEATURED, PICKS};
 use super::state::{ConfirmAction, PathTarget};
 use super::StrataApp;
-use crate::devenv::{scan_workspace, ProjectPlan, Setup};
+use crate::devenv::{scan_workspace, DirenvAllowPlan, DirenvState, ProjectPlan, Setup};
 use crate::lifecycle::check_flake_inputs;
 use crate::packages::{
     compute_package_sync_for_config, is_valid_flatpak_id, PackageSyncReport, PackageSyncState,
@@ -1370,7 +1370,7 @@ impl StrataApp {
             )
         } else {
             let mut rows_out = Vec::with_capacity(projects.len());
-            for (idx, (proj, setup)) in projects.iter().enumerate() {
+            for (idx, (proj, setup, direnv_state)) in projects.iter().enumerate() {
                 let labels = proj.detected.labels();
                 if !query.is_empty()
                     && !proj.name.to_lowercase().contains(&query)
@@ -1387,6 +1387,8 @@ impl StrataApp {
                 };
                 let proj_path = proj.path.clone();
                 let proj_stack = proj.detected;
+                let allow_only = matches!(setup, Setup::Existing)
+                    && *direnv_state == DirenvState::Blocked;
                 let button = match setup {
                     Setup::New => Some("Review setup"),
                     Setup::KeepEnvrc => {
@@ -1394,10 +1396,20 @@ impl StrataApp {
                         Some("Review devenv.nix")
                     }
                     Setup::Recover => Some("Review recovery"),
-                    Setup::Existing => {
-                        subtitle.push_str(" · devenv.nix and .envrc present");
-                        None
-                    }
+                    Setup::Existing => match direnv_state {
+                        DirenvState::Allowed => {
+                            subtitle.push_str(" · Active (direnv allowed)");
+                            None
+                        }
+                        DirenvState::Blocked => {
+                            subtitle.push_str(" · direnv blocked");
+                            Some("Allow direnv")
+                        }
+                        DirenvState::Unavailable => {
+                            subtitle.push_str(" · devenv.nix and .envrc present");
+                            None
+                        }
+                    },
                     Setup::Manual => {
                         subtitle.push_str(
                             " · Existing devenv.nix · Review manually before using devenv shell",
@@ -1410,7 +1422,45 @@ impl StrataApp {
                         None
                     }
                 };
-                let action = if let Some(label) = button {
+                let action = if allow_only {
+                    let scan_seq = self.packages.devenv_scan_seq;
+                    btn_click(
+                        format!("devenv-allow-{idx}"),
+                        "Allow direnv",
+                        BtnVariant::Suggested,
+                        loading,
+                        &t,
+                        cx.listener(move |this, _, _, cx| {
+                            let path = proj_path.clone();
+                            this.run_bg(
+                                move || DirenvAllowPlan::inspect(&path),
+                                move |this, res, cx| {
+                                    if this.packages.devenv_scan_seq != scan_seq
+                                        || this.packages.tab != 3
+                                        || this.active_page != "packages"
+                                        || this.active_modal.is_some()
+                                    {
+                                        return;
+                                    }
+                                    match res {
+                                        Ok(plan) => this.open_confirm(
+                                            "Allow direnv for this project",
+                                            "Review .envrc before approving. direnv will run it automatically whenever you enter this directory.",
+                                            Some(plan.preview()),
+                                            if this.cfg.dry_run.value { "Simulate" } else { "Allow direnv" },
+                                            false,
+                                            ConfirmAction::AllowDirenv(plan),
+                                            cx,
+                                        ),
+                                        Err(e) => this.set_status(false, e, cx),
+                                    }
+                                },
+                                cx,
+                            );
+                        }),
+                    )
+                    .into_any_element()
+                } else if let Some(label) = button {
                     let scan_seq = self.packages.devenv_scan_seq;
                     btn_click(
                         format!("devenv-create-{idx}"),
@@ -1438,15 +1488,22 @@ impl StrataApp {
                                         return;
                                     }
                                     match res {
-                                        Ok(plan) => this.open_confirm(
-                                            "Review project files",
-                                            "Only this project changes. Review .envrc before running direnv allow.",
-                                            Some(plan.preview()),
-                                            if this.cfg.dry_run.value { "Simulate" } else { "Create files" },
-                                            false,
-                                            ConfirmAction::Project(plan),
-                                            cx,
-                                        ),
+                                        Ok(plan) => {
+                                            let msg = if plan.keeps_envrc() {
+                                                "Only this project changes. Your existing .envrc is kept until you approve it."
+                                            } else {
+                                                "Only this project changes. New .envrc files are allowed in direnv automatically."
+                                            };
+                                            this.open_confirm(
+                                                "Review project files",
+                                                msg,
+                                                Some(plan.preview()),
+                                                if this.cfg.dry_run.value { "Simulate" } else { "Create files" },
+                                                false,
+                                                ConfirmAction::Project(plan),
+                                                cx,
+                                            );
+                                        }
                                         Err(e) => this.set_status(false, e, cx),
                                     }
                                 },
@@ -1494,7 +1551,7 @@ impl StrataApp {
             .when(loading || scan.missing.is_empty(), |d| d.child(notice(
                 BadgeTone::Info,
                 "Project environments · ~/Projects",
-                "Preview devenv.nix and .envrc before creating files. Existing files are preserved. Review project code before running devenv shell or direnv allow.",
+                "Preview devenv.nix and .envrc before creating files. New .envrc files are allowed automatically; approve existing projects below.",
                 None,
                 &t,
             )))
@@ -1504,7 +1561,7 @@ impl StrataApp {
                 } else if enabled {
                     ("Developer tools saved", "Review the rebuild to install devenv and direnv. After activation, open a new terminal.", "Review rebuild")
                 } else {
-                    ("Set up developer tools", "Install devenv and direnv with shell integration. Review the rebuild before applying. Each project needs separate approval.", "Enable developer tools")
+                    ("Set up developer tools", "Install devenv and direnv with shell integration. Review the rebuild before applying, then approve projects here.", "Enable developer tools")
                 };
                 let action = btn_click(
                     "devenv-enable",

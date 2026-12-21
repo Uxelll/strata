@@ -51,6 +51,17 @@ impl StrataApp {
                     cx,
                 );
             }
+            ConfirmAction::AllowDirenv(plan) => {
+                let dry_run = cfg.dry_run.value;
+                self.run_bg(
+                    move || plan.apply(dry_run),
+                    move |this, result, cx| {
+                        this.trigger_async_devenv_scan(cx);
+                        this.set_status(result.is_ok(), result.unwrap_or_else(|e| e), cx);
+                    },
+                    cx,
+                );
+            }
             ConfirmAction::Flatpak(id, user, expected) => {
                 self.run_with_progress(
                     "Installing from Flathub",
