@@ -286,18 +286,49 @@ exit 1
 
     with launch(STRATA_INSTALLER_MODE="1", STRATA_DRY_RUN="1") as window:
         capture(window, "installer", "no available drive", light=True)
-        badge = "84x15+15+18"
-        capture(window, "simulation", "exit simulation", light=True, crop=badge)
-        x("mousemove", "--window", window, "85", "26", "click", "1")
-        capture(window, "simulation-exited", "disabled", light=True)
-        assert float(run("magick", "/shots/simulation-exited.png", "-crop", badge,
-                         "-format", "%[fx:standard_deviation]", "info:")) < 0.01
+        capture(window, "simulation", "exit simulation", light=True, crop="84x16+1091+20")
+        x("mousemove", "--window", window, "1130", "27", "click", "1")
+        capture(window, "simulation-exited", "disabled", light=True, absent="exit simulation")
+        x("mousemove", "--window", window, "95", "338", "click", "1")
+        capture(window, "no-skip", "no available drive", light=True, absent="installation plan")
+        x("mousemove", "--window", window, "480", "541", "click", "1")
+        capture(window, "hardware", "cores", light=True)
         x("mousemove", "--window", window, "620", "600", "click", "--repeat", "18", "5")
         capture(window, "drive-footer", "installation tools and repair", light=True)
-        x("mousemove", "--window", window, "867", "650", "click", "1")
+        x("mousemove", "--window", window, "1110", "728", "click", "1")
         capture(window, "encrypted", "argon2", light=True)
-        x("mousemove", "--window", window, "895", "578", "click", "1")
+        x("mousemove", "--window", window, "1095", "406", "click", "1")
         capture(window, "unencrypted", "disk encryption is off", light=True, absent="argon2")
+        x("mousemove", "--window", window, "97", "138", "click", "1")
+        capture(window, "installer-back", "no available drive", light=True)
+
+    with launch(STRATA_INSTALLER_MODE="1", STRATA_DRY_RUN="1") as window:
+        capture(window, "wizard-start", "no available drive", light=True)
+        for step, expected in [
+            ("drive", "no target drives"),
+            ("account", "login password"),
+            ("desktop", "desktop environment"),
+            ("review", "ready to simulate"),
+        ]:
+            x("mousemove", "--window", window, "1105", "728", "click", "1")
+            capture(window, "wizard-" + step, expected, light=True)
+            if step == "account":
+                for xpos in ("440", "850"):
+                    x("mousemove", "--window", window, xpos, "360", "click", "1")
+                    x("type", "ExampleSandboxOnly")
+                capture(window, "wizard-password", "passwords match", light=True)
+        x("mousemove", "--window", window, "1105", "728", "click", "1")
+        capture(window, "confirm-simulation", "confirm simulation", light=True,
+                crop="350x48+400+210", absent="erase drive")
+        x("mousemove", "--window", window, "732", "518", "click", "1")
+        capture(window, "simulated", "simulation complete", light=True, absent="restart now")
+        x("mousemove", "--window", window, "1050", "198", "click", "1")
+        capture(window, "simulation-review", "ready to simulate", light=True)
+        x("windowsize", "--sync", window, "850", "600")
+        capture(window, "compact-review", "ready to simulate", light=True, size="850x600",
+                absent="erase drive")
+        x("mousemove", "--window", window, "56", "566", "click", "1")
+        capture(window, "compact-desktop", "choose your desktop", light=True, size="850x600")
 
 
 if __name__ == "__main__":

@@ -38,7 +38,7 @@ use crate::state::{
 };
 use crate::theme::{current_theme_id, get_theme, tokens_for_theme, DesignTokens};
 
-use design_system::{icon, notice, BadgeTone};
+use design_system::icon;
 use gpui::{
     actions, div, prelude::*, px, size, AnyElement, App, Application, Bounds, Context, Entity,
     FocusHandle, Focusable, KeyBinding, Window, WindowBounds, WindowOptions,
@@ -450,6 +450,7 @@ impl StrataApp {
                 loading: false,
                 preflight: None,
                 job_active: false,
+                job_simulation: false,
                 job_started: None,
                 job_elapsed_secs: None,
                 job_ok: None,
@@ -838,75 +839,6 @@ impl StrataApp {
         }
         cx.notify();
     }
-
-    fn render_installer_root(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let t = self.tokens;
-        let compact = window.viewport_size().width < px(920.0);
-        let header = self.render_headerbar(compact, cx);
-        let page_body = self.render_active_page(window, cx);
-        let error_banner = self.status_banner.as_ref().filter(|(ok, _)| !*ok).map(|(_, msg)| {
-            notice(
-                BadgeTone::Err,
-                "Something didn't work",
-                msg.clone(),
-                Some(
-                    div()
-                        .id("dismiss-error")
-                        .flex()
-                        .flex_shrink_0()
-                        .items_center()
-                        .justify_center()
-                        .size(px(26.0))
-                        .rounded(px(999.0))
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(t.hover))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.status_banner = None;
-                            cx.notify();
-                        }))
-                        .child(icon("x", 14.0, t.fg_muted))
-                        .into_any_element(),
-                ),
-                &t,
-            )
-        });
-        let scroll_id = format!("installer-step-{}", self.installer.current_step);
-        let page_content = div()
-            .w_full()
-            .max_w(px(728.0))
-            .mx_auto()
-            .px(px(if compact { 20.0 } else { 32.0 }))
-            .py(px(if compact { 18.0 } else { 26.0 }))
-            .flex()
-            .flex_col()
-            .gap(px(18.0))
-            .when_some(error_banner, |d, banner| d.child(banner))
-            .child(page_body);
-        div()
-            .flex_1()
-            .min_w(px(0.0))
-            .min_h_0()
-            .h_full()
-            .flex()
-            .flex_col()
-            .bg(t.window_bg)
-            .child(header)
-            .child(
-                div()
-                    .id(gpui::SharedString::from(scroll_id))
-                    .flex_1()
-                    .min_h_0()
-                    .min_w_0()
-                    .w_full()
-                    .overflow_y_scroll()
-                    .child(page_content),
-            )
-            .into_any_element()
-    }
 }
 
 impl Render for StrataApp {
@@ -944,7 +876,7 @@ impl Render for StrataApp {
             .overflow_hidden();
 
         if self.installer_mode {
-            root = root.child(self.render_installer_root(window, cx));
+            root = root.child(self.render_page_installer(window, cx));
         } else {
             let compact = window.viewport_size().width < px(1000.0);
             let topbar = self.render_workspace_topbar(compact, cx);

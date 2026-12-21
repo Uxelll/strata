@@ -407,6 +407,7 @@ pub struct InstallerState {
     pub loading: bool,
     pub preflight: Option<PreflightReport>,
     pub job_active: bool,
+    pub job_simulation: bool,
     pub job_started: Option<Instant>,
     pub job_elapsed_secs: Option<f64>,
     pub job_ok: Option<bool>,

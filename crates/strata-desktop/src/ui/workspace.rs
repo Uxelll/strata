@@ -1,4 +1,4 @@
-use super::design_system::{generation_label, icon};
+use super::design_system::{generation_label, icon, strata_mark};
 use super::StrataApp;
 use crate::lifecycle::{
     build_and_preview_closure, get_manifest_diff, get_system_status, DiffChange, PendingState,
@@ -236,18 +236,6 @@ fn kbd(label: &'static str, t: &DesignTokens) -> gpui::Div {
         .line_height(px(10.0))
         .font_weight(FontWeight::SEMIBOLD)
         .child(label)
-}
-
-fn strata_mark(t: &DesignTokens) -> gpui::Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(2.3))
-        .w(px(17.0))
-        .flex_none()
-        .child(div().w(px(17.0)).h(px(3.0)).rounded(px(1.5)).bg(t.accent))
-        .child(div().w(px(12.5)).h(px(3.0)).rounded(px(1.5)).bg(t.accent))
-        .child(div().w(px(8.0)).h(px(3.0)).rounded(px(1.5)).bg(t.accent))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

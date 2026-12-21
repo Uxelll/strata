@@ -57,6 +57,18 @@ pub fn icon(name: &str, size: f32, color: Hsla) -> Svg {
         .text_color(color)
 }
 
+pub(super) fn strata_mark(t: &DesignTokens) -> gpui::Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(2.3))
+        .w(px(17.0))
+        .flex_none()
+        .child(div().w(px(17.0)).h(px(3.0)).rounded(px(1.5)).bg(t.accent))
+        .child(div().w(px(12.5)).h(px(3.0)).rounded(px(1.5)).bg(t.accent))
+        .child(div().w(px(8.0)).h(px(3.0)).rounded(px(1.5)).bg(t.accent))
+}
+
 pub fn icon_btn_icon(
     id: impl Into<SharedString>,
     icon_name: &str,
