@@ -8,6 +8,7 @@
 mod actions;
 mod appstream;
 mod assets;
+mod build_log;
 mod design_system;
 mod modals;
 mod page_diagnostics;
@@ -72,6 +73,7 @@ pub struct StrataApp {
     pub completion_summary: Option<workspace::CompletionSummary>,
     expanded_sections: HashSet<&'static str>,
     pub console_visible: bool,
+    build_log: build_log::BuildLog,
     pub console_expanded: bool,
     pub console_lines: VecDeque<String>,
     pub worker_busy: bool,
@@ -248,6 +250,7 @@ impl StrataApp {
             completion_summary: None,
             expanded_sections: HashSet::new(),
             console_visible: false,
+            build_log: Default::default(),
             console_expanded: false,
             console_lines: VecDeque::new(),
             worker_busy: false,

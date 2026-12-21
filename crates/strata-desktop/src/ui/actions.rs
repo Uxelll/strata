@@ -349,6 +349,7 @@ impl StrataApp {
             self.menu_open = false;
             self.sidebar_open = false;
             self.console_visible = true;
+            self.build_log.visible = false;
             self.console_expanded = true;
         } else {
             self.console_visible = false;

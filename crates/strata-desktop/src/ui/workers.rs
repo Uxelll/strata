@@ -400,6 +400,7 @@ impl StrataApp {
                     Err(_) => {
                         if !saw_terminal {
                             let _ = this.update(cx, |app, cx| {
+                                app.build_log.recording = false;
                                 if app.worker_busy {
                                     app.worker_busy = false;
                                     app.worker_progress = None;
@@ -428,6 +429,7 @@ impl StrataApp {
                     for msg in msgs {
                         match msg {
                             WorkerMsg::Progress(ev) => {
+                                app.build_log.progress(&ev.phase, ev.log_line.as_deref());
                                 app.worker_progress =
                                     Some((ev.percent.min(100) as f32) / 100.0);
                                 app.worker_detail = format!("{} — {}", ev.phase, ev.detail);
@@ -439,6 +441,7 @@ impl StrataApp {
                                 }
                             }
                             WorkerMsg::PreviewReady(prev) => {
+                                app.build_log.recording = false;
                                 app.worker_busy = false;
                                 app.worker_progress = None;
                                 app.worker_title = "Idle".into();
@@ -451,6 +454,7 @@ impl StrataApp {
                                 stop = true;
                             }
                             WorkerMsg::Finished { ok, summary } => {
+                                let summary = app.build_log.finish(ok, summary);
                                 let finished_title = app.worker_title.clone();
                                 let applied_changes = app.pending_diff_changes();
                                 app.worker_busy = false;

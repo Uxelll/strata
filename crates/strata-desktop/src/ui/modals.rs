@@ -12,6 +12,84 @@ use super::state::{nav_item_for, ModalState};
 use super::StrataApp;
 
 impl StrataApp {
+    fn render_build_log(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let t = self.tokens;
+        let log = &self.build_log;
+        let app = cx.entity();
+        let body = div()
+            .w_full()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .when_some(log.failure.clone(), |d, error| {
+                d.child(div().text_sm().text_color(t.warning).child(error))
+            })
+            .child(
+                div()
+                    .h(px(360.0))
+                    .min_h_0()
+                    .p(px(12.0))
+                    .rounded(px(9.0))
+                    .bg(t.view_bg)
+                    .child(
+                        gpui::list(log.list.clone(), move |ix, _, cx| {
+                            let line = app.read(cx).build_log.lines[ix].clone();
+                            div()
+                                .w_full()
+                                .min_h(px(18.0))
+                                .font_family("JetBrains Mono")
+                                .text_size(px(12.0))
+                                .line_height(px(18.0))
+                                .text_color(t.fg_secondary)
+                                .child(line)
+                                .into_any_element()
+                        })
+                        .size_full(),
+                    ),
+            );
+        let footer = div()
+            .flex()
+            .gap(px(8.0))
+            .child(
+                btn(
+                    "build-copy",
+                    if log.copied {
+                        "Copied"
+                    } else {
+                        "Copy full log"
+                    },
+                    BtnVariant::Suggested,
+                    false,
+                    &t,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                        this.build_log.lines.join("\n"),
+                    ));
+                    this.build_log.copied = true;
+                    cx.notify();
+                })),
+            )
+            .child(
+                btn("build-close", "Close", BtnVariant::Regular, false, &t).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.console_visible = false;
+                        cx.notify();
+                    },
+                )),
+            );
+        let count = format!("{} lines", log.lines.len());
+        modal_shell(
+            "Build log",
+            Some(&count),
+            760.0,
+            &t,
+            body.into_any_element(),
+            footer.into_any_element(),
+        )
+    }
+
     fn render_activity_dialog(&self, cx: &mut Context<Self>) -> gpui::Div {
         let t = self.tokens;
         let running = self.worker_busy;
@@ -112,10 +190,21 @@ impl StrataApp {
             .flex()
             .flex_row()
             .gap(px(8.0))
+            .when(!self.build_log.lines.is_empty(), |d| {
+                d.child(btn("activity-build", "Build log", BtnVariant::Regular, false, &t)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.build_log.visible = true;
+                        this.build_log.copied = false;
+                        cx.notify();
+                    })))
+            })
             .child(
                 btn("activity-clear", "Clear", BtnVariant::Flat, false, &t).on_click(cx.listener(
                     |this, _, _, cx| {
                         this.console_lines.clear();
+                        if !this.build_log.recording {
+                            this.build_log = Default::default();
+                        }
                         this.worker_detail = "Ready".into();
                         cx.notify();
                     },
@@ -135,7 +224,11 @@ impl StrataApp {
 
     pub(super) fn render_modal_overlay(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.active_modal.is_none() && self.console_visible {
-            let dialog = self.render_activity_dialog(cx);
+            let dialog = if self.build_log.visible {
+                self.render_build_log(cx)
+            } else {
+                self.render_activity_dialog(cx)
+            };
             return Some(
                 div()
                     .id("modal-backdrop")
