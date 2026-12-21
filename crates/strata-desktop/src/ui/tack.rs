@@ -4,7 +4,6 @@ use super::design_system::{
 };
 use super::state::ConfirmAction;
 use super::StrataApp;
-use crate::json::JsonValue;
 use crate::schema::{TackRevision, TackSettings};
 use crate::state::list_packages;
 use crate::tack::{
@@ -477,7 +476,11 @@ impl StrataApp {
         item
     }
 
-    pub(super) fn tack_browser(&self, doc: &JsonValue, cx: &mut Context<Self>) -> Div {
+    pub(super) fn tack_browser(
+        &self,
+        declared: &HashSet<String>,
+        cx: &mut Context<Self>,
+    ) -> Div {
         const PAGE: usize = 5;
         let t = self.tokens;
         let browser = &self.packages.tack;
@@ -546,13 +549,12 @@ impl StrataApp {
             Some(Err(message)) => return section.child(row(&t).child(message.clone())),
             Some(Ok(catalog)) => catalog,
         };
-        let declared: HashSet<String> = list_packages(doc).into_iter().collect();
         let builtins = &self.packages.inventory;
         let installed_count = catalog
             .pins
             .iter()
             .filter(|pin| {
-                pin_install_presence(&pin.name, &declared, builtins) != InstallPresence::NotInstalled
+                pin_install_presence(&pin.name, declared, builtins) != InstallPresence::NotInstalled
             })
             .count();
         let input = &self.packages.tack_filter;
@@ -561,7 +563,7 @@ impl StrataApp {
             .pins
             .iter()
             .filter(|pin| {
-                let presence = pin_install_presence(&pin.name, &declared, builtins);
+                let presence = pin_install_presence(&pin.name, declared, builtins);
                 let tracked = browser.settings.pins.contains_key(&pin.name);
                 let has_update = browser.results.get(&pin.name).is_some_and(|r| r.rev.is_some());
                 matches_filter(browser.filter, pin, presence, tracked, has_update, &query)
@@ -635,7 +637,7 @@ impl StrataApp {
             );
         }
         for pin in &matches[start..end] {
-            let presence = pin_install_presence(&pin.name, &declared, builtins);
+            let presence = pin_install_presence(&pin.name, declared, builtins);
             rows.push(self.render_tack_row(pin, presence, enabled, busy, cx));
         }
         section.child(rows_card(&t, rows))

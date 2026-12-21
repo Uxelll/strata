@@ -245,7 +245,6 @@ impl StrataApp {
         store: bool,
         cx: &mut Context<Self>,
     ) {
-        let doc = self.cached_doc();
         if let Some((pkg, reason)) = items
             .iter()
             .find_map(|p| self.packages.inventory.get(p).map(|r| (p, r)))
@@ -253,6 +252,7 @@ impl StrataApp {
             self.set_status(false, format!("{pkg} already supplied by {reason}"), cx);
             return;
         }
+        let doc = self.cached_doc().into_owned();
         self.review_software(
             format!("Save {} to manifest.json",items.join(", ")),
             "Nix packages become active after Review & Apply. This step only saves the declaration.",

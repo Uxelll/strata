@@ -237,21 +237,7 @@ impl JsonValue {
         }
     }
 
-    pub fn as_array_mut(&mut self) -> Option<&mut Vec<JsonValue>> {
-        match self {
-            JsonValue::Array(a) => Some(a),
-            _ => None,
-        }
-    }
-
     pub fn as_object(&self) -> Option<&Vec<(String, JsonValue)>> {
-        match self {
-            JsonValue::Object(o) => Some(o),
-            _ => None,
-        }
-    }
-
-    pub fn as_object_mut(&mut self) -> Option<&mut Vec<(String, JsonValue)>> {
         match self {
             JsonValue::Object(o) => Some(o),
             _ => None,
@@ -298,23 +284,25 @@ impl JsonValue {
     }
 
     pub fn set_path(&mut self, path: &[&str], value: JsonValue) -> bool {
-        if path.is_empty() {
+        let Some((head, tail)) = path.split_first() else {
             return false;
+        };
+        if tail.is_empty() {
+            return self.set(head, value);
         }
-        if path.len() == 1 {
-            return self.set(path[0], value);
-        }
-        if !matches!(self, JsonValue::Object(_)) {
+        let JsonValue::Object(entries) = self else {
             return false;
+        };
+        if let Some((_, existing)) = entries.iter_mut().find(|(k, _)| k == head) {
+            if !existing.is_object() {
+                *existing = JsonValue::Object(Vec::new());
+            }
+            return existing.set_path(tail, value);
         }
-        if self.get(path[0]).map(|v| matches!(v, JsonValue::Object(_))) != Some(true) {
-            self.set(path[0], JsonValue::Object(Vec::new()));
-        }
-        if let Some(child) = self.get_mut(path[0]) {
-            child.set_path(&path[1..], value)
-        } else {
-            false
-        }
+        let mut child = JsonValue::Object(Vec::new());
+        let ok = child.set_path(tail, value);
+        entries.push(((*head).to_string(), child));
+        ok
     }
 
     pub fn remove(&mut self, key: &str) -> Option<JsonValue> {

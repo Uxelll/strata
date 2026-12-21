@@ -3,9 +3,8 @@
 
 use crate::config::AppConfig;
 use crate::contract::{
-    audio_profiles, dns_modes, dns_over_tls_modes, dnssec_modes, editions, features,
-    hardening_levels, kernels, palettes, persistence_presets, profiles, recovery_schedules,
-    schedulers, virt_types,
+    dns_modes, dns_over_tls_modes, dnssec_modes, editions, features, hardening_levels, kernels,
+    palettes, persistence_presets, profiles, recovery_schedules, schedulers, virt_types,
 };
 use crate::json::JsonValue;
 use crate::lock::{
@@ -14,7 +13,7 @@ use crate::lock::{
 use crate::schema::{
     is_valid_pkg_attr, is_valid_port_spec, is_valid_rtt, is_valid_ssh_key,
     is_valid_system_persist_path, is_valid_user_persist_path, is_valid_username, normalize_to_v2,
-    validate_manifest, DESKTOP_MOTION_PROFILES, DSCP_MODES, ROTATIONS, VRR_MODES,
+    validate_manifest, DSCP_MODES,
 };
 use std::collections::BTreeSet;
 use std::fmt;
@@ -711,33 +710,6 @@ pub fn clear_packages(cfg: &AppConfig) -> Result<SaveOutcome, StateError> {
             prefix, prev_count
         );
     }
-    Ok(out)
-}
-
-/// Sorts and deduplicates `strata.extraPackages` alphabetically in `manifest.json`.
-pub fn sort_packages(cfg: &AppConfig) -> Result<SaveOutcome, StateError> {
-    let mut count = 0usize;
-    let mut out = mutate_manifest(cfg, "Sorted extraPackages alphabetically", |doc| {
-        let mut set = BTreeSet::new();
-        for p in list_packages(doc) {
-            if !p.trim().is_empty() {
-                set.insert(p);
-            }
-        }
-        count = set.len();
-        let json_arr = JsonValue::Array(set.into_iter().map(JsonValue::String).collect());
-        doc.set("extraPackages", json_arr);
-        Ok(())
-    })?;
-    let prefix = if out.dry_run {
-        "[Simulation Mode] "
-    } else {
-        ""
-    };
-    out.message = format!(
-        "{}Sorted {} package(s) alphabetically in manifest.json.",
-        prefix, count
-    );
     Ok(out)
 }
 
@@ -1490,109 +1462,6 @@ pub fn set_profile(cfg: &AppConfig, target: &str) -> Result<SaveOutcome, StateEr
     )
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PerformanceTuningSpec {
-    pub tuning: bool,
-    pub scheduler: String,
-    pub shader_cache_max_gib: i64,
-    pub nix_daemon_isolation: bool,
-    pub gamemode: bool,
-    pub thermald: bool,
-    pub irqbalance: bool,
-    pub oomd_memory_pressure_limit: i64,
-}
-
-fn validate_core_perf(scheduler: &str, shader_cache_max_gib: i64) -> Result<(), StateError> {
-    if !schedulers().contains(&scheduler) {
-        return Err(StateError::InvalidInput(format!(
-            "invalid scheduler '{}'. Expected one of: {}",
-            scheduler,
-            schedulers().join(", ")
-        )));
-    }
-    if !(1..=64).contains(&shader_cache_max_gib) {
-        return Err(StateError::InvalidInput(
-            "shaderCacheMaxGiB must be between 1 and 64".into(),
-        ));
-    }
-    Ok(())
-}
-
-pub fn set_performance_tuning(
-    cfg: &AppConfig,
-    tuning: bool,
-    scheduler: &str,
-    shader_cache_max_gib: i64,
-) -> Result<SaveOutcome, StateError> {
-    validate_core_perf(scheduler, shader_cache_max_gib)?;
-    mutate_manifest(
-        cfg,
-        &format!(
-            "Updated performance tuning (tuning={}, scheduler={}, shaderCacheMaxGiB={})",
-            tuning, scheduler, shader_cache_max_gib
-        ),
-        |doc| {
-            doc.set_path(&["performance", "tuning"], JsonValue::Bool(tuning));
-            doc.set_path(
-                &["performance", "scheduler"],
-                JsonValue::String(scheduler.to_string()),
-            );
-            doc.set_path(
-                &["performance", "shaderCacheMaxGiB"],
-                JsonValue::Number(shader_cache_max_gib as f64),
-            );
-            Ok(())
-        },
-    )
-}
-
-pub fn update_performance_policy(
-    cfg: &AppConfig,
-    spec: &PerformanceTuningSpec,
-) -> Result<SaveOutcome, StateError> {
-    validate_core_perf(&spec.scheduler, spec.shader_cache_max_gib)?;
-    if !(50..=95).contains(&spec.oomd_memory_pressure_limit) {
-        return Err(StateError::InvalidInput(
-            "oomdMemoryPressureLimit must be between 50 and 95".into(),
-        ));
-    }
-    mutate_manifest(
-        cfg,
-        &format!(
-            "Updated performance policy (scheduler={}, nixDaemonIsolation={}, gamemode={}, oomd={}%)",
-            spec.scheduler, spec.nix_daemon_isolation, spec.gamemode, spec.oomd_memory_pressure_limit
-        ),
-        |doc| {
-            doc.set_path(&["performance", "tuning"], JsonValue::Bool(spec.tuning));
-            doc.set_path(
-                &["performance", "scheduler"],
-                JsonValue::String(spec.scheduler.clone()),
-            );
-            doc.set_path(
-                &["performance", "shaderCacheMaxGiB"],
-                JsonValue::Number(spec.shader_cache_max_gib as f64),
-            );
-            doc.set_path(
-                &["performance", "nixDaemonIsolation"],
-                JsonValue::Bool(spec.nix_daemon_isolation),
-            );
-            doc.set_path(&["performance", "gamemode"], JsonValue::Bool(spec.gamemode));
-            doc.set_path(&["performance", "thermald"], JsonValue::Bool(spec.thermald));
-            doc.set_path(
-                &["performance", "irqbalance"],
-                JsonValue::Bool(spec.irqbalance),
-            );
-            doc.set_path(
-                &["performance", "oomdMemoryPressureLimit"],
-                JsonValue::Number(spec.oomd_memory_pressure_limit as f64),
-            );
-            Ok(())
-        },
-    )
-}
-
-// ── Security & OpenSSH ──────────────────────────────────────────────────────
-
 #[derive(Clone, Debug)]
 pub struct SecurityStatus {
     pub hardening: String,
@@ -1660,42 +1529,6 @@ pub fn get_security_status(doc: &JsonValue) -> SecurityStatus {
         password_authentication,
         authorized_keys,
     }
-}
-
-pub fn update_security_policy(
-    cfg: &AppConfig,
-    hardening: &str,
-    firewall: bool,
-    ssh_enable: bool,
-    password_auth: bool,
-) -> Result<SaveOutcome, StateError> {
-    if !hardening_levels().contains(&hardening) {
-        return Err(StateError::InvalidInput(format!(
-            "invalid hardening tier '{}'. Expected: {}",
-            hardening,
-            hardening_levels().join(", ")
-        )));
-    }
-    mutate_manifest(
-        cfg,
-        &format!(
-            "Updated security policy (hardening={}, firewall={}, ssh={})",
-            hardening, firewall, ssh_enable
-        ),
-        |doc| {
-            doc.set_path(
-                &["security", "hardening"],
-                JsonValue::String(hardening.to_string()),
-            );
-            doc.set_path(&["security", "firewall"], JsonValue::Bool(firewall));
-            doc.set_path(&["security", "ssh", "enable"], JsonValue::Bool(ssh_enable));
-            doc.set_path(
-                &["security", "ssh", "passwordAuthentication"],
-                JsonValue::Bool(password_auth),
-            );
-            Ok(())
-        },
-    )
 }
 
 pub fn update_security_spec(
@@ -1821,270 +1654,6 @@ pub fn remove_ssh_key(cfg: &AppConfig, pattern: &str) -> Result<SaveOutcome, Sta
 }
 
 // ── Display & Wayland Monitors ──────────────────────────────────────────────
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct MonitorConfig {
-    pub output: String,
-    pub mode: String,
-    pub position: String,
-    pub scale: String,
-    pub vrr: String,
-    pub rotation: String,
-}
-
-pub fn list_monitors(doc: &JsonValue) -> Vec<MonitorConfig> {
-    doc.get_path(&["desktop", "monitors"])
-        .and_then(|v| v.as_array())
-        .map(|arr| {
-            arr.iter()
-                .map(|m| MonitorConfig {
-                    output: m
-                        .get("output")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("")
-                        .to_string(),
-                    mode: m
-                        .get("mode")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("preferred")
-                        .to_string(),
-                    position: m
-                        .get("position")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("auto")
-                        .to_string(),
-                    scale: m
-                        .get("scale")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("1")
-                        .to_string(),
-                    vrr: m
-                        .get("vrr")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("automatic")
-                        .to_string(),
-                    rotation: m
-                        .get("rotation")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("normal")
-                        .to_string(),
-                })
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-pub fn get_desktop_motion_profile(doc: &JsonValue) -> String {
-    doc.str_at(&["desktop", "profile"])
-        .unwrap_or("standard")
-        .to_string()
-}
-
-pub fn set_desktop_motion_profile(
-    cfg: &AppConfig,
-    motion_profile: &str,
-) -> Result<SaveOutcome, StateError> {
-    if !DESKTOP_MOTION_PROFILES.contains(&motion_profile) {
-        return Err(StateError::InvalidInput(format!(
-            "invalid desktop motion profile '{}'. Expected one of: {}",
-            motion_profile,
-            DESKTOP_MOTION_PROFILES.join(", ")
-        )));
-    }
-    mutate_manifest(
-        cfg,
-        &format!("Desktop motion profile set to '{}'", motion_profile),
-        |doc| {
-            doc.set_path(
-                &["desktop", "profile"],
-                JsonValue::String(motion_profile.to_string()),
-            );
-            Ok(())
-        },
-    )
-}
-
-pub fn set_monitor(cfg: &AppConfig, mon: MonitorConfig) -> Result<SaveOutcome, StateError> {
-    let output_name = mon.output.trim().to_string();
-    if output_name.is_empty() || output_name.contains(char::is_whitespace) {
-        return Err(StateError::InvalidInput(
-            "Monitor output connector must be non-empty without whitespace (e.g. DP-1, eDP-1)."
-                .into(),
-        ));
-    }
-    if !VRR_MODES.contains(&mon.vrr.as_str()) {
-        return Err(StateError::InvalidInput(format!(
-            "invalid VRR mode '{}'. Expected one of: {}",
-            mon.vrr,
-            VRR_MODES.join(", ")
-        )));
-    }
-    if !ROTATIONS.contains(&mon.rotation.as_str()) {
-        return Err(StateError::InvalidInput(format!(
-            "invalid rotation '{}'. Expected one of: {}",
-            mon.rotation,
-            ROTATIONS.join(", ")
-        )));
-    }
-    let mode = if mon.mode.trim().is_empty() {
-        "preferred".to_string()
-    } else {
-        mon.mode.trim().to_string()
-    };
-    let pos = if mon.position.trim().is_empty() {
-        "auto".to_string()
-    } else {
-        mon.position.trim().to_string()
-    };
-    let scale = if mon.scale.trim().is_empty() {
-        "1".to_string()
-    } else {
-        mon.scale.trim().to_string()
-    };
-
-    let entry = JsonValue::Object(vec![
-        ("output".into(), JsonValue::String(output_name.clone())),
-        ("mode".into(), JsonValue::String(mode)),
-        ("position".into(), JsonValue::String(pos)),
-        ("scale".into(), JsonValue::String(scale)),
-        ("vrr".into(), JsonValue::String(mon.vrr)),
-        ("rotation".into(), JsonValue::String(mon.rotation)),
-    ]);
-
-    mutate_manifest(
-        cfg,
-        &format!("Configured monitor output '{}'", output_name),
-        |doc| {
-            let mut monitors: Vec<JsonValue> = doc
-                .get_path(&["desktop", "monitors"])
-                .and_then(|v| v.as_array())
-                .cloned()
-                .unwrap_or_default();
-            monitors
-                .retain(|m| m.get("output").and_then(|v| v.as_str()) != Some(output_name.as_str()));
-            monitors.push(entry);
-            doc.set_path(&["desktop", "monitors"], JsonValue::Array(monitors));
-            Ok(())
-        },
-    )
-}
-
-pub fn remove_monitor(cfg: &AppConfig, output: &str) -> Result<SaveOutcome, StateError> {
-    mutate_manifest(
-        cfg,
-        &format!("Removed declarative monitor override '{}'", output),
-        |doc| {
-            let mut monitors: Vec<JsonValue> = doc
-                .get_path(&["desktop", "monitors"])
-                .and_then(|v| v.as_array())
-                .cloned()
-                .unwrap_or_default();
-            monitors.retain(|m| m.get("output").and_then(|v| v.as_str()) != Some(output));
-            doc.set_path(&["desktop", "monitors"], JsonValue::Array(monitors));
-            Ok(())
-        },
-    )
-}
-
-pub fn clear_monitors(cfg: &AppConfig) -> Result<SaveOutcome, StateError> {
-    mutate_manifest(cfg, "Cleared all declarative monitor overrides", |doc| {
-        doc.set_path(&["desktop", "monitors"], JsonValue::Array(Vec::new()));
-        Ok(())
-    })
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DesktopDisplayPrefs {
-    pub motion_profile: String,
-    pub audio_profile: String,
-    pub kde_connect: bool,
-    pub night_light_enable: bool,
-    pub night_light_temperature: i64,
-}
-
-pub fn get_desktop_prefs(doc: &JsonValue) -> DesktopDisplayPrefs {
-    let profile = doc
-        .get("profile")
-        .and_then(|v| v.as_str())
-        .unwrap_or("desktop");
-    let default_audio = if profile == "gaming" || profile == "workstation" {
-        "low-latency"
-    } else {
-        "balanced"
-    };
-    DesktopDisplayPrefs {
-        motion_profile: get_desktop_motion_profile(doc),
-        audio_profile: doc
-            .str_at(&["desktop", "audioProfile"])
-            .unwrap_or(default_audio)
-            .to_string(),
-        kde_connect: doc.bool_at(&["desktop", "kdeConnect"]).unwrap_or(false),
-        night_light_enable: doc
-            .bool_at(&["desktop", "nightLight", "enable"])
-            .unwrap_or(false),
-        night_light_temperature: doc
-            .i64_at(&["desktop", "nightLight", "temperature"])
-            .unwrap_or(3500),
-    }
-}
-
-pub fn update_desktop_prefs(
-    cfg: &AppConfig,
-    prefs: &DesktopDisplayPrefs,
-) -> Result<SaveOutcome, StateError> {
-    if !DESKTOP_MOTION_PROFILES.contains(&prefs.motion_profile.as_str()) {
-        return Err(StateError::InvalidInput(format!(
-            "invalid desktop motion profile '{}'. Expected one of: {}",
-            prefs.motion_profile,
-            DESKTOP_MOTION_PROFILES.join(", ")
-        )));
-    }
-    let valid_audio = audio_profiles();
-    if !valid_audio.contains(&prefs.audio_profile.as_str()) {
-        return Err(StateError::InvalidInput(format!(
-            "invalid audio profile '{}'. Expected one of: {}",
-            prefs.audio_profile,
-            valid_audio.join(", ")
-        )));
-    }
-    if !(1500..=6500).contains(&prefs.night_light_temperature) {
-        return Err(StateError::InvalidInput(
-            "Night Light temperature must be between 1500 and 6500 Kelvin".into(),
-        ));
-    }
-    mutate_manifest(
-        cfg,
-        &format!(
-            "Updated desktop prefs (motion={}, audio={}, nightLight={}, kdeConnect={})",
-            prefs.motion_profile, prefs.audio_profile, prefs.night_light_enable, prefs.kde_connect
-        ),
-        |doc| {
-            doc.set_path(
-                &["desktop", "profile"],
-                JsonValue::String(prefs.motion_profile.clone()),
-            );
-            doc.set_path(
-                &["desktop", "audioProfile"],
-                JsonValue::String(prefs.audio_profile.clone()),
-            );
-            doc.set_path(
-                &["desktop", "kdeConnect"],
-                JsonValue::Bool(prefs.kde_connect),
-            );
-            doc.set_path(
-                &["desktop", "nightLight", "enable"],
-                JsonValue::Bool(prefs.night_light_enable),
-            );
-            doc.set_path(
-                &["desktop", "nightLight", "temperature"],
-                JsonValue::Number(prefs.night_light_temperature as f64),
-            );
-            Ok(())
-        },
-    )
-}
-
-// ── Automated Recovery Policy ───────────────────────────────────────────────
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RecoveryPolicy {
@@ -3009,33 +2578,29 @@ mod tests {
         set_profile(&cfg, "laptop").unwrap();
         assert!(set_profile(&cfg, "bogus").is_err());
 
-        // SSH & lockout guard
         let key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGb4f1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6q7r8s9t0 alice@strata";
         add_ssh_key(&cfg, key).unwrap();
-        update_security_policy(&cfg, "strict", true, true, false).unwrap();
+        update_security_spec(
+            &cfg,
+            &SecurityPolicySpec {
+                hardening: "strict".into(),
+                firewall: true,
+                allowed_tcp_ports: Vec::new(),
+                allowed_udp_ports: Vec::new(),
+                apparmor: true,
+                usb_guard: false,
+                fido2: false,
+                auditd: true,
+                ssh_enable: true,
+                ssh_port: 22,
+                password_authentication: false,
+            },
+        )
+        .unwrap();
         assert!(matches!(
             remove_ssh_key(&cfg, "alice@strata"),
             Err(StateError::Validation(_))
         ));
-
-        // Monitors
-        set_monitor(
-            &cfg,
-            MonitorConfig {
-                output: "DP-1".into(),
-                mode: "2560x1440@165".into(),
-                position: "0,0".into(),
-                scale: "1.25".into(),
-                vrr: "automatic".into(),
-                rotation: "normal".into(),
-            },
-        )
-        .unwrap();
-        let mons = list_monitors(&load_manifest(&cfg.manifest_path.value).unwrap());
-        assert_eq!(mons.len(), 1);
-        assert_eq!(mons[0].output, "DP-1");
-        clear_monitors(&cfg).unwrap();
-        assert!(list_monitors(&load_manifest(&cfg.manifest_path.value).unwrap()).is_empty());
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -3051,7 +2616,7 @@ mod tests {
     }
 
     #[test]
-    fn test_set_performance_tuning_preserves_sparse_manifest() {
+    fn test_sparse_manifest_mutation_preserves_omitted_sections() {
         let dir = env::temp_dir().join(format!("strata-state-test-perf-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
@@ -3075,42 +2640,17 @@ mod tests {
         .unwrap();
         save_manifest_atomic(&cfg, &sparse, "seed sparse").unwrap();
 
-        set_performance_tuning(&cfg, true, "scx_bpfland", 8).unwrap();
+        set_feature(&cfg, "gaming", true).unwrap();
         let updated = load_manifest(&cfg.manifest_path.value).unwrap();
         assert_eq!(
             updated
-                .get_path(&["performance", "tuning"])
+                .get_path(&["features", "gaming"])
                 .and_then(|v| v.as_bool()),
             Some(true)
-        );
-        assert_eq!(
-            updated
-                .get_path(&["performance", "scheduler"])
-                .and_then(|v| v.as_str()),
-            Some("scx_bpfland")
-        );
-        assert_eq!(
-            updated
-                .get_path(&["performance", "shaderCacheMaxGiB"])
-                .and_then(|v| v.as_i64()),
-            Some(8)
         );
         assert!(updated.get("network").is_none());
         assert!(updated.get("hardware").is_none());
         assert!(updated.get("keyboard").is_none());
-
-        assert!(matches!(
-            set_performance_tuning(&cfg, true, "bogus_sched", 4),
-            Err(StateError::InvalidInput(_))
-        ));
-        assert!(matches!(
-            set_performance_tuning(&cfg, true, "scx_lavd", 0),
-            Err(StateError::InvalidInput(_))
-        ));
-        assert!(matches!(
-            set_performance_tuning(&cfg, true, "scx_lavd", 65),
-            Err(StateError::InvalidInput(_))
-        ));
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -3323,31 +2863,6 @@ mod tests {
             Err(StateError::InvalidInput(_))
         ));
 
-        // Desktop prefs round-trip + invalid temperature
-        let dp = DesktopDisplayPrefs {
-            motion_profile: "reduced-motion".into(),
-            audio_profile: "low-latency".into(),
-            kde_connect: true,
-            night_light_enable: true,
-            night_light_temperature: 3900,
-        };
-        update_desktop_prefs(&cfg, &dp).unwrap();
-        assert_eq!(
-            get_desktop_prefs(&load_manifest(&cfg.manifest_path.value).unwrap()),
-            dp
-        );
-        assert!(matches!(
-            update_desktop_prefs(
-                &cfg,
-                &DesktopDisplayPrefs {
-                    night_light_temperature: 9000,
-                    ..dp
-                }
-            ),
-            Err(StateError::InvalidInput(_))
-        ));
-
-        // Security spec round-trip + invalid ports
         let sec = SecurityPolicySpec {
             hardening: "strict".into(),
             firewall: true,
@@ -3382,22 +2897,7 @@ mod tests {
             Err(StateError::InvalidInput(_))
         ));
 
-        // Performance policy + SystemSetupSpec cross-checks
-        let perf = PerformanceTuningSpec {
-            tuning: true,
-            scheduler: "scx_bpfland".into(),
-            shader_cache_max_gib: 8,
-            nix_daemon_isolation: true,
-            gamemode: true,
-            thermald: true,
-            irqbalance: true,
-            oomd_memory_pressure_limit: 75,
-        };
-        update_performance_policy(&cfg, &perf).unwrap();
         let mut setup = extract_setup_spec(&load_manifest(&cfg.manifest_path.value).unwrap());
-        assert!(setup.gamemode && setup.thermald && setup.irqbalance);
-        assert_eq!(setup.oomd_memory_pressure_limit, 75);
-
         setup.tpm2_unlock = true;
         setup.encryption = false;
         assert!(matches!(
@@ -3467,10 +2967,6 @@ mod tests {
         add_packages(&cfg, &["zoxide".into(), "bat".into(), "htop".into()]).unwrap();
         let dup_res = add_packages(&cfg, &["bat".into()]).unwrap();
         assert!(dup_res.message.contains("already declared"));
-
-        sort_packages(&cfg).unwrap();
-        let doc = load_manifest(&cfg.manifest_path.value).unwrap();
-        assert_eq!(list_packages(&doc), vec!["bat", "htop", "zoxide"]);
 
         let export_txt_path = dir.join("pkgs.txt");
         let exp_msg = export_packages_to_file(&cfg, &export_txt_path).unwrap();

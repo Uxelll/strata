@@ -608,11 +608,11 @@ impl StrataApp {
         cx.notify();
     }
 
-    pub fn cached_doc(&self) -> crate::json::JsonValue {
+    pub fn cached_doc(&self) -> std::borrow::Cow<'_, crate::json::JsonValue> {
         self.cached_shell
             .as_ref()
-            .map(|s| s.doc.clone())
-            .unwrap_or_else(|| load_or_default_manifest(&self.cfg))
+            .map(|s| std::borrow::Cow::Borrowed(&s.doc))
+            .unwrap_or_else(|| std::borrow::Cow::Owned(load_or_default_manifest(&self.cfg)))
     }
 
     pub fn switch_to_page(&mut self, page_id: &str, cx: &mut Context<Self>) {

@@ -15,6 +15,7 @@ use crate::packages::{
 };
 use crate::state::{list_packages, parse_package_input, remove_packages};
 use gpui::{div, prelude::*, px, AnyElement, ClipboardItem, Context, Div, FontWeight, Window};
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 fn sorted_declared_packages(declared: &[String], sort_asc: bool) -> Vec<String> {
@@ -36,9 +37,14 @@ fn package_description_for(
 
 impl StrataApp {
     pub(super) fn refresh_packages_state(&mut self) {
-        let doc = self.cached_doc();
-        self.packages.inventory = crate::packages::profile_inventory(&self.cfg, &doc);
-        let declared_set: HashSet<String> = list_packages(&doc).into_iter().collect();
+        let (inventory, declared_set) = {
+            let doc = self.cached_doc();
+            (
+                crate::packages::profile_inventory(&self.cfg, &doc),
+                list_packages(&doc).into_iter().collect::<HashSet<_>>(),
+            )
+        };
+        self.packages.inventory = inventory;
         self.packages.selected.retain(|p| declared_set.contains(p));
         self.packages
             .verify_cache
@@ -54,8 +60,7 @@ impl StrataApp {
     }
 
     pub(super) fn action_add_declared_packages(&mut self, cx: &mut Context<Self>) {
-        let raw = self.packages.add_input.read(cx).text().to_string();
-        let items = parse_package_input(&raw);
+        let items = parse_package_input(self.packages.add_input.read(cx).text());
         self.preview_packages(items, false, cx);
     }
 
@@ -71,8 +76,8 @@ impl StrataApp {
         let sync = self
             .cached_shell
             .as_ref()
-            .map(|s| s.pkg_sync.clone())
-            .unwrap_or_else(|| compute_package_sync_for_config(&self.cfg, &doc));
+            .map(|s| Cow::Borrowed(&s.pkg_sync))
+            .unwrap_or_else(|| Cow::Owned(compute_package_sync_for_config(&self.cfg, &doc)));
         if let Some(app) = &self.packages.detail {
             return self.store_details(
                 app,
@@ -83,11 +88,6 @@ impl StrataApp {
                 cx,
             );
         }
-        let overlap_set: HashSet<String> = all_pkgs
-            .iter()
-            .filter(|p| self.packages.inventory.contains_key(*p))
-            .cloned()
-            .collect();
 
         let tab_bar = segmented_bar(&t)
             .child(
@@ -219,11 +219,11 @@ impl StrataApp {
             });
 
         let body = if self.packages.tab == 0 {
-            self.render_packages_installed(all_pkgs, doc, sync, overlap_set, cx)
+            self.render_packages_installed(all_pkgs, &sync, cx)
         } else if self.packages.tab == 1 {
             self.render_packages_discover(&declared_set, cx)
         } else if self.packages.tab == 2 {
-            self.render_packages_sources(doc, cx)
+            self.render_packages_sources(&doc, &declared_set, cx)
         } else {
             self.render_packages_devenv(&doc, cx)
         };
@@ -240,11 +240,9 @@ impl StrataApp {
     }
 
     fn render_packages_installed(
-        &mut self,
+        &self,
         all_pkgs: Vec<String>,
-        _doc: crate::json::JsonValue,
-        sync: PackageSyncReport,
-        overlap_set: HashSet<String>,
+        sync: &PackageSyncReport,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = self.tokens;
@@ -523,9 +521,17 @@ impl StrataApp {
                     );
                 }),
             ))
-            .when(!overlap_set.is_empty(), |d| {
-                let red_list: Vec<String> = overlap_set.iter().cloned().collect();
-                let cnt = red_list.len();
+            .when(
+                all_pkgs
+                    .iter()
+                    .any(|p| self.packages.inventory.contains_key(p)),
+                |d| {
+                    let red_list: Vec<String> = all_pkgs
+                        .iter()
+                        .filter(|p| self.packages.inventory.contains_key(*p))
+                        .cloned()
+                        .collect();
+                    let cnt = red_list.len();
                 d.child(
                     btn(
                         "pkg-prune-bi",
@@ -1103,24 +1109,15 @@ impl StrataApp {
 
     fn render_packages_sources(
         &self,
-        doc: crate::json::JsonValue,
+        doc: &crate::json::JsonValue,
+        declared_set: &HashSet<String>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = self.tokens;
-        let is_origin = doc
-            .get("edition")
-            .and_then(|v| v.as_str())
-            .unwrap_or("origin")
-            == "origin";
-        let flatpak_on = doc
-            .get_path(&["features", "flatpak"])
-            .and_then(|v| v.as_bool())
-            .unwrap_or(!is_origin);
-        let containers_on = doc
-            .get_path(&["features", "containers"])
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
-        let flatpak_decision = crate::packages::flatpak_install_scope(&self.cfg, &doc);
+        let is_origin = doc.get("edition").and_then(|v| v.as_str()).unwrap_or("origin") == "origin";
+        let flatpak_on = doc.get_path(&["features", "flatpak"]).and_then(|v| v.as_bool()).unwrap_or(!is_origin);
+        let containers_on = doc.get_path(&["features", "containers"]).and_then(|v| v.as_bool()).unwrap_or(false);
+        let flatpak_decision = crate::packages::flatpak_install_scope(&self.cfg, doc);
         let scope_note = match &flatpak_decision {
             Ok(scope) if scope.is_user() => {
                 "Installs per-user so apps persist on the active minimal layout.".to_string()
@@ -1129,7 +1126,6 @@ impl StrataApp {
             Err(e) => e.clone(),
         };
         let flatpak_blocked = flatpak_decision.is_err();
-        let doc_for_click = doc.clone();
 
         let fp_input = self.packages.flatpak_input.clone();
 
@@ -1157,10 +1153,8 @@ impl StrataApp {
                                 this.set_status(false, "Enter a reverse-DNS app ID", cx);
                                 return;
                             }
-                            match crate::packages::flatpak_install_scope(
-                                &this.cfg,
-                                &doc_for_click,
-                            ) {
+                            let current_doc = this.cached_doc().into_owned();
+                            match crate::packages::flatpak_install_scope(&this.cfg, &current_doc) {
                                 Ok(scope) => {
                                     let user_scope = scope.is_user();
                                     let label = scope.label();
@@ -1171,7 +1165,7 @@ impl StrataApp {
                                         ConfirmAction::Flatpak(
                                             app_id,
                                             user_scope,
-                                            Box::new(doc_for_click.clone()),
+                                            Box::new(current_doc),
                                         ),
                                         cx,
                                     );
@@ -1273,7 +1267,9 @@ impl StrataApp {
             );
         }
 
-        sections.child(self.tack_browser(&doc, cx)).into_any_element()
+        sections
+            .child(self.tack_browser(declared_set, cx))
+            .into_any_element()
     }
 
     pub(super) fn trigger_async_devenv_scan(&mut self, cx: &mut Context<Self>) {

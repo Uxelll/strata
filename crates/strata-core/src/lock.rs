@@ -158,7 +158,6 @@ fn user_fallback_lock_path() -> PathBuf {
 
 pub struct FileLock {
     _file: File,
-    fallback: bool,
 }
 
 impl Drop for FileLock {
@@ -168,10 +167,6 @@ impl Drop for FileLock {
 }
 
 impl FileLock {
-    pub fn is_fallback(&self) -> bool {
-        self.fallback
-    }
-
     /// Strict lock acquisition without fallback (used by `strata-priv-helper` and direct mutations).
     pub fn acquire_strict(path: &Path, non_blocking: bool) -> Result<Self, String> {
         if let Some(parent) = path.parent() {
@@ -195,10 +190,7 @@ impl FileLock {
                 path.display()
             ));
         }
-        Ok(Self {
-            _file: file,
-            fallback: false,
-        })
+        Ok(Self { _file: file })
     }
 
     /// Acquires `path`, falling back to a per-user runtime lock only when unprivileged
@@ -217,8 +209,8 @@ impl FileLock {
                 .open(p)
         };
 
-        let (file, effective_path, fallback) = match open_lock(path) {
-            Ok(f) => (f, path.to_path_buf(), false),
+        let (file, effective_path) = match open_lock(path) {
+            Ok(f) => (f, path.to_path_buf()),
             Err(e) if !is_root() && is_permission_denied(&e) => {
                 let fb = user_fallback_lock_path();
                 let f = open_lock(&fb).map_err(|fb_err| {
@@ -229,7 +221,7 @@ impl FileLock {
                         fb_err
                     )
                 })?;
-                (f, fb, true)
+                (f, fb)
             }
             Err(e) => {
                 return Err(format!(
@@ -251,10 +243,7 @@ impl FileLock {
                 effective_path.display()
             ));
         }
-        Ok(Self {
-            _file: file,
-            fallback,
-        })
+        Ok(Self { _file: file })
     }
 }
 

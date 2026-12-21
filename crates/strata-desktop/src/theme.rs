@@ -17,15 +17,6 @@ use std::sync::OnceLock;
 
 const THEMES_JSON: &str = include_str!(env!("STRATA_THEMES_JSON"));
 
-pub const SP_XS: f32 = 4.0;
-pub const SP_SM: f32 = 8.0;
-pub const SP_MD: f32 = 14.0;
-pub const SP_LG: f32 = 20.0;
-pub const SP_XL: f32 = 24.0;
-pub const R_SM: f32 = 4.0;
-pub const R_MD: f32 = 9.0;
-pub const R_LG: f32 = 15.0;
-
 #[derive(Clone, Debug, Deserialize)]
 pub struct ThemeMeta {
     pub id: &'static str,
@@ -55,7 +46,6 @@ fn default_contrast() -> &'static str {
 #[derive(Clone, Copy, Debug)]
 pub struct DesignTokens {
     pub is_light: bool,
-    // Adwaita-style semantic surfaces.
     pub window_bg: Hsla,
     pub view_bg: Hsla,
     pub sidebar_bg: Hsla,
@@ -64,7 +54,9 @@ pub struct DesignTokens {
     pub card_alt_bg: Hsla,
     pub popover_bg: Hsla,
     pub dialog_bg: Hsla,
+    pub fg: Hsla,
     pub fg_secondary: Hsla,
+    pub fg_muted: Hsla,
     pub border: Hsla,
     pub border_strong: Hsla,
     pub hover: Hsla,
@@ -81,40 +73,6 @@ pub struct DesignTokens {
     pub warning_soft: Hsla,
     pub error: Hsla,
     pub error_soft: Hsla,
-    // Compatibility aliases used by the existing presentation modules.
-    pub bg: Hsla,
-    pub surface: Hsla,
-    pub surface_alt: Hsla,
-    pub panel_bg: Hsla,
-    pub inset_bg: Hsla,
-    pub console_bg: Hsla,
-    pub header_bg: Hsla,
-    pub fg: Hsla,
-    pub fg_muted: Hsla,
-    pub fg_on_primary: Hsla,
-    pub hairline: Hsla,
-    pub hairline_strong: Hsla,
-    pub focus_ring: Hsla,
-    pub hover_wash: Hsla,
-    pub active_wash: Hsla,
-    pub primary: Hsla,
-    pub primary_solid_hover: Hsla,
-    pub primary_soft: Hsla,
-    pub primary_hover: Hsla,
-    pub primary_border: Hsla,
-    pub ok_bg: Hsla,
-    pub ok_fg: Hsla,
-    pub ok_border: Hsla,
-    pub warn_bg: Hsla,
-    pub warn_fg: Hsla,
-    pub warn_border: Hsla,
-    pub err_bg: Hsla,
-    pub err_hover: Hsla,
-    pub err_fg: Hsla,
-    pub err_border: Hsla,
-    pub part_esp: Hsla,
-    pub part_luks: Hsla,
-    pub part_btrfs: Hsla,
 }
 
 static THEMES: OnceLock<Vec<ThemeMeta>> = OnceLock::new();
@@ -296,38 +254,6 @@ pub fn tokens_for_theme(meta: &ThemeMeta) -> DesignTokens {
         warning_soft,
         error,
         error_soft,
-        // Compatibility aliases.
-        bg: window_bg,
-        surface: card_bg,
-        surface_alt: card_alt_bg,
-        panel_bg: card_bg,
-        inset_bg: card_alt_bg,
-        console_bg: view_bg,
-        header_bg: headerbar_bg,
-        fg_on_primary: accent_fg,
-        hairline: border,
-        hairline_strong: border_strong,
-        focus_ring: accent,
-        hover_wash: hover,
-        active_wash: active,
-        primary: accent,
-        primary_solid_hover: accent_hover,
-        primary_soft: accent_soft,
-        primary_hover: accent_soft,
-        primary_border: accent_border,
-        ok_bg: success_soft,
-        ok_fg: success,
-        ok_border: hex_u32_alpha(success_hex, 0.32),
-        warn_bg: warning_soft,
-        warn_fg: warning,
-        warn_border: hex_u32_alpha(warning_hex, 0.32),
-        err_bg: error_soft,
-        err_hover: hex_u32_alpha(error_hex, 0.24),
-        err_fg: error,
-        err_border: hex_u32_alpha(error_hex, 0.34),
-        part_esp: rgb(0x38bdf8u32).into(),
-        part_luks: rgb(0xf59e0bu32).into(),
-        part_btrfs: rgb(0x10b981u32).into(),
     }
 }
 
@@ -766,14 +692,14 @@ mod tests {
         for t in theme_catalogue() {
             let tok = tokens_for_theme(t);
             assert_eq!(tok.is_light, t.mode == "light");
-            assert!(tok.bg.a > 0.99);
+            assert!(tok.window_bg.a > 0.99);
             assert!(tok.fg.a > 0.99);
-            assert!(tok.primary.a > 0.99);
-            assert!(tok.hairline.a > 0.0 && tok.hairline.a < 1.0);
-            assert!(tok.ok_fg.a > 0.99);
-            assert!(tok.warn_fg.a > 0.99);
-            assert!(tok.err_fg.a > 0.99);
-            assert_ne!(tok.bg, tok.fg);
+            assert!(tok.accent.a > 0.99);
+            assert!(tok.border.a > 0.0 && tok.border.a < 1.0);
+            assert!(tok.success.a > 0.99);
+            assert!(tok.warning.a > 0.99);
+            assert!(tok.error.a > 0.99);
+            assert_ne!(tok.window_bg, tok.fg);
         }
         assert_eq!(get_theme("origin-stone").primary, "#67b7d1");
         assert_eq!(get_theme("origin-stone").mode, "dark");

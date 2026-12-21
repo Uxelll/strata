@@ -16,9 +16,11 @@ use std::path::PathBuf;
 
 impl StrataApp {
     pub(super) fn refresh_persistence_state(&mut self, cx: &mut Context<Self>) {
-        let doc = self.cached_doc();
-        let ps = get_persistence_status(&self.cfg, &doc);
-        self.persist.preset = ps.preset;
+        let preset = {
+            let doc = self.cached_doc();
+            get_persistence_status(&self.cfg, &doc).preset
+        };
+        self.persist.preset = preset;
         self.persist.mounted_paths = read_mounted_paths();
         self.persist.builtin_ledger = read_builtin_persistence_ledger();
         cx.notify();
@@ -37,7 +39,7 @@ impl StrataApp {
             .and_then(|v| v.as_str())
             .unwrap_or("user")
             .to_string();
-        let mounted = self.persist.mounted_paths.clone();
+        let mounted = &self.persist.mounted_paths;
         let q = self
             .persist
             .search_input
