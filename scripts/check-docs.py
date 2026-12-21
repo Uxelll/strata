@@ -69,8 +69,6 @@ def check_links(root: pathlib.Path, rel: str, errors: list[str]) -> None:
 def check_skill_duplication(root: pathlib.Path, errors: list[str]) -> None:
     agents = root / ".agents" / "skills"
     claude = root / ".claude" / "skills"
-    if not (agents.is_dir() and claude.is_dir()):
-        return
     agents_files = {
         str(p.relative_to(agents)): p.read_bytes()
         for p in sorted(agents.rglob("*"))

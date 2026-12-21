@@ -57,6 +57,22 @@ impl TackSettings {
         let Some(value) = doc.get("tack") else {
             return Ok(Self::default());
         };
+        if !value.is_object() {
+            return Err("Invalid Tack settings: expected an object".into());
+        }
+        if let Some(pins) = value.get("pins").and_then(JsonValue::as_object) {
+            for (name, selection) in pins {
+                if !selection.is_object()
+                    || !selection.get("current").is_some_and(JsonValue::is_object)
+                    || !matches!(
+                        selection.get("previous"),
+                        None | Some(JsonValue::Null | JsonValue::Object(_))
+                    )
+                {
+                    return Err(format!("Invalid Tack selection: {name}"));
+                }
+            }
+        }
         let settings: Self = serde_json::from_str(&value.to_string_compact())
             .map_err(|e| format!("Invalid Tack settings: {e}"))?;
         for (name, pin) in &settings.pins {
@@ -1550,6 +1566,18 @@ mod tests {
             ))),
             Ok(())
         );
+
+        let revision = serde_json::json!({"rev": rev, "narHash": hash});
+        let positional = serde_json::json!([rev, hash]);
+        for tack in [
+            serde_json::json!([true, {}]),
+            serde_json::json!({"pins": {"btop": [revision, null]}}),
+            serde_json::json!({"pins": {"btop": {"current": positional}}}),
+            serde_json::json!({"pins": {"btop": {"current": revision, "previous": positional}}}),
+        ] {
+            let doc = base(&format!(r#","tack":{tack}"#));
+            assert!(TackSettings::from_manifest(&doc).is_err(), "{tack}");
+        }
 
         for bad in [
             r#","tack":{"enabled":"yes"}"#.to_string(),

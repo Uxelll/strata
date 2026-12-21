@@ -47,8 +47,16 @@ if python3 "$root/scripts/check-docs.py" "$docfix" >/dev/null 2>&1; then
 fi
 printf '# ok\n[good](ok.md)\n' > "$docfix/README.md"
 
-mkdir -p "$docfix/.agents/skills/s" "$docfix/.claude/skills/s"
+mkdir -p "$docfix/.agents/skills/s"
 printf 'a\n' > "$docfix/.agents/skills/s/SKILL.md"
+if python3 "$root/scripts/check-docs.py" "$docfix" >output 2>&1; then
+  echo "check-docs.py failed to catch a missing skill mirror" >&2
+  exit 1
+fi
+grep -q 'skills have diverged' output
+mkdir -p "$docfix/.claude/skills/s"
+cp "$docfix/.agents/skills/s/SKILL.md" "$docfix/.claude/skills/s/SKILL.md"
+python3 "$root/scripts/check-docs.py" "$docfix"
 printf 'b\n' > "$docfix/.claude/skills/s/SKILL.md"
 if python3 "$root/scripts/check-docs.py" "$docfix" >/dev/null 2>&1; then
   echo "check-docs.py failed to catch diverged skills" >&2
