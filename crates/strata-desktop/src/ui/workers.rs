@@ -154,6 +154,7 @@ impl StrataApp {
         });
         let cfg = self.cfg.clone();
         let done_msg = status_msg.map(str::to_string);
+        let quiet = status_msg.is_none() && !strict && !auto_fix;
         let refresh_after = auto_fix;
         cx.notify();
         self.run_bg(
@@ -166,7 +167,24 @@ impl StrataApp {
                     this.refresh_shell_snapshot(cx);
                 }
                 if let Some(m) = done_msg {
-                    this.set_status(true, m, cx);
+                    if report.fail_count == 0 {
+                        this.set_status(true, m, cx);
+                    } else {
+                        this.set_status(
+                            false,
+                            format!(
+                                "Diagnostics complete: {} ok · {} warn · {} fail",
+                                report.ok_count, report.warn_count, report.fail_count
+                            ),
+                            cx,
+                        );
+                    }
+                } else if quiet {
+                    this.append_console_line(&format!(
+                        "Diagnostics complete: {} ok · {} warn · {} fail",
+                        report.ok_count, report.warn_count, report.fail_count
+                    ));
+                    cx.notify();
                 } else {
                     let msg = format!(
                         "Diagnostics complete: {} ok · {} warn · {} fail",

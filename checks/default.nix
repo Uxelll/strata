@@ -21,5 +21,5 @@ in
   orchestration = import ./orchestration.nix { inherit lib strataLib pkgs; };
   matrix = import ./matrix.nix { inherit lib strataLib pkgs; };
   app = import ./app.nix { inherit pkgs; diskoPkg = disko.packages.${pkgs.stdenv.hostPlatform.system}.disko; };
-  tack-pins = import ./tack-pins.nix { inherit lib pkgs; };
+  tack-pins = import ./tack-pins.nix { inherit lib pkgs strataLib; };
 }

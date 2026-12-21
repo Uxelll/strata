@@ -5,6 +5,7 @@
 {
   schemaVersion = 2;
   supportedSchemaVersions = [ 2 ];
+  tackNames = builtins.attrNames (builtins.fromJSON (builtins.readFile ../nix/tack-sources.json));
 
   editions = [
     "origin"
@@ -187,6 +188,7 @@
     "bluetooth"
     "shell"
     "nixLd"
+    "projectTools"
   ];
 
   locales = [
@@ -261,6 +263,7 @@
     "resilience"
     "extraUsers"
     "extraPackages"
+    "tack"
     "confirmDisk"
     "diskIdentity"
   ];

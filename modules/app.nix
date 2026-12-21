@@ -35,6 +35,7 @@ let
       orchestration
       extraUsers
       extraPackages
+      tack
       ;
     desktop = {
       inherit (cfg.desktop)

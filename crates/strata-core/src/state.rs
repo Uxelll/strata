@@ -1164,6 +1164,15 @@ pub fn list_features(doc: &JsonValue) -> Vec<FeatureStatus> {
                         "Configures interactive aliases (ll, la, strata-app) in environment.shellAliases.",
                         false,
                     ),
+                    "projectTools" => (
+                        "Dev & Compute",
+                        "Developer tools for project environments",
+                        &["devenv", "direnv"][..],
+                        &[][..],
+                        &[][..],
+                        "Enables direnv shell integration. Each project requires separate approval.",
+                        true,
+                    ),
                     "nixLd" => (
                         "Dev & Compute",
                         "programs.nix-ld dynamic linker shim for unpatched Linux ELF binaries",
@@ -3260,13 +3269,21 @@ mod tests {
     fn test_expanded_subsystem_state_roundtrip_and_guards() {
         let (dir, cfg) = test_cfg("expanded");
 
-        // All 9 contract features toggleable
-        for feat in ["virtualization", "scanning", "nixLd"] {
+        for feat in ["virtualization", "scanning", "nixLd", "projectTools"] {
             set_feature(&cfg, feat, true).unwrap();
         }
         let doc = load_manifest(&cfg.manifest_path.value).unwrap();
         let fl = list_features(&doc);
-        assert_eq!(fl.len(), 9);
+        assert_eq!(fl.len(), 10);
+        let tools = fl.iter().find(|f| f.name == "projectTools").unwrap();
+        assert!(tools.enabled && tools.requires_desktop && !tools.default_enabled);
+        assert_eq!(tools.packages, ["devenv", "direnv"]);
+        let mut invalid = doc.clone();
+        invalid.set_path(
+            &["features", "projectTools"],
+            JsonValue::String("yes".into()),
+        );
+        assert!(validate_manifest(&invalid).is_err());
         assert!(
             fl.iter()
                 .find(|f| f.name == "virtualization")

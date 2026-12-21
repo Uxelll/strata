@@ -95,7 +95,13 @@ impl StrataApp {
                 btn("ov-health", "Run diagnostics", BtnVariant::Flat, false, &t).on_click(
                     cx.listener(|this, _, _, cx| {
                         this.switch_to_page("diagnostics", cx);
-                        this.trigger_async_diagnostics(false, false, false, None, cx);
+                        this.trigger_async_diagnostics(
+                            false,
+                            false,
+                            false,
+                            Some("Health check complete."),
+                            cx,
+                        );
                     }),
                 ),
             )

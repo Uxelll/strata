@@ -1,4 +1,835 @@
-[inputs.mangohud]
-url = "git+https://github.com/flightlessmango/MangoHud?rev=992103e4fb744897826de04ea00a2f71e7018214"
+[inputs.bash-git-prompt]
+url = "git+https://github.com/magicmonty/bash-git-prompt?rev=e733ada3e93fd9fdb6e9d1890e38e6e523522da7"
 type = "fetch"
-submodules = true
+
+[inputs.bash-preexec]
+url = "git+https://github.com/rcaloras/bash-preexec?rev=d866eeefdb8dfce075cbd4e37dc73c4deb4b0bd2"
+type = "fetch"
+
+[inputs.bat]
+url = "git+https://github.com/sharkdp/bat?rev=a1a7917e6bdceb8ba0563254b339935df914c9db"
+type = "fetch"
+
+[inputs.bcal]
+url = "git+https://github.com/jarun/bcal?rev=6986acc177e4c35fac11074b5c0a8342a1aebe6f"
+type = "fetch"
+
+[inputs.bemenu]
+url = "git+https://github.com/Cloudef/bemenu?rev=6f0fd2ea4ce3418421ba3fc610b4539a62db3905"
+type = "fetch"
+
+[inputs.bmon]
+url = "git+https://github.com/Jafaral/bmon?rev=1b3f11bde315e221474f7d066ce4efb4ff4d39e3"
+type = "fetch"
+
+[inputs.bottom]
+url = "git+https://github.com/ClementTsang/bottom?rev=4b6a033f430728a882c40588cd96499ed550a3f1"
+type = "fetch"
+
+[inputs.brightnessctl]
+url = "git+https://github.com/Hummer12007/brightnessctl?rev=c314e068268d3266c2a104fd073eee607e75d0c4"
+type = "fetch"
+
+[inputs.btop]
+url = "git+https://github.com/aristocratos/btop?rev=cf1da5900b1e9eaa1c20fd7148dd812b43340b8a"
+type = "fetch"
+
+[inputs.catimg]
+url = "git+https://github.com/posva/catimg?rev=155786229230e2ddc2dd97e4e0219d1e2aa66099"
+type = "fetch"
+
+[inputs.cava]
+url = "git+https://github.com/karlstav/cava?rev=15f89867908fa66baaaec8d4b9a2d684a329a0fb"
+type = "fetch"
+
+[inputs.chafa]
+url = "git+https://github.com/hpjansson/chafa?rev=3b160556b3a6107196b614de1eb0634844144e15"
+type = "fetch"
+
+[inputs.choose]
+url = "git+https://github.com/theryangeary/choose?rev=c0e9622436dfbeb5ae21438466b60c25692f808a"
+type = "fetch"
+
+[inputs.cliphist]
+url = "git+https://github.com/sentriz/cliphist?rev=efb61cb5b5a28d896c05a24ac83b9c39c96575f2"
+type = "fetch"
+
+[inputs.clipmenu]
+url = "git+https://github.com/cdown/clipmenu?rev=7c34ace1fbab76eb1c1dc9b30dd4ac1a7fe4b90b"
+type = "fetch"
+
+[inputs.clipnotify]
+url = "git+https://github.com/cdown/clipnotify?rev=9cb223fbe494c5b71678a9eae704c21a97e3bddd"
+type = "fetch"
+
+[inputs.cloc]
+url = "git+https://github.com/AlDanial/cloc?rev=59b2a2725fcd39c18e5680df419e862e7c699967"
+type = "fetch"
+
+[inputs.cmatrix]
+url = "git+https://github.com/abishekvashok/cmatrix?rev=adfdf1656f23e5ab3b52c7d7edf91249a4477e8d"
+type = "fetch"
+
+[inputs.cmus]
+url = "git+https://github.com/cmus/cmus?rev=58d34cf9db5c29e01a985a48a9b6947855cb6cc9"
+type = "fetch"
+
+[inputs.codespell]
+url = "git+https://github.com/codespell-project/codespell?rev=57b21406f092110c18776e39b0bda50d37c945c8"
+type = "fetch"
+
+[inputs.colordiff]
+url = "git+https://github.com/daveewart/colordiff?rev=c42e4d0eba555e5e6081aa0adff70530c05c8745"
+type = "fetch"
+
+[inputs.cowsay]
+url = "git+https://github.com/cowsay-org/cowsay?rev=027c9268ac8571408e153214b9cf1a5e6fab0cfc"
+type = "fetch"
+
+[inputs.cpufetch]
+url = "git+https://github.com/Dr-Noob/cpufetch?rev=284faf84c3658d0131e0f3784c0dbe05e6ec0ce1"
+type = "fetch"
+
+[inputs.csvlens]
+url = "git+https://github.com/YS-L/csvlens?rev=35ae4b4783937f9a7e23456d2efdc61e69eee0ae"
+type = "fetch"
+
+[inputs.csvtk]
+url = "git+https://github.com/shenwei356/csvtk?rev=d837219d660af8f874100b385fcfc181e44c777b"
+type = "fetch"
+
+[inputs.curlie]
+url = "git+https://github.com/rs/curlie?rev=56211bad5a53e7cbd64217ef87951de4c6e8b570"
+type = "fetch"
+
+[inputs.dasel]
+url = "git+https://github.com/TomWright/dasel?rev=b5b06c449f85c1a4c1840d8e4629c2e44c2cc9fb"
+type = "fetch"
+
+[inputs.delta]
+url = "git+https://github.com/dandavison/delta?rev=45e0bfab569bde6fe90c73d0357cd3c91acbe66e"
+type = "fetch"
+
+[inputs.diffr]
+url = "git+https://github.com/mookid/diffr?rev=9ccebfc99a758bd0672536f9ccae74933717b814"
+type = "fetch"
+
+[inputs.difftastic]
+url = "git+https://github.com/wilfred/difftastic?rev=6201bc988aba1f5fc49cd0799461fba2aed5e0cf"
+type = "fetch"
+
+[inputs.direnv]
+url = "git+https://github.com/direnv/direnv?rev=28a73d1df3f387e16f3c7fa888c2a049e0059e7a"
+type = "fetch"
+
+[inputs.distrobox]
+url = "git+https://github.com/89luca89/distrobox?rev=75eb465644f6d7278925c2d17107eea599532026"
+type = "fetch"
+
+[inputs.doggo]
+url = "git+https://github.com/mr-karan/doggo?rev=021e46ca0a58bd4f4c495296e551074325a41f1e"
+type = "fetch"
+
+[inputs.dragon-drop]
+url = "git+https://github.com/mwh/dragon?rev=07fd6082e17c6bafd2fd50f29c851a5ea57e7a0f"
+type = "fetch"
+
+[inputs.duc]
+url = "git+https://github.com/zevv/duc?rev=6f9b6c4a3d5b74afb150ddf3e64207f7685f5470"
+type = "fetch"
+
+[inputs.duf]
+url = "git+https://github.com/muesli/duf?rev=b2f01a1ecbfd1af63015b83296c50a95260f97b1"
+type = "fetch"
+
+[inputs.duff]
+url = "git+https://github.com/elmindreda/duff?rev=c1baefa4f4d5cefbbbc7bfefc0c18356752c8a1b"
+type = "fetch"
+
+[inputs.dunst]
+url = "git+https://github.com/dunst-project/dunst?rev=312ed56fbcdc84823c99f21008467561394a8eb1"
+type = "fetch"
+
+[inputs.exif]
+url = "git+https://github.com/libexif/exif?rev=edad134a28caaa7ea324b8c075bde52da05ad7d9"
+type = "fetch"
+
+[inputs.eza]
+url = "git+https://github.com/eza-community/eza?rev=98442ab17c2c3738701b62a7e060b1431ae2d6ea"
+type = "fetch"
+
+[inputs.fasd]
+url = "git+https://github.com/whjvenyl/fasd?rev=d58aaf42213463e49a0d704ad598026947f7404e"
+type = "fetch"
+
+[inputs.fastfetch-unwrapped]
+url = "git+https://github.com/fastfetch-cli/fastfetch?rev=27b8f8bb21f19241b7b68f79af49f35ad61f4edc"
+type = "fetch"
+
+[inputs.fastmod]
+url = "git+https://github.com/facebookincubator/fastmod?rev=7bf029c681b93323e72d4c38fdd54e4e21379960"
+type = "fetch"
+
+[inputs.fclones]
+url = "git+https://github.com/pkolaczk/fclones?rev=a74f90d293e05856d19a4c0ac2b29b46ef16cf23"
+type = "fetch"
+
+[inputs.fd]
+url = "git+https://github.com/sharkdp/fd?rev=b2a287b3993768e0ec52f0852916917f23fb2a38"
+type = "fetch"
+
+[inputs.fdupes]
+url = "git+https://github.com/adrianlopezroche/fdupes?rev=942e5708bcbb443542b81edd72e8ba2a017ad469"
+type = "fetch"
+
+[inputs.feh]
+url = "git+https://github.com/derf/feh?rev=4852b6f8b47f2b31be2b46851b43ab772defdefa"
+type = "fetch"
+
+[inputs.fend]
+url = "git+https://github.com/printfn/fend?rev=71f3fcd796ca87074a94452162ca0a7044ca5da3"
+type = "fetch"
+
+[inputs.fff]
+url = "git+https://github.com/dylanaraps/fff?rev=5045c4ab91f559a3735619dacf604e37632160cf"
+type = "fetch"
+
+[inputs.ffmpegthumbnailer]
+url = "git+https://github.com/dirkvdb/ffmpegthumbnailer?rev=f54fc078d4b90fd5a2299e8bfd9a18423002be94"
+type = "fetch"
+
+[inputs.fx]
+url = "git+https://github.com/antonmedv/fx?rev=0cd57fae925d65f2f488b227d9c141316859e893"
+type = "fetch"
+
+[inputs.fzf]
+url = "git+https://github.com/junegunn/fzf?rev=96b2a98076a60bfd837fff21ffa57ca4c671c3ef"
+type = "fetch"
+
+[inputs.fzf-git-sh]
+url = "git+https://github.com/junegunn/fzf-git.sh?rev=57ef995e245923ae05721e876c42100a1896ad6c"
+type = "fetch"
+
+[inputs.fzy]
+url = "git+https://github.com/jhawthorn/fzy?rev=d811eaf9d73593f8293a73f98a17b36f016873e6"
+type = "fetch"
+
+[inputs.gdu]
+url = "git+https://github.com/dundee/gdu?rev=87c07e3a4c8d8180b5ad7dde85ffaa81f88a8228"
+type = "fetch"
+
+[inputs.ghq]
+url = "git+https://github.com/x-motemen/ghq?rev=2db7c02043f00d12edde29eb27cac9257d6fcf58"
+type = "fetch"
+
+[inputs.git-absorb]
+url = "git+https://github.com/tummychow/git-absorb?rev=debdcd28d9db2ac6b36205bda307b6693a6a91e7"
+type = "fetch"
+
+[inputs.git-extras]
+url = "git+https://github.com/tj/git-extras?rev=2bdeb59a73b2c0cd6651086b9f37d98a50047b4f"
+type = "fetch"
+
+[inputs.git-imerge]
+url = "git+https://github.com/mhagger/git-imerge?rev=c3fbcae3c1f1eb1c78ceacc4b1e5f95835464687"
+type = "fetch"
+
+[inputs.git-open]
+url = "git+https://github.com/paulirish/git-open?rev=64cf06670435be492e02e86735fc9cb237f6eb2d"
+type = "fetch"
+
+[inputs.git-quick-stats]
+url = "git+https://github.com/git-quick-stats/git-quick-stats?rev=0f9481a507120ca2ef58c0559f78a007db2291a2"
+type = "fetch"
+
+[inputs.git-recent]
+url = "git+https://github.com/paulirish/git-recent?rev=aa19c344017fbe70583e951b182ec33be249b30a"
+type = "fetch"
+
+[inputs.git-standup]
+url = "git+https://github.com/nilbuild/git-standup?rev=cd516e0ee81649253b9c2e7c94bb43a34714aa94"
+type = "fetch"
+
+[inputs.glances]
+url = "git+https://github.com/nicolargo/glances?rev=0a88e74178a0da09552fa795e2e72002ba0da873"
+type = "fetch"
+
+[inputs.glmark2]
+url = "git+https://github.com/glmark2/glmark2?rev=42e3d8fe3aa88743ef90348138f643f7b04a9237"
+type = "fetch"
+
+[inputs.glow]
+url = "git+https://github.com/charmbracelet/glow?rev=6ede681f674bf55802295860dd53cd43cdbfb50e"
+type = "fetch"
+
+[inputs.gotop]
+url = "git+https://github.com/xxxserxxx/gotop?rev=f590a56842e30e61949c23fab30fb10bf76e1410"
+type = "fetch"
+
+[inputs.gping]
+url = "git+https://github.com/orf/gping?rev=ee5163fc6dcba93e63dd84ccb2dd5ca26c4b461b"
+type = "fetch"
+
+[inputs.grex]
+url = "git+https://github.com/pemistahl/grex?rev=db9275ace11ad455700656c6186e0d69f6107870"
+type = "fetch"
+
+[inputs.grimblast]
+url = "git+https://github.com/hyprwm/contrib?rev=5b72d61f3fdfd350cb5719df56f6707d8746155a"
+type = "fetch"
+
+[inputs.gron]
+url = "git+https://github.com/tomnomnom/gron?rev=badf401da553eb41b7ffde4be6a64809ed0ed846"
+type = "fetch"
+
+[inputs.gum]
+url = "git+https://github.com/charmbracelet/gum?rev=879f048103adf0214b85943b52d8d65b08d772c5"
+type = "fetch"
+
+[inputs.hck]
+url = "git+https://github.com/sstadick/hck?rev=e343425ecd8bada3a423139c305563a8d408c303"
+type = "fetch"
+
+[inputs.hexyl]
+url = "git+https://github.com/sharkdp/hexyl?rev=8eb6d4771ce1ec7af65d06bd335457783b77d557"
+type = "fetch"
+
+[inputs.htop]
+url = "git+https://github.com/htop-dev/htop?rev=20882b8ef8271fb49ea0eb74bbfd484e9b0a11d8"
+type = "fetch"
+
+[inputs.httpie]
+url = "git+https://github.com/httpie/cli?rev=2105caa49bae87c5809c274e407619a0de2639d1"
+type = "fetch"
+
+[inputs.httpstat]
+url = "git+https://github.com/reorx/httpstat?rev=fa432bf6174ad2df948d6fed8d8b9abee35c11f5"
+type = "fetch"
+
+[inputs.hwatch]
+url = "git+https://github.com/blacknon/hwatch?rev=db58aa9029b5e20502630b4fde57b4673b481256"
+type = "fetch"
+
+[inputs.hyperfine]
+url = "git+https://github.com/sharkdp/hyperfine?rev=b33755fe1fca8bcc1f182c773ca3ab040bfe517d"
+type = "fetch"
+
+[inputs.hyprpicker]
+url = "git+https://github.com/hyprwm/hyprpicker?rev=838147963f8c2a22b60a455b2ccc02b5aa4a7b98"
+type = "fetch"
+
+[inputs.hyprshot]
+url = "git+https://github.com/Gustash/hyprshot?rev=054b8967c4adcb56f0f71e3e3f54ba5febdbcca2"
+type = "fetch"
+
+[inputs.hyprsunset]
+url = "git+https://github.com/hyprwm/hyprsunset?rev=25f704346ec22e7623b0873ef8c4573b57ca1512"
+type = "fetch"
+
+[inputs.i3blocks]
+url = "git+https://github.com/vivien/i3blocks?rev=3417602a2d8322bc866861297f535e1ef80b8cb0"
+type = "fetch"
+
+[inputs.icdiff]
+url = "git+https://github.com/jeffkaufman/icdiff?rev=e8dd4a3041baeb66a11589e308362608c88cdd47"
+type = "fetch"
+
+[inputs.inotify-tools]
+url = "git+https://github.com/inotify-tools/inotify-tools?rev=6ccd641d2245bd2ce4b749055fca2760d525e082"
+type = "fetch"
+
+[inputs.iotop-c]
+url = "git+https://github.com/Tomas-M/iotop?rev=ef5088a660f0b112369fff7643b844fb1e98c2ea"
+type = "fetch"
+
+[inputs.jless]
+url = "git+https://github.com/PaulJuliusMartinez/jless?rev=21dd6100edb47145bb9570931bec29697bcd0d9b"
+type = "fetch"
+
+[inputs.jo]
+url = "git+https://github.com/jpmens/jo?rev=2cc476178198774ad6bea89be0b9e4ed2d4bf4c5"
+type = "fetch"
+
+[inputs.jp]
+url = "git+https://github.com/jmespath/jp?rev=1331b6f3cbdbea8820b89eea5b8d1a92148f6b32"
+type = "fetch"
+
+[inputs.jp2a]
+url = "git+https://github.com/Talinx/jp2a?rev=9cca739a4360d52ba2e6e4fb2bd00ecca544516c"
+type = "fetch"
+
+[inputs.jpegoptim]
+url = "git+https://github.com/tjko/jpegoptim?rev=d0c79a8eb4cac61d1d4797ad93d8a49ffdb1ec29"
+type = "fetch"
+
+[inputs.jq-lsp]
+url = "git+https://github.com/wader/jq-lsp?rev=accf43485ed282b7f53a8f10843fcf6bc3c203c1"
+type = "fetch"
+
+[inputs.jqp]
+url = "git+https://github.com/noahgorstein/jqp?rev=c0c3a857231679bb6e8fb7dc7d57f8283d93d41a"
+type = "fetch"
+
+[inputs.jshon]
+url = "git+https://github.com/keenerd/jshon?rev=d919aeaece37962251dbe6c1ee50f0028a5c90e4"
+type = "fetch"
+
+[inputs.lazydocker]
+url = "git+https://github.com/jesseduffield/lazydocker?rev=7e7aadc2071d58031bf2daafca1fbd4093efc23f"
+type = "fetch"
+
+[inputs.lazygit]
+url = "git+https://github.com/jesseduffield/lazygit?rev=3cabfd90fd2eef7dac055785277f80218f880cd4"
+type = "fetch"
+
+[inputs.lazyjournal]
+url = "git+https://github.com/Lifailon/lazyjournal?rev=418a5b580c7e7d21f5b5702fb2c5995815223f8a"
+type = "fetch"
+
+[inputs.lf]
+url = "git+https://github.com/gokcehan/lf?rev=5b6c393d547970a264bd4f0a78fd6513227f8e10"
+type = "fetch"
+
+[inputs.lsd]
+url = "git+https://github.com/lsd-rs/lsd?rev=d5a4e1cb80626d5ec94b237f6b77f7280d0f2fc9"
+type = "fetch"
+
+[inputs.macchina]
+url = "git+https://github.com/Macchina-CLI/macchina?rev=1e28e96fd75c86c1846921ed92b64fbe0bba6fa5"
+type = "fetch"
+
+[inputs.maim]
+url = "git+https://github.com/naelstrof/maim?rev=14095622ab8dbb39533ea4152dded11d1d8843b3"
+type = "fetch"
+
+[inputs.mako]
+url = "git+https://github.com/emersion/mako?rev=91c6b799855762ad1eb8b4498967c270a339be0c"
+type = "fetch"
+
+[inputs.mcfly]
+url = "git+https://github.com/cantino/mcfly?rev=4e96d87be5722881cff02ebf574190c85f998cf1"
+type = "fetch"
+
+[inputs.micro]
+url = "git+https://github.com/micro-editor/micro?rev=6a62575bcfdf4965f187eedafceb3400316e612b"
+type = "fetch"
+
+[inputs.miller]
+url = "git+https://github.com/johnkerl/miller?rev=6e40cced4ed031affce5cdd6c43365deb6510cc6"
+type = "fetch"
+
+[inputs.mpc]
+url = "git+https://github.com/MusicPlayerDaemon/mpc?rev=a063eb2ea0c36291bb5bc6fa7d7f1002b9862a2b"
+type = "fetch"
+
+[inputs.mpd-mpris]
+url = "git+https://github.com/natsukagami/mpd-mpris?rev=69158f2765362ad9e1a658fa2b793a6f4c40f2f7"
+type = "fetch"
+
+[inputs.mpvpaper]
+url = "git+https://github.com/GhostNaN/mpvpaper?rev=131a52c266d25262c62b85f52a4a978cafae6ee2"
+type = "fetch"
+
+[inputs.multitail]
+url = "git+https://github.com/folkertvanheusden/multitail?rev=1bf273ec425a047d278023d6c197a939243a9eb3"
+type = "fetch"
+
+[inputs.nnn]
+url = "git+https://github.com/jarun/nnn?rev=5f1c78b2c591b12fcbdb5b84d16b7ecd28eb12dc"
+type = "fetch"
+
+[inputs.notify-desktop]
+url = "git+https://github.com/nowrep/notify-desktop?rev=9863919fb4ce7820810ac14a09a46ee73c3d56cc"
+type = "fetch"
+
+[inputs.numbat]
+url = "git+https://github.com/sharkdp/numbat?rev=79046422203060e296da41c8c762c506200d2c93"
+type = "fetch"
+
+[inputs.onefetch]
+url = "git+https://github.com/o2sh/onefetch?rev=8d71e7f5dbe5777fc2f052cc8602cf313c8df8bc"
+type = "fetch"
+
+[inputs.ouch]
+url = "git+https://github.com/ouch-org/ouch?rev=433c05d21ffd3a59a213930e256ce4b4ad863d79"
+type = "fetch"
+
+[inputs.oxipng]
+url = "git+https://github.com/oxipng/oxipng?rev=36f3ef8aac65ecf1761739ea2f2e530281f1312b"
+type = "fetch"
+
+[inputs.pamixer]
+url = "git+https://github.com/cdemoulins/pamixer?rev=3a558270ca616b7842644460cb0ef2d77f20ae70"
+type = "fetch"
+
+[inputs.pastel]
+url = "git+https://github.com/sharkdp/pastel?rev=5e9f9c01fe167f59ecc0888975c7ddc095816ca2"
+type = "fetch"
+
+[inputs.peco]
+url = "git+https://github.com/peco/peco?rev=6ab3ff6d5d3e8b50e7b7439142ae7b90a9d0786e"
+type = "fetch"
+
+[inputs.pfetch]
+url = "git+https://github.com/Un1q32/pfetch?rev=edb1a9aed4ca3eda5364f29a21ab231507b40346"
+type = "fetch"
+
+[inputs.pipes]
+url = "git+https://github.com/pipeseroni/pipes.sh?rev=65481cb6b6f8bebc11077192c111a419b70625aa"
+type = "fetch"
+
+[inputs.playerctl]
+url = "git+https://github.com/altdesktop/playerctl?rev=e5304e9dc9a0c0c32b3689c3f141cf266d27f59c"
+type = "fetch"
+
+[inputs.powerline-go]
+url = "git+https://github.com/justjanne/powerline-go?rev=4a8abaa5b19358e57bb1c16e471d75bd15a1a063"
+type = "fetch"
+
+[inputs.prettyping]
+url = "git+https://github.com/denilsonsa/prettyping?rev=8073aaa1f360944f9c888fdf4815b919e1a7e84a"
+type = "fetch"
+
+[inputs.procs]
+url = "git+https://github.com/dalance/procs?rev=8ad5da5ef0c33a7c9dbe30625548469f88e824d8"
+type = "fetch"
+
+[inputs.progress]
+url = "git+https://github.com/Xfennec/progress?rev=208422ad2928e34eb9196cefdf45ffac8d357de7"
+type = "fetch"
+
+[inputs.pulsemixer]
+url = "git+https://github.com/GeorgeFilipkin/pulsemixer?rev=5d494ab18f48268e557af9d5ad27b1c053dfa152"
+type = "fetch"
+
+[inputs.pure-prompt]
+url = "git+https://github.com/sindresorhus/pure?rev=d88d3653f578f8223b6ab28ce23b90440af87a88"
+type = "fetch"
+
+[inputs.radeontop]
+url = "git+https://github.com/clbr/radeontop?rev=15521706464b78dc9af60495b648b9d536b4d085"
+type = "fetch"
+
+[inputs.ranger]
+url = "git+https://github.com/ranger/ranger?rev=4bd20bb023bcbaddb03a5bf6680817fc8a68d9e8"
+type = "fetch"
+
+[inputs.ripgrep]
+url = "git+https://github.com/BurntSushi/ripgrep?rev=669cb4c755db20b26c3af3d923c042ae224c7496"
+type = "fetch"
+
+[inputs.ripgrep-all]
+url = "git+https://github.com/phiresky/ripgrep-all?rev=e8cd5552379d60b12a17997177b7a8d34eedcdc4"
+type = "fetch"
+
+[inputs.rofi-calc]
+url = "git+https://github.com/svenstaro/rofi-calc?rev=10b5e69efa95148a0d85e1c6c62e67c8289ee50c"
+type = "fetch"
+
+[inputs.rofi-emoji]
+url = "git+https://github.com/Mange/rofi-emoji?rev=29b91709abbbca89c1fc8cdd37d71431f9b8fa5c"
+type = "fetch"
+
+[inputs.rofi-power-menu]
+url = "git+https://github.com/jluttine/rofi-power-menu?rev=395c1e07360b2dbd13c0a658665ab0a581024ec3"
+type = "fetch"
+
+[inputs.s-tui]
+url = "git+https://github.com/amanusk/s-tui?rev=43d46a12f67b40ed4210103d315150e7bddce121"
+type = "fetch"
+
+[inputs.scc]
+url = "git+https://github.com/boyter/scc?rev=c651b07a7d3aa6e97a476380eef0f478a53719a3"
+type = "fetch"
+
+[inputs.screenfetch]
+url = "git+https://github.com/KittyKatt/screenFetch?rev=e2f54dd6d5bb0fb8be3673e3a5aefb2118b959ec"
+type = "fetch"
+
+[inputs.scrot]
+url = "git+https://github.com/resurrecting-open-source-projects/scrot?rev=df8ad4c3b7487f8e0cb5b8730b1cff5785929060"
+type = "fetch"
+
+[inputs.sd]
+url = "git+https://github.com/chmln/sd?rev=4a7b216552d64134c0fa17a59b9d557d89019f0f"
+type = "fetch"
+
+[inputs.shellharden]
+url = "git+https://github.com/anordal/shellharden?rev=3496db4f59837f24002a364f52325e92954161f9"
+type = "fetch"
+
+[inputs.shfmt]
+url = "git+https://github.com/mvdan/sh?rev=967d10da4ad3279b595dfe8cb514839b2c443314"
+type = "fetch"
+
+[inputs.sift]
+url = "git+https://github.com/svent/sift?rev=76db109f2aeac08d9ca1d29999dd1a6272f7051c"
+type = "fetch"
+
+[inputs.skim]
+url = "git+https://github.com/skim-rs/skim?rev=fe2bfbed9f85712e31d4fd5fedb6f15a81bb1a57"
+type = "fetch"
+
+[inputs.sl]
+url = "git+https://github.com/eyJhb/sl?rev=085764117c72ed7d9387fb09a27d96003d36090f"
+type = "fetch"
+
+[inputs.slop]
+url = "git+https://github.com/naelstrof/slop?rev=b9b8c343f398ee623ee966e584ed515d8f844212"
+type = "fetch"
+
+[inputs.slurp]
+url = "git+https://github.com/emersion/slurp?rev=fc921b603ee02afff42aba9eb073e82fab900048"
+type = "fetch"
+
+[inputs.superfile]
+url = "git+https://github.com/yorukot/superfile?rev=865dba26c1d8d35b95bd7b7501ebdeac66ce2618"
+type = "fetch"
+
+[inputs.swappy]
+url = "git+https://github.com/jtheoof/swappy?rev=c25040258fb9dde3dd7313e419a514436741cfe5"
+type = "fetch"
+
+[inputs.swaybg]
+url = "git+https://github.com/swaywm/swaybg?rev=a59ea3dbe543b44177ad1b5bdb4afa1c5be9b9d2"
+type = "fetch"
+
+[inputs.swayidle]
+url = "git+https://github.com/swaywm/swayidle?rev=160ce90e53401b4978a9fbfa08d1124378fd929d"
+type = "fetch"
+
+[inputs.swayimg]
+url = "git+https://github.com/artemsen/swayimg?rev=b20790cba854a520d88ca7b8d82022fae3c6b447"
+type = "fetch"
+
+[inputs.sxhkd]
+url = "git+https://github.com/baskerville/sxhkd?rev=2cc7aca40f38cd47fbeea1f37fe310ef34386435"
+type = "fetch"
+
+[inputs.sxiv]
+url = "git+https://github.com/xyb3rt/sxiv?rev=1d28627868f5133a25a0197af21a187799ffa98e"
+type = "fetch"
+
+[inputs.tealdeer]
+url = "git+https://github.com/tealdeer-rs/tealdeer?rev=993a8e0232ef42c4d9935ff5598796b6e98bf213"
+type = "fetch"
+
+[inputs.termdown]
+url = "git+https://github.com/trehn/termdown?rev=d5db513c5f76ee434f617c5e8ec9fb93aeec9ca1"
+type = "fetch"
+
+[inputs.termshot]
+url = "git+https://github.com/homeport/termshot?rev=ff9a28bdeb4dd9dc34dfc3084dee5e50b7bc39ae"
+type = "fetch"
+
+[inputs.tig]
+url = "git+https://github.com/jonas/tig?rev=04126d7d7c7aaabef2e932decfc8016d94648e41"
+type = "fetch"
+
+[inputs.timg]
+url = "git+https://github.com/hzeller/timg?rev=1a75454106e1545fe9aaf9ec3936378642ba6097"
+type = "fetch"
+
+[inputs.tldr]
+url = "git+https://github.com/tldr-pages/tldr-python-client?rev=548854517e524d027fc903a20aa4d50028106750"
+type = "fetch"
+
+[inputs.tmux]
+url = "git+https://github.com/tmux/tmux?rev=7f2a35ad3321f9ba57a1062ca73b1f3ff26aca53"
+type = "fetch"
+
+[inputs.tmux-mem-cpu-load]
+url = "git+https://github.com/thewtex/tmux-mem-cpu-load?rev=606622eb38dd7a0f87667f2417562bdd8875530b"
+type = "fetch"
+
+[inputs.tofi]
+url = "git+https://github.com/philj56/tofi?rev=71a4801d20d8904cfcfa5e92c96d53ee06a2c69f"
+type = "fetch"
+
+[inputs.tokei]
+url = "git+https://github.com/XAMPPRocky/tokei?rev=c14f744716272fadeb27a74443cdffa0af35f82f"
+type = "fetch"
+
+[inputs.trash-cli]
+url = "git+https://github.com/andreafrancia/trash-cli?rev=826460232bfe613086d42e733e03579d2f61406e"
+type = "fetch"
+
+[inputs.tre-command]
+url = "git+https://github.com/dduan/tre?rev=2caab2805d14340b71118d7d6c02b8ff340d8e54"
+type = "fetch"
+
+[inputs.tty-clock]
+url = "git+https://github.com/xorg62/tty-clock?rev=9e00c32098524c30dac4dab701f7e33f8bc7c880"
+type = "fetch"
+
+[inputs.unclutter-xfixes]
+url = "git+https://github.com/Airblader/unclutter-xfixes?rev=0eb7a8f4365c05d09db048bd1a45f8943c1d5da3"
+type = "fetch"
+
+[inputs.viddy]
+url = "git+https://github.com/sachaos/viddy?rev=eee2ff2c104b16c242b3190ba2bc65bb031580dc"
+type = "fetch"
+
+[inputs.vis]
+url = "git+https://github.com/martanne/vis?rev=bd0bb3449e6eef991d507689c4bfba53c14fd9c5"
+type = "fetch"
+
+[inputs.viu]
+url = "git+https://github.com/atanunq/viu?rev=3a1be37a5a45bd952d6a9dfd6e798f0453cdeaaa"
+type = "fetch"
+
+[inputs.vivid]
+url = "git+https://github.com/sharkdp/vivid?rev=367d242252d07b306a354813767ee05946b3a55e"
+type = "fetch"
+
+[inputs.vkbasalt]
+url = "git+https://github.com/DadSchoorse/vkBasalt?rev=4f97f09ffe91900e6ca136cc26cf7966f8f6970d"
+type = "fetch"
+
+[inputs.vkmark]
+url = "git+https://github.com/vkmark/vkmark?rev=2bf2ca7f1623db7ad7840a4dd626444d11830815"
+type = "fetch"
+
+[inputs.watchexec]
+url = "git+https://github.com/watchexec/watchexec?rev=9b7fed6a52c7586815864fe5c5bd1b6b5e5cec37"
+type = "fetch"
+
+[inputs.wayfreeze]
+url = "git+https://github.com/Jappie3/wayfreeze?rev=59ac913ebb71920992c52dc1002535b733994397"
+type = "fetch"
+
+[inputs.wayshot]
+url = "git+https://github.com/waycrate/wayshot?rev=a2c10049a325b51989536d784ea5d084f88e3238"
+type = "fetch"
+
+[inputs.wf-recorder]
+url = "git+https://github.com/ammen99/wf-recorder?rev=ca103be2473db0983baf74e17b291385c3c79d79"
+type = "fetch"
+
+[inputs.wl-clipboard]
+url = "git+https://github.com/bugaevc/wl-clipboard?rev=67a7b937895bceec1ae5ccebb10216f63f70ca1b"
+type = "fetch"
+
+[inputs.wl-clipboard-rs]
+url = "git+https://github.com/YaLTeR/wl-clipboard-rs?rev=16b63adcbd2191a8c29c2a467342fc24b4ea82dc"
+type = "fetch"
+
+[inputs.wl-color-picker]
+url = "git+https://github.com/jgmdev/wl-color-picker?rev=06fbf3bccbadd5ed9bde5f86740db0516c160034"
+type = "fetch"
+
+[inputs.wl-mirror]
+url = "git+https://github.com/Ferdi265/wl-mirror?rev=572701adf87cbc52d9a10e20a20f8473f24a3dd7"
+type = "fetch"
+
+[inputs.wlogout]
+url = "git+https://github.com/ArtsyMacaw/wlogout?rev=2db390f3bb1f57e73b3172a7c24f4c1fe35c0c96"
+type = "fetch"
+
+[inputs.wofi-emoji]
+url = "git+https://github.com/Zeioth/wofi-emoji?rev=7fe4c6316cb69ff7d8cf1b98ece4695d42785e2a"
+type = "fetch"
+
+[inputs.wshowkeys]
+url = "git+https://github.com/ammgws/wshowkeys?rev=e8bfc78f08ebdd1316daae59ecc77e62bba68b2b"
+type = "fetch"
+
+[inputs.wtype]
+url = "git+https://github.com/atx/wtype?rev=4b9cc29664f178cf380ccfe7f98405d38dffda3c"
+type = "fetch"
+
+[inputs.xbanish]
+url = "git+https://github.com/jcs/xbanish?rev=3dcc4484c0c8859fe1fe53cc0390ebb178411d51"
+type = "fetch"
+
+[inputs.xclip]
+url = "git+https://github.com/astrand/xclip?rev=9aa7090c3b8b437c6489edca32ae43d82e0c1281"
+type = "fetch"
+
+[inputs.xcolor]
+url = "git+https://github.com/Soft/xcolor?rev=fda66fd4380c0dd8c9e26576178ab465eca85797"
+type = "fetch"
+
+[inputs.xcwd]
+url = "git+https://github.com/schischi/xcwd?rev=9d0553cd0e3ff6fcb89b6c7e9c25429d1fbafb72"
+type = "fetch"
+
+[inputs.xdg-ninja]
+url = "git+https://github.com/b3nj5m1n/xdg-ninja?rev=ebf481aee21326cacb87bcb628b19be53b00db82"
+type = "fetch"
+
+[inputs.xdo]
+url = "git+https://github.com/baskerville/xdo?rev=dc34b20e6e8ddb43d6d2d7fa1d2b25be4d83b83a"
+type = "fetch"
+
+[inputs.xdot]
+url = "git+https://github.com/jrfonseca/xdot.py?rev=1a36bbaf3b374e4de02236575a77262dd0c5b497"
+type = "fetch"
+
+[inputs.xdotool]
+url = "git+https://github.com/jordansissel/xdotool?rev=d37c16111dbe38ea29194f20ac9de03cff8dfc1c"
+type = "fetch"
+
+[inputs.xh]
+url = "git+https://github.com/ducaale/xh?rev=319d39c2561d2a8697acb3eb9800abcc33bbad98"
+type = "fetch"
+
+[inputs.xsel]
+url = "git+https://github.com/kfish/xsel?rev=8c89a9225ea898b67c5a067d1a7f8e78f0a458aa"
+type = "fetch"
+
+[inputs.xsettingsd]
+url = "git+https://github.com/derat/xsettingsd?rev=b9908f92b2fedd4e2f345c1e36879750504b0f06"
+type = "fetch"
+
+[inputs.xwallpaper]
+url = "git+https://github.com/stoeckmann/xwallpaper?rev=18c8fe0b98e2e99efaf7fa6895fc904f14aa5817"
+type = "fetch"
+
+[inputs.yj]
+url = "git+https://github.com/sclevine/yj?rev=500a688b5c2bd05426ac1351f93c16e32c733eb7"
+type = "fetch"
+
+[inputs.yq-go]
+url = "git+https://github.com/mikefarah/yq?rev=504fc38780cc46be8444ea1b72fb55919fc0bfb0"
+type = "fetch"
+
+[inputs.z-lua]
+url = "git+https://github.com/skywind3000/z.lua?rev=e088f154d35270c1cde6cb6ce12e18b0c2c82ee3"
+type = "fetch"
+
+[inputs.zoxide]
+url = "git+https://github.com/ajeetdsouza/zoxide?rev=155acd3c836306a662b02983e4b77bcfe3a5e9dd"
+type = "fetch"
+
+[inputs.zsh-autopair]
+url = "git+https://github.com/hlissner/zsh-autopair?rev=449a7c3d095bc8f3d78cf37b9549f8bb4c383f3d"
+type = "fetch"
+
+[inputs.zsh-autosuggestions]
+url = "git+https://github.com/zsh-users/zsh-autosuggestions?rev=e52ee8ca55bcc56a17c828767a3f98f22a68d4eb"
+type = "fetch"
+
+[inputs.zsh-completions]
+url = "git+https://github.com/zsh-users/zsh-completions?rev=28c5bdcaf81bb89e56d0df8267d822c3b8aed9e0"
+type = "fetch"
+
+[inputs.zsh-fzf-tab]
+url = "git+https://github.com/Aloxaf/fzf-tab?rev=d7e0234614dbe5369fdd760907d12c0e05a4dccc"
+type = "fetch"
+
+[inputs.zsh-history-substring-search]
+url = "git+https://github.com/zsh-users/zsh-history-substring-search?rev=400e58a87f72ecec14f783fbd29bc6be4ff1641c"
+type = "fetch"
+
+[inputs.zsh-nix-shell]
+url = "git+https://github.com/chisui/zsh-nix-shell?rev=8b86281cf9e9ef9f207433dd8b36d157dd48d50a"
+type = "fetch"
+
+[inputs.zsh-you-should-use]
+url = "git+https://github.com/MichaelAquilina/zsh-you-should-use?rev=ff371d6a11b653e1fa8dda4e61c896c78de26bfa"
+type = "fetch"
+
+[inputs.zsh-z]
+url = "git+https://github.com/agkozak/zsh-z?rev=7f8ff4df11b50a14e3666c7cd212baa399c9b92a"
+type = "fetch"

@@ -29,7 +29,11 @@ in
       default = cfg.edition != "origin";
       description = "Install media players, image viewer and desktop utility extras.";
     };
-    projectTools = lib.mkEnableOption "devenv and direnv for project-local development shells";
+    projectTools = lib.mkOption {
+      type = lib.types.bool;
+      default = cfg.features.projectTools;
+      description = "Enable devenv and direnv for project-local development shells.";
+    };
     appImages = lib.mkOption {
       type = lib.types.bool;
       default = true;

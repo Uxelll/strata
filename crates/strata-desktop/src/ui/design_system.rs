@@ -166,6 +166,7 @@ where
 pub fn segmented_bar(t: &DesignTokens) -> Div {
     div()
         .flex()
+        .flex_shrink_0()
         .flex_row()
         .flex_wrap()
         .items_center()
@@ -194,6 +195,7 @@ pub fn segment(
         .px(px(13.0))
         .py(px(5.0))
         .min_h(px(28.0))
+        .whitespace_nowrap()
         .rounded(px(RADIUS_SM))
         .bg(if active {
             t.card_bg
@@ -229,6 +231,8 @@ pub fn rows_card<E: IntoElement>(t: &DesignTokens, rows: Vec<E>) -> Div {
         div()
             .w_full()
             .min_w(px(0.0))
+            .flex()
+            .flex_col()
             .child(row)
             .when(ix > 0, |d| d.border_t_1().border_color(t.border))
     }))

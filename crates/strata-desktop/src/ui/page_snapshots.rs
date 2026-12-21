@@ -61,6 +61,8 @@ impl StrataApp {
 
         // Create + list section.
         let create_row = row(&t)
+            .py(px(8.0))
+            .min_h(px(46.0))
             .child(
                 div()
                     .flex_1()
@@ -83,6 +85,8 @@ impl StrataApp {
                 ),
             );
         let prune_row = row(&t)
+            .py(px(8.0))
+            .min_h(px(46.0))
             .child(row_icon("trash", BadgeTone::Muted, &t))
             .child(row_text(
                 "Keep the newest snapshots",
@@ -137,6 +141,8 @@ impl StrataApp {
         if self.snapshots.list.is_empty() {
             snap_rows.push(
                 row(&t)
+                    .py(px(8.0))
+                    .min_h(px(46.0))
                     .child(row_icon("history", BadgeTone::Muted, &t))
                     .child(row_text(
                         "No snapshots yet",
@@ -230,7 +236,7 @@ impl StrataApp {
                 .w_full()
                 .min_w(px(0.0))
                 .px(px(14.0))
-                .py(px(10.0))
+                .py(px(8.0))
                 .flex()
                 .flex_col()
                 .gap(px(5.0))
@@ -328,19 +334,39 @@ impl StrataApp {
             ))
             .child(
                 card(&t)
-                    .child(field_row(
-                        "Snapshot",
-                        self.snapshots.restore_snap.clone().into_any_element(),
-                        &t,
-                    ))
                     .child(
-                        field_row(
-                            "Relative path",
-                            self.snapshots.restore_path.clone().into_any_element(),
-                            &t,
-                        )
-                        .border_t_1()
-                        .border_color(t.border),
+                        div()
+                            .w_full()
+                            .min_w(px(0.0))
+                            .flex()
+                            .flex_row()
+                            .flex_wrap()
+                            .items_start()
+                            .gap(px(12.0))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(260.0))
+                                    .flex()
+                                    .flex_col()
+                                    .child(field_row(
+                                        "Snapshot",
+                                        self.snapshots.restore_snap.clone().into_any_element(),
+                                        &t,
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(260.0))
+                                    .flex()
+                                    .flex_col()
+                                    .child(field_row(
+                                        "Relative path",
+                                        self.snapshots.restore_path.clone().into_any_element(),
+                                        &t,
+                                    )),
+                            ),
                     )
                     .child(preview_row.border_t_1().border_color(t.border))
                     .child(restore_action.border_t_1().border_color(t.border)),
@@ -385,6 +411,8 @@ impl StrataApp {
         .into_any_element();
         let policy_rows = vec![
             row(&t)
+                .py(px(8.0))
+                .min_h(px(46.0))
                 .child(row_icon("clock", BadgeTone::Muted, &t))
                 .child(row_text(
                     "Automatic snapshots",
@@ -401,6 +429,8 @@ impl StrataApp {
                     }),
                 )),
             row(&t)
+                .py(px(8.0))
+                .min_h(px(46.0))
                 .child(row_icon("updates", BadgeTone::Muted, &t))
                 .child(row_text(
                     "Before system updates",
@@ -417,6 +447,8 @@ impl StrataApp {
                     }),
                 )),
             row(&t)
+                .py(px(8.0))
+                .min_h(px(46.0))
                 .child(row_icon("shield", BadgeTone::Muted, &t))
                 .child(row_text(
                     "Boot health guard",
@@ -433,6 +465,8 @@ impl StrataApp {
                     }),
                 )),
             row(&t)
+                .py(px(8.0))
+                .min_h(px(46.0))
                 .child(row_icon("history", BadgeTone::Muted, &t))
                 .child(row_text(
                     "Schedule",
@@ -441,6 +475,8 @@ impl StrataApp {
                 ))
                 .child(sched_bar),
             row(&t)
+                .py(px(8.0))
+                .min_h(px(46.0))
                 .child(row_icon("archive", BadgeTone::Muted, &t))
                 .child(row_text(
                     "Retention count",
@@ -463,6 +499,8 @@ impl StrataApp {
                     }),
                 )),
             row(&t)
+                .py(px(8.0))
+                .min_h(px(46.0))
                 .child(row_icon("disk", BadgeTone::Muted, &t))
                 .child(row_text(
                     "Minimum free space",
@@ -502,7 +540,7 @@ impl StrataApp {
             .min_w(px(0.0))
             .flex()
             .flex_col()
-            .gap(px(20.0))
+            .gap(px(16.0))
             .child(intro_text)
             .child(snapshots_section)
             .child(policy_section)

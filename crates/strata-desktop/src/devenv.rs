@@ -68,6 +68,73 @@ pub struct ProjectEntry {
     pub has_envrc: bool,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Setup {
+    New,
+    KeepEnvrc,
+    Recover,
+    Existing,
+    Manual,
+    Blocked,
+}
+
+impl ProjectEntry {
+    fn setup(&self) -> Setup {
+        let nix = self.path.join("devenv.nix");
+        match (present(&nix), present(&self.path.join(".envrc"))) {
+            (Ok(false), Ok(false)) => Setup::New,
+            (Ok(false), Ok(true)) => Setup::KeepEnvrc,
+            (Ok(true), Ok(true)) => Setup::Existing,
+            (Ok(true), Ok(false)) => {
+                if verify(&nix, &render_devenv_nix(&self.detected)).is_ok() {
+                    Setup::Recover
+                } else {
+                    Setup::Manual
+                }
+            }
+            _ => Setup::Blocked,
+        }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct ProjectScan {
+    pub projects: Vec<(ProjectEntry, Setup)>,
+    pub missing: Vec<&'static str>,
+}
+
+fn missing_tools(path: &std::ffi::OsStr) -> Vec<&'static str> {
+    use std::os::unix::fs::PermissionsExt;
+    ["devenv", "direnv"]
+        .into_iter()
+        .filter(|name| {
+            !std::env::split_paths(path).any(|dir| {
+                dir.is_absolute()
+                    && dir
+                        .join(name)
+                        .metadata()
+                        .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+            })
+        })
+        .collect()
+}
+
+pub(crate) fn scan_workspace() -> ProjectScan {
+    let projects = default_projects_dir()
+        .map(|dir| scan_projects_dir(&dir))
+        .unwrap_or_default()
+        .into_iter()
+        .map(|project| {
+            let setup = project.setup();
+            (project, setup)
+        })
+        .collect();
+    ProjectScan {
+        projects,
+        missing: missing_tools(&std::env::var_os("PATH").unwrap_or_default()),
+    }
+}
+
 /// Resolves the default `~/Projects` directory for the current user.
 pub fn default_projects_dir() -> Option<PathBuf> {
     std::env::var_os("HOME")
@@ -448,6 +515,36 @@ mod tests {
         );
         let _ = fs::remove_dir_all(&root);
     }
+    #[test]
+    fn scan_distinguishes_recovery_custom_files_and_missing_tools() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let root = std::env::temp_dir().join(format!("strata-setup-{}", std::process::id()));
+        let dir = root.join("project");
+        fs::create_dir_all(&dir).unwrap();
+        let project = scan_projects_dir(&root).pop().unwrap();
+        assert_eq!(project.setup(), Setup::New);
+        let envrc = dir.join(".envrc");
+        let nix = dir.join("devenv.nix");
+        fs::write(&envrc, "custom").unwrap();
+        assert_eq!(project.setup(), Setup::KeepEnvrc);
+        fs::write(&nix, "{}").unwrap();
+        assert_eq!(project.setup(), Setup::Existing);
+        fs::remove_file(&envrc).unwrap();
+        assert_eq!(project.setup(), Setup::Manual);
+        assert_eq!(fs::read_to_string(&nix).unwrap(), "{}");
+        fs::write(&nix, render_devenv_nix(&project.detected)).unwrap();
+        assert_eq!(project.setup(), Setup::Recover);
+        symlink("missing", &envrc).unwrap();
+        assert_eq!(project.setup(), Setup::Blocked);
+        let tool = root.join("devenv");
+        fs::write(&tool, "").unwrap();
+        fs::create_dir(root.join("direnv")).unwrap();
+        assert_eq!(missing_tools(root.as_os_str()), ["devenv", "direnv"]);
+        fs::set_permissions(tool, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(missing_tools(root.as_os_str()), ["direnv"]);
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn detects_markers_and_skips_hidden_and_symlinks() {
         let root = std::env::temp_dir().join(format!("strata-devenv-scan-{}", std::process::id()));

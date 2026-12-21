@@ -8,6 +8,10 @@ let
 
   contractJson = pkgs.writeText "strata-contract.json" (builtins.toJSON contract);
   themesJson = pkgs.writeText "strata-themes.json" assets.themesJson;
+  tackReader = lib.fileset.toSource {
+    root = ../.;
+    fileset = lib.fileset.unions [ ../scripts/tack-pins.py ../nix/tack-sources.json ];
+  };
 
   manifestExample = builtins.path {
     path = ../manifest.example.json;
@@ -212,6 +216,13 @@ POLICY
     STRATA_MKPASSWD_BIN = "${pkgs.mkpasswd}/bin/mkpasswd";
     STRATA_RUNTIME_PATH = lib.makeBinPath installerRuntimeDeps;
     STRATA_PRIV_HELPER_BIN = "${strata-priv-helper}/bin/strata-priv-helper";
+    STRATA_TACK_READER = pkgs.writeShellScript "strata-tack-reader" ''
+      export PATH=${lib.makeBinPath [ pkgs.gitMinimal pkgs.nix ]}
+      export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ALLOW_PROTOCOL=https
+      export GIT_SSL_CAINFO=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt
+      export NIX_SSL_CERT_FILE="$GIT_SSL_CAINFO"
+      exec ${pkgs.coreutils}/bin/timeout 160 ${pkgs.python3}/bin/python3 -I ${tackReader}/scripts/tack-pins.py inspect "$@"
+    '';
     STRATA_CONTRACT_JSON = "${contractJson}";
     STRATA_THEMES_JSON = "${themesJson}";
     STRATA_APPSTREAM = import ./appstream.nix { inherit pkgs; };

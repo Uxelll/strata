@@ -1,0 +1,1465 @@
+{
+  "bash-git-prompt": {
+    "url": "https://github.com/magicmonty/bash-git-prompt",
+    "submodules": false,
+    "versions": {
+      "e733ada3e93fd9fdb6e9d1890e38e6e523522da7": "2.7.1-unstable-2025-04-23"
+    }
+  },
+  "bash-preexec": {
+    "url": "https://github.com/rcaloras/bash-preexec",
+    "submodules": false,
+    "versions": {
+      "d866eeefdb8dfce075cbd4e37dc73c4deb4b0bd2": "0.7.0"
+    }
+  },
+  "bat": {
+    "url": "https://github.com/sharkdp/bat",
+    "submodules": false,
+    "versions": {
+      "a1a7917e6bdceb8ba0563254b339935df914c9db": "0.27.0"
+    }
+  },
+  "bcal": {
+    "url": "https://github.com/jarun/bcal",
+    "submodules": false,
+    "versions": {
+      "6986acc177e4c35fac11074b5c0a8342a1aebe6f": "2.6"
+    }
+  },
+  "bemenu": {
+    "url": "https://github.com/Cloudef/bemenu",
+    "submodules": false,
+    "versions": {
+      "6f0fd2ea4ce3418421ba3fc610b4539a62db3905": "0.6.23"
+    }
+  },
+  "bmon": {
+    "url": "https://github.com/Jafaral/bmon",
+    "submodules": false,
+    "versions": {
+      "1b3f11bde315e221474f7d066ce4efb4ff4d39e3": "4.0"
+    }
+  },
+  "bottom": {
+    "url": "https://github.com/ClementTsang/bottom",
+    "submodules": false,
+    "versions": {
+      "4b6a033f430728a882c40588cd96499ed550a3f1": "0.15.0"
+    }
+  },
+  "brightnessctl": {
+    "url": "https://github.com/Hummer12007/brightnessctl",
+    "submodules": false,
+    "versions": {
+      "c314e068268d3266c2a104fd073eee607e75d0c4": "0.5.1"
+    }
+  },
+  "btop": {
+    "url": "https://github.com/aristocratos/btop",
+    "submodules": false,
+    "versions": {
+      "cf1da5900b1e9eaa1c20fd7148dd812b43340b8a": "1.4.8"
+    }
+  },
+  "catimg": {
+    "url": "https://github.com/posva/catimg",
+    "submodules": false,
+    "versions": {
+      "155786229230e2ddc2dd97e4e0219d1e2aa66099": "2.8.0"
+    }
+  },
+  "cava": {
+    "url": "https://github.com/karlstav/cava",
+    "submodules": false,
+    "versions": {
+      "15f89867908fa66baaaec8d4b9a2d684a329a0fb": "1.0.0"
+    }
+  },
+  "chafa": {
+    "url": "https://github.com/hpjansson/chafa",
+    "submodules": false,
+    "versions": {
+      "3b160556b3a6107196b614de1eb0634844144e15": "1.18.3"
+    }
+  },
+  "choose": {
+    "url": "https://github.com/theryangeary/choose",
+    "submodules": false,
+    "versions": {
+      "c0e9622436dfbeb5ae21438466b60c25692f808a": "1.3.7"
+    }
+  },
+  "cliphist": {
+    "url": "https://github.com/sentriz/cliphist",
+    "submodules": false,
+    "versions": {
+      "efb61cb5b5a28d896c05a24ac83b9c39c96575f2": "0.7.0"
+    }
+  },
+  "clipmenu": {
+    "url": "https://github.com/cdown/clipmenu",
+    "submodules": false,
+    "versions": {
+      "7c34ace1fbab76eb1c1dc9b30dd4ac1a7fe4b90b": "6.2.0"
+    }
+  },
+  "clipnotify": {
+    "url": "https://github.com/cdown/clipnotify",
+    "submodules": false,
+    "versions": {
+      "9cb223fbe494c5b71678a9eae704c21a97e3bddd": "0-unstable-2018-02-20"
+    }
+  },
+  "cloc": {
+    "url": "https://github.com/AlDanial/cloc",
+    "submodules": false,
+    "versions": {
+      "59b2a2725fcd39c18e5680df419e862e7c699967": "2.12"
+    }
+  },
+  "cmatrix": {
+    "url": "https://github.com/abishekvashok/cmatrix",
+    "submodules": false,
+    "versions": {
+      "adfdf1656f23e5ab3b52c7d7edf91249a4477e8d": "2.0"
+    }
+  },
+  "cmus": {
+    "url": "https://github.com/cmus/cmus",
+    "submodules": false,
+    "versions": {
+      "58d34cf9db5c29e01a985a48a9b6947855cb6cc9": "2.12.0"
+    }
+  },
+  "codespell": {
+    "url": "https://github.com/codespell-project/codespell",
+    "submodules": false,
+    "versions": {
+      "57b21406f092110c18776e39b0bda50d37c945c8": "2.4.3"
+    }
+  },
+  "colordiff": {
+    "url": "https://github.com/daveewart/colordiff",
+    "submodules": false,
+    "versions": {
+      "c42e4d0eba555e5e6081aa0adff70530c05c8745": "1.0.22"
+    }
+  },
+  "cowsay": {
+    "url": "https://github.com/cowsay-org/cowsay",
+    "submodules": false,
+    "versions": {
+      "027c9268ac8571408e153214b9cf1a5e6fab0cfc": "3.8.4"
+    }
+  },
+  "cpufetch": {
+    "url": "https://github.com/Dr-Noob/cpufetch",
+    "submodules": false,
+    "versions": {
+      "284faf84c3658d0131e0f3784c0dbe05e6ec0ce1": "1.07"
+    }
+  },
+  "csvlens": {
+    "url": "https://github.com/YS-L/csvlens",
+    "submodules": false,
+    "versions": {
+      "35ae4b4783937f9a7e23456d2efdc61e69eee0ae": "0.13.0"
+    }
+  },
+  "csvtk": {
+    "url": "https://github.com/shenwei356/csvtk",
+    "submodules": false,
+    "versions": {
+      "d837219d660af8f874100b385fcfc181e44c777b": "0.39.0"
+    }
+  },
+  "curlie": {
+    "url": "https://github.com/rs/curlie",
+    "submodules": false,
+    "versions": {
+      "56211bad5a53e7cbd64217ef87951de4c6e8b570": "1.8.2"
+    }
+  },
+  "dasel": {
+    "url": "https://github.com/TomWright/dasel",
+    "submodules": false,
+    "versions": {
+      "b5b06c449f85c1a4c1840d8e4629c2e44c2cc9fb": "3.12.0"
+    }
+  },
+  "delta": {
+    "url": "https://github.com/dandavison/delta",
+    "submodules": false,
+    "versions": {
+      "45e0bfab569bde6fe90c73d0357cd3c91acbe66e": "0.23.0"
+    }
+  },
+  "diffr": {
+    "url": "https://github.com/mookid/diffr",
+    "submodules": false,
+    "versions": {
+      "9ccebfc99a758bd0672536f9ccae74933717b814": "0.1.5"
+    }
+  },
+  "difftastic": {
+    "url": "https://github.com/wilfred/difftastic",
+    "submodules": false,
+    "versions": {
+      "6201bc988aba1f5fc49cd0799461fba2aed5e0cf": "0.72.0"
+    }
+  },
+  "direnv": {
+    "url": "https://github.com/direnv/direnv",
+    "submodules": false,
+    "versions": {
+      "28a73d1df3f387e16f3c7fa888c2a049e0059e7a": "2.38.2"
+    }
+  },
+  "distrobox": {
+    "url": "https://github.com/89luca89/distrobox",
+    "submodules": false,
+    "versions": {
+      "75eb465644f6d7278925c2d17107eea599532026": "1.8.2.6"
+    }
+  },
+  "doggo": {
+    "url": "https://github.com/mr-karan/doggo",
+    "submodules": false,
+    "versions": {
+      "021e46ca0a58bd4f4c495296e551074325a41f1e": "1.4.2"
+    }
+  },
+  "dragon-drop": {
+    "url": "https://github.com/mwh/dragon",
+    "submodules": false,
+    "versions": {
+      "07fd6082e17c6bafd2fd50f29c851a5ea57e7a0f": "1.2.0"
+    }
+  },
+  "duc": {
+    "url": "https://github.com/zevv/duc",
+    "submodules": false,
+    "versions": {
+      "6f9b6c4a3d5b74afb150ddf3e64207f7685f5470": "1.4.6"
+    }
+  },
+  "duf": {
+    "url": "https://github.com/muesli/duf",
+    "submodules": false,
+    "versions": {
+      "b2f01a1ecbfd1af63015b83296c50a95260f97b1": "0.9.1"
+    }
+  },
+  "duff": {
+    "url": "https://github.com/elmindreda/duff",
+    "submodules": false,
+    "versions": {
+      "c1baefa4f4d5cefbbbc7bfefc0c18356752c8a1b": "2024-02-16"
+    }
+  },
+  "dunst": {
+    "url": "https://github.com/dunst-project/dunst",
+    "submodules": false,
+    "versions": {
+      "312ed56fbcdc84823c99f21008467561394a8eb1": "1.13.2"
+    }
+  },
+  "exif": {
+    "url": "https://github.com/libexif/exif",
+    "submodules": false,
+    "versions": {
+      "edad134a28caaa7ea324b8c075bde52da05ad7d9": "0.6.22"
+    }
+  },
+  "eza": {
+    "url": "https://github.com/eza-community/eza",
+    "submodules": false,
+    "versions": {
+      "98442ab17c2c3738701b62a7e060b1431ae2d6ea": "0.23.5"
+    }
+  },
+  "fasd": {
+    "url": "https://github.com/whjvenyl/fasd",
+    "submodules": false,
+    "versions": {
+      "d58aaf42213463e49a0d704ad598026947f7404e": "2.0.0"
+    }
+  },
+  "fastfetch-unwrapped": {
+    "url": "https://github.com/fastfetch-cli/fastfetch",
+    "submodules": false,
+    "versions": {
+      "27b8f8bb21f19241b7b68f79af49f35ad61f4edc": "2.72.0"
+    }
+  },
+  "fastmod": {
+    "url": "https://github.com/facebookincubator/fastmod",
+    "submodules": false,
+    "versions": {
+      "7bf029c681b93323e72d4c38fdd54e4e21379960": "0.4.4"
+    }
+  },
+  "fclones": {
+    "url": "https://github.com/pkolaczk/fclones",
+    "submodules": false,
+    "versions": {
+      "a74f90d293e05856d19a4c0ac2b29b46ef16cf23": "0.35.0"
+    }
+  },
+  "fd": {
+    "url": "https://github.com/sharkdp/fd",
+    "submodules": false,
+    "versions": {
+      "b2a287b3993768e0ec52f0852916917f23fb2a38": "10.5.2"
+    }
+  },
+  "fdupes": {
+    "url": "https://github.com/adrianlopezroche/fdupes",
+    "submodules": false,
+    "versions": {
+      "942e5708bcbb443542b81edd72e8ba2a017ad469": "2.5.2"
+    }
+  },
+  "feh": {
+    "url": "https://github.com/derf/feh",
+    "submodules": false,
+    "versions": {
+      "4852b6f8b47f2b31be2b46851b43ab772defdefa": "3.13.1"
+    }
+  },
+  "fend": {
+    "url": "https://github.com/printfn/fend",
+    "submodules": false,
+    "versions": {
+      "71f3fcd796ca87074a94452162ca0a7044ca5da3": "1.5.9"
+    }
+  },
+  "fff": {
+    "url": "https://github.com/dylanaraps/fff",
+    "submodules": false,
+    "versions": {
+      "5045c4ab91f559a3735619dacf604e37632160cf": "2.2"
+    }
+  },
+  "ffmpegthumbnailer": {
+    "url": "https://github.com/dirkvdb/ffmpegthumbnailer",
+    "submodules": false,
+    "versions": {
+      "f54fc078d4b90fd5a2299e8bfd9a18423002be94": "2.4.2"
+    }
+  },
+  "fx": {
+    "url": "https://github.com/antonmedv/fx",
+    "submodules": false,
+    "versions": {
+      "0cd57fae925d65f2f488b227d9c141316859e893": "40.0.2"
+    }
+  },
+  "fzf": {
+    "url": "https://github.com/junegunn/fzf",
+    "submodules": false,
+    "versions": {
+      "96b2a98076a60bfd837fff21ffa57ca4c671c3ef": "0.76.0"
+    }
+  },
+  "fzf-git-sh": {
+    "url": "https://github.com/junegunn/fzf-git.sh",
+    "submodules": false,
+    "versions": {
+      "57ef995e245923ae05721e876c42100a1896ad6c": "0-unstable-2026-10-17"
+    }
+  },
+  "fzy": {
+    "url": "https://github.com/jhawthorn/fzy",
+    "submodules": false,
+    "versions": {
+      "d811eaf9d73593f8293a73f98a17b36f016873e6": "1.1"
+    }
+  },
+  "gdu": {
+    "url": "https://github.com/dundee/gdu",
+    "submodules": false,
+    "versions": {
+      "87c07e3a4c8d8180b5ad7dde85ffaa81f88a8228": "6.0.0"
+    }
+  },
+  "ghq": {
+    "url": "https://github.com/x-motemen/ghq",
+    "submodules": false,
+    "versions": {
+      "2db7c02043f00d12edde29eb27cac9257d6fcf58": "1.12.0"
+    }
+  },
+  "git-absorb": {
+    "url": "https://github.com/tummychow/git-absorb",
+    "submodules": false,
+    "versions": {
+      "debdcd28d9db2ac6b36205bda307b6693a6a91e7": "0.9.0"
+    }
+  },
+  "git-extras": {
+    "url": "https://github.com/tj/git-extras",
+    "submodules": false,
+    "versions": {
+      "2bdeb59a73b2c0cd6651086b9f37d98a50047b4f": "7.5.0"
+    }
+  },
+  "git-imerge": {
+    "url": "https://github.com/mhagger/git-imerge",
+    "submodules": false,
+    "versions": {
+      "c3fbcae3c1f1eb1c78ceacc4b1e5f95835464687": "1.2.0"
+    }
+  },
+  "git-open": {
+    "url": "https://github.com/paulirish/git-open",
+    "submodules": false,
+    "versions": {
+      "64cf06670435be492e02e86735fc9cb237f6eb2d": "3.1.0"
+    }
+  },
+  "git-quick-stats": {
+    "url": "https://github.com/git-quick-stats/git-quick-stats",
+    "submodules": false,
+    "versions": {
+      "0f9481a507120ca2ef58c0559f78a007db2291a2": "2.11.0"
+    }
+  },
+  "git-recent": {
+    "url": "https://github.com/paulirish/git-recent",
+    "submodules": false,
+    "versions": {
+      "aa19c344017fbe70583e951b182ec33be249b30a": "2.2.0"
+    }
+  },
+  "git-standup": {
+    "url": "https://github.com/nilbuild/git-standup",
+    "submodules": false,
+    "versions": {
+      "cd516e0ee81649253b9c2e7c94bb43a34714aa94": "2.3.2"
+    }
+  },
+  "glances": {
+    "url": "https://github.com/nicolargo/glances",
+    "submodules": false,
+    "versions": {
+      "0a88e74178a0da09552fa795e2e72002ba0da873": "5.0.0.1"
+    }
+  },
+  "glmark2": {
+    "url": "https://github.com/glmark2/glmark2",
+    "submodules": false,
+    "versions": {
+      "42e3d8fe3aa88743ef90348138f643f7b04a9237": "2023.01"
+    }
+  },
+  "glow": {
+    "url": "https://github.com/charmbracelet/glow",
+    "submodules": false,
+    "versions": {
+      "6ede681f674bf55802295860dd53cd43cdbfb50e": "3.1.0"
+    }
+  },
+  "gotop": {
+    "url": "https://github.com/xxxserxxx/gotop",
+    "submodules": false,
+    "versions": {
+      "f590a56842e30e61949c23fab30fb10bf76e1410": "4.2.0"
+    }
+  },
+  "gping": {
+    "url": "https://github.com/orf/gping",
+    "submodules": false,
+    "versions": {
+      "ee5163fc6dcba93e63dd84ccb2dd5ca26c4b461b": "1.21.0"
+    }
+  },
+  "grex": {
+    "url": "https://github.com/pemistahl/grex",
+    "submodules": false,
+    "versions": {
+      "db9275ace11ad455700656c6186e0d69f6107870": "1.4.6"
+    }
+  },
+  "grimblast": {
+    "url": "https://github.com/hyprwm/contrib",
+    "submodules": false,
+    "versions": {
+      "5b72d61f3fdfd350cb5719df56f6707d8746155a": "0.1-unstable-2026-12-03"
+    }
+  },
+  "gron": {
+    "url": "https://github.com/tomnomnom/gron",
+    "submodules": false,
+    "versions": {
+      "badf401da553eb41b7ffde4be6a64809ed0ed846": "0.7.1"
+    }
+  },
+  "gum": {
+    "url": "https://github.com/charmbracelet/gum",
+    "submodules": false,
+    "versions": {
+      "879f048103adf0214b85943b52d8d65b08d772c5": "2.0.2"
+    }
+  },
+  "hck": {
+    "url": "https://github.com/sstadick/hck",
+    "submodules": false,
+    "versions": {
+      "e343425ecd8bada3a423139c305563a8d408c303": "0.11.6"
+    }
+  },
+  "hexyl": {
+    "url": "https://github.com/sharkdp/hexyl",
+    "submodules": false,
+    "versions": {
+      "8eb6d4771ce1ec7af65d06bd335457783b77d557": "0.17.0"
+    }
+  },
+  "htop": {
+    "url": "https://github.com/htop-dev/htop",
+    "submodules": false,
+    "versions": {
+      "20882b8ef8271fb49ea0eb74bbfd484e9b0a11d8": "3.5.3"
+    }
+  },
+  "httpie": {
+    "url": "https://github.com/httpie/cli",
+    "submodules": false,
+    "versions": {
+      "2105caa49bae87c5809c274e407619a0de2639d1": "3.2.4"
+    }
+  },
+  "httpstat": {
+    "url": "https://github.com/reorx/httpstat",
+    "submodules": false,
+    "versions": {
+      "fa432bf6174ad2df948d6fed8d8b9abee35c11f5": "1.3.2"
+    }
+  },
+  "hwatch": {
+    "url": "https://github.com/blacknon/hwatch",
+    "submodules": false,
+    "versions": {
+      "db58aa9029b5e20502630b4fde57b4673b481256": "0.4.2"
+    }
+  },
+  "hyperfine": {
+    "url": "https://github.com/sharkdp/hyperfine",
+    "submodules": false,
+    "versions": {
+      "b33755fe1fca8bcc1f182c773ca3ab040bfe517d": "2.0.0"
+    }
+  },
+  "hyprpicker": {
+    "url": "https://github.com/hyprwm/hyprpicker",
+    "submodules": false,
+    "versions": {
+      "838147963f8c2a22b60a455b2ccc02b5aa4a7b98": "0.4.8"
+    }
+  },
+  "hyprshot": {
+    "url": "https://github.com/Gustash/hyprshot",
+    "submodules": false,
+    "versions": {
+      "054b8967c4adcb56f0f71e3e3f54ba5febdbcca2": "1.3.0"
+    }
+  },
+  "hyprsunset": {
+    "url": "https://github.com/hyprwm/hyprsunset",
+    "submodules": false,
+    "versions": {
+      "25f704346ec22e7623b0873ef8c4573b57ca1512": "0.4.0"
+    }
+  },
+  "i3blocks": {
+    "url": "https://github.com/vivien/i3blocks",
+    "submodules": false,
+    "versions": {
+      "3417602a2d8322bc866861297f535e1ef80b8cb0": "1.5"
+    }
+  },
+  "icdiff": {
+    "url": "https://github.com/jeffkaufman/icdiff",
+    "submodules": false,
+    "versions": {
+      "e8dd4a3041baeb66a11589e308362608c88cdd47": "2.0.10"
+    }
+  },
+  "inotify-tools": {
+    "url": "https://github.com/inotify-tools/inotify-tools",
+    "submodules": false,
+    "versions": {
+      "6ccd641d2245bd2ce4b749055fca2760d525e082": "4.26.291"
+    }
+  },
+  "iotop-c": {
+    "url": "https://github.com/Tomas-M/iotop",
+    "submodules": false,
+    "versions": {
+      "ef5088a660f0b112369fff7643b844fb1e98c2ea": "1.33"
+    }
+  },
+  "jless": {
+    "url": "https://github.com/PaulJuliusMartinez/jless",
+    "submodules": false,
+    "versions": {
+      "21dd6100edb47145bb9570931bec29697bcd0d9b": "0.9.0"
+    }
+  },
+  "jo": {
+    "url": "https://github.com/jpmens/jo",
+    "submodules": false,
+    "versions": {
+      "2cc476178198774ad6bea89be0b9e4ed2d4bf4c5": "1.9"
+    }
+  },
+  "jp": {
+    "url": "https://github.com/jmespath/jp",
+    "submodules": false,
+    "versions": {
+      "1331b6f3cbdbea8820b89eea5b8d1a92148f6b32": "0.2.1"
+    }
+  },
+  "jp2a": {
+    "url": "https://github.com/Talinx/jp2a",
+    "submodules": false,
+    "versions": {
+      "9cca739a4360d52ba2e6e4fb2bd00ecca544516c": "1.3.3"
+    }
+  },
+  "jpegoptim": {
+    "url": "https://github.com/tjko/jpegoptim",
+    "submodules": false,
+    "versions": {
+      "d0c79a8eb4cac61d1d4797ad93d8a49ffdb1ec29": "1.5.6"
+    }
+  },
+  "jq-lsp": {
+    "url": "https://github.com/wader/jq-lsp",
+    "submodules": false,
+    "versions": {
+      "accf43485ed282b7f53a8f10843fcf6bc3c203c1": "0.1.19"
+    }
+  },
+  "jqp": {
+    "url": "https://github.com/noahgorstein/jqp",
+    "submodules": false,
+    "versions": {
+      "c0c3a857231679bb6e8fb7dc7d57f8283d93d41a": "0.8.0"
+    }
+  },
+  "jshon": {
+    "url": "https://github.com/keenerd/jshon",
+    "submodules": false,
+    "versions": {
+      "d919aeaece37962251dbe6c1ee50f0028a5c90e4": "20170302"
+    }
+  },
+  "lazydocker": {
+    "url": "https://github.com/jesseduffield/lazydocker",
+    "submodules": false,
+    "versions": {
+      "7e7aadc2071d58031bf2daafca1fbd4093efc23f": "0.25.2"
+    }
+  },
+  "lazygit": {
+    "url": "https://github.com/jesseduffield/lazygit",
+    "submodules": false,
+    "versions": {
+      "3cabfd90fd2eef7dac055785277f80218f880cd4": "0.68.0"
+    }
+  },
+  "lazyjournal": {
+    "url": "https://github.com/Lifailon/lazyjournal",
+    "submodules": false,
+    "versions": {
+      "418a5b580c7e7d21f5b5702fb2c5995815223f8a": "0.8.8"
+    }
+  },
+  "lf": {
+    "url": "https://github.com/gokcehan/lf",
+    "submodules": false,
+    "versions": {
+      "5b6c393d547970a264bd4f0a78fd6513227f8e10": "42"
+    }
+  },
+  "lsd": {
+    "url": "https://github.com/lsd-rs/lsd",
+    "submodules": false,
+    "versions": {
+      "d5a4e1cb80626d5ec94b237f6b77f7280d0f2fc9": "1.2.0"
+    }
+  },
+  "macchina": {
+    "url": "https://github.com/Macchina-CLI/macchina",
+    "submodules": false,
+    "versions": {
+      "1e28e96fd75c86c1846921ed92b64fbe0bba6fa5": "6.4.0"
+    }
+  },
+  "maim": {
+    "url": "https://github.com/naelstrof/maim",
+    "submodules": false,
+    "versions": {
+      "14095622ab8dbb39533ea4152dded11d1d8843b3": "5.8.2"
+    }
+  },
+  "mako": {
+    "url": "https://github.com/emersion/mako",
+    "submodules": false,
+    "versions": {
+      "91c6b799855762ad1eb8b4498967c270a339be0c": "1.11.0"
+    }
+  },
+  "mcfly": {
+    "url": "https://github.com/cantino/mcfly",
+    "submodules": false,
+    "versions": {
+      "4e96d87be5722881cff02ebf574190c85f998cf1": "0.9.3"
+    }
+  },
+  "micro": {
+    "url": "https://github.com/micro-editor/micro",
+    "submodules": false,
+    "versions": {
+      "6a62575bcfdf4965f187eedafceb3400316e612b": "2.0.15"
+    }
+  },
+  "miller": {
+    "url": "https://github.com/johnkerl/miller",
+    "submodules": false,
+    "versions": {
+      "6e40cced4ed031affce5cdd6c43365deb6510cc6": "6.24.0"
+    }
+  },
+  "mpc": {
+    "url": "https://github.com/MusicPlayerDaemon/mpc",
+    "submodules": false,
+    "versions": {
+      "a063eb2ea0c36291bb5bc6fa7d7f1002b9862a2b": "0.35"
+    }
+  },
+  "mpd-mpris": {
+    "url": "https://github.com/natsukagami/mpd-mpris",
+    "submodules": false,
+    "versions": {
+      "69158f2765362ad9e1a658fa2b793a6f4c40f2f7": "0.4.4"
+    }
+  },
+  "mpvpaper": {
+    "url": "https://github.com/GhostNaN/mpvpaper",
+    "submodules": false,
+    "versions": {
+      "131a52c266d25262c62b85f52a4a978cafae6ee2": "1.9"
+    }
+  },
+  "multitail": {
+    "url": "https://github.com/folkertvanheusden/multitail",
+    "submodules": false,
+    "versions": {
+      "1bf273ec425a047d278023d6c197a939243a9eb3": "7.1.6"
+    }
+  },
+  "nnn": {
+    "url": "https://github.com/jarun/nnn",
+    "submodules": false,
+    "versions": {
+      "5f1c78b2c591b12fcbdb5b84d16b7ecd28eb12dc": "5.3"
+    }
+  },
+  "notify-desktop": {
+    "url": "https://github.com/nowrep/notify-desktop",
+    "submodules": false,
+    "versions": {
+      "9863919fb4ce7820810ac14a09a46ee73c3d56cc": "0.2.0"
+    }
+  },
+  "numbat": {
+    "url": "https://github.com/sharkdp/numbat",
+    "submodules": false,
+    "versions": {
+      "79046422203060e296da41c8c762c506200d2c93": "1.24.0"
+    }
+  },
+  "onefetch": {
+    "url": "https://github.com/o2sh/onefetch",
+    "submodules": false,
+    "versions": {
+      "8d71e7f5dbe5777fc2f052cc8602cf313c8df8bc": "3.2.0"
+    }
+  },
+  "ouch": {
+    "url": "https://github.com/ouch-org/ouch",
+    "submodules": false,
+    "versions": {
+      "433c05d21ffd3a59a213930e256ce4b4ad863d79": "0.8.3"
+    }
+  },
+  "oxipng": {
+    "url": "https://github.com/oxipng/oxipng",
+    "submodules": false,
+    "versions": {
+      "36f3ef8aac65ecf1761739ea2f2e530281f1312b": "10.2.1"
+    }
+  },
+  "pamixer": {
+    "url": "https://github.com/cdemoulins/pamixer",
+    "submodules": false,
+    "versions": {
+      "3a558270ca616b7842644460cb0ef2d77f20ae70": "1.6"
+    }
+  },
+  "pastel": {
+    "url": "https://github.com/sharkdp/pastel",
+    "submodules": false,
+    "versions": {
+      "5e9f9c01fe167f59ecc0888975c7ddc095816ca2": "0.12.0"
+    }
+  },
+  "peco": {
+    "url": "https://github.com/peco/peco",
+    "submodules": false,
+    "versions": {
+      "6ab3ff6d5d3e8b50e7b7439142ae7b90a9d0786e": "0.6.0"
+    }
+  },
+  "pfetch": {
+    "url": "https://github.com/Un1q32/pfetch",
+    "submodules": false,
+    "versions": {
+      "edb1a9aed4ca3eda5364f29a21ab231507b40346": "1.11.0"
+    }
+  },
+  "pipes": {
+    "url": "https://github.com/pipeseroni/pipes.sh",
+    "submodules": false,
+    "versions": {
+      "65481cb6b6f8bebc11077192c111a419b70625aa": "1.3.0"
+    }
+  },
+  "playerctl": {
+    "url": "https://github.com/altdesktop/playerctl",
+    "submodules": false,
+    "versions": {
+      "e5304e9dc9a0c0c32b3689c3f141cf266d27f59c": "2.4.1"
+    }
+  },
+  "powerline-go": {
+    "url": "https://github.com/justjanne/powerline-go",
+    "submodules": false,
+    "versions": {
+      "4a8abaa5b19358e57bb1c16e471d75bd15a1a063": "1.26"
+    }
+  },
+  "prettyping": {
+    "url": "https://github.com/denilsonsa/prettyping",
+    "submodules": false,
+    "versions": {
+      "8073aaa1f360944f9c888fdf4815b919e1a7e84a": "1.1.0"
+    }
+  },
+  "procs": {
+    "url": "https://github.com/dalance/procs",
+    "submodules": false,
+    "versions": {
+      "8ad5da5ef0c33a7c9dbe30625548469f88e824d8": "0.14.12"
+    }
+  },
+  "progress": {
+    "url": "https://github.com/Xfennec/progress",
+    "submodules": false,
+    "versions": {
+      "208422ad2928e34eb9196cefdf45ffac8d357de7": "0.17"
+    }
+  },
+  "pulsemixer": {
+    "url": "https://github.com/GeorgeFilipkin/pulsemixer",
+    "submodules": false,
+    "versions": {
+      "5d494ab18f48268e557af9d5ad27b1c053dfa152": "1.5.1"
+    }
+  },
+  "pure-prompt": {
+    "url": "https://github.com/sindresorhus/pure",
+    "submodules": false,
+    "versions": {
+      "d88d3653f578f8223b6ab28ce23b90440af87a88": "1.28.5"
+    }
+  },
+  "radeontop": {
+    "url": "https://github.com/clbr/radeontop",
+    "submodules": false,
+    "versions": {
+      "15521706464b78dc9af60495b648b9d536b4d085": "1.4"
+    }
+  },
+  "ranger": {
+    "url": "https://github.com/ranger/ranger",
+    "submodules": false,
+    "versions": {
+      "4bd20bb023bcbaddb03a5bf6680817fc8a68d9e8": "1.9.4-unstable-2026-11-26"
+    }
+  },
+  "ripgrep": {
+    "url": "https://github.com/BurntSushi/ripgrep",
+    "submodules": false,
+    "versions": {
+      "669cb4c755db20b26c3af3d923c042ae224c7496": "16.0.0"
+    }
+  },
+  "ripgrep-all": {
+    "url": "https://github.com/phiresky/ripgrep-all",
+    "submodules": false,
+    "versions": {
+      "e8cd5552379d60b12a17997177b7a8d34eedcdc4": "0.10.10"
+    }
+  },
+  "rofi-calc": {
+    "url": "https://github.com/svenstaro/rofi-calc",
+    "submodules": false,
+    "versions": {
+      "10b5e69efa95148a0d85e1c6c62e67c8289ee50c": "2.5.1"
+    }
+  },
+  "rofi-emoji": {
+    "url": "https://github.com/Mange/rofi-emoji",
+    "submodules": false,
+    "versions": {
+      "29b91709abbbca89c1fc8cdd37d71431f9b8fa5c": "4.2.0"
+    }
+  },
+  "rofi-power-menu": {
+    "url": "https://github.com/jluttine/rofi-power-menu",
+    "submodules": false,
+    "versions": {
+      "395c1e07360b2dbd13c0a658665ab0a581024ec3": "3.1.0"
+    }
+  },
+  "s-tui": {
+    "url": "https://github.com/amanusk/s-tui",
+    "submodules": false,
+    "versions": {
+      "43d46a12f67b40ed4210103d315150e7bddce121": "1.5.0"
+    }
+  },
+  "scc": {
+    "url": "https://github.com/boyter/scc",
+    "submodules": false,
+    "versions": {
+      "c651b07a7d3aa6e97a476380eef0f478a53719a3": "4.1.0"
+    }
+  },
+  "screenfetch": {
+    "url": "https://github.com/KittyKatt/screenFetch",
+    "submodules": false,
+    "versions": {
+      "e2f54dd6d5bb0fb8be3673e3a5aefb2118b959ec": "3.9.9"
+    }
+  },
+  "scrot": {
+    "url": "https://github.com/resurrecting-open-source-projects/scrot",
+    "submodules": false,
+    "versions": {
+      "df8ad4c3b7487f8e0cb5b8730b1cff5785929060": "2.0.0"
+    }
+  },
+  "sd": {
+    "url": "https://github.com/chmln/sd",
+    "submodules": false,
+    "versions": {
+      "4a7b216552d64134c0fa17a59b9d557d89019f0f": "1.1.0"
+    }
+  },
+  "shellharden": {
+    "url": "https://github.com/anordal/shellharden",
+    "submodules": false,
+    "versions": {
+      "3496db4f59837f24002a364f52325e92954161f9": "4.3.2"
+    }
+  },
+  "shfmt": {
+    "url": "https://github.com/mvdan/sh",
+    "submodules": false,
+    "versions": {
+      "967d10da4ad3279b595dfe8cb514839b2c443314": "3.15.0"
+    }
+  },
+  "sift": {
+    "url": "https://github.com/svent/sift",
+    "submodules": false,
+    "versions": {
+      "76db109f2aeac08d9ca1d29999dd1a6272f7051c": "0.9.2"
+    }
+  },
+  "skim": {
+    "url": "https://github.com/skim-rs/skim",
+    "submodules": false,
+    "versions": {
+      "fe2bfbed9f85712e31d4fd5fedb6f15a81bb1a57": "5.9.0"
+    }
+  },
+  "sl": {
+    "url": "https://github.com/eyJhb/sl",
+    "submodules": false,
+    "versions": {
+      "085764117c72ed7d9387fb09a27d96003d36090f": "5.05"
+    }
+  },
+  "slop": {
+    "url": "https://github.com/naelstrof/slop",
+    "submodules": false,
+    "versions": {
+      "b9b8c343f398ee623ee966e584ed515d8f844212": "7.7"
+    }
+  },
+  "slurp": {
+    "url": "https://github.com/emersion/slurp",
+    "submodules": false,
+    "versions": {
+      "fc921b603ee02afff42aba9eb073e82fab900048": "1.5.0"
+    }
+  },
+  "superfile": {
+    "url": "https://github.com/yorukot/superfile",
+    "submodules": false,
+    "versions": {
+      "865dba26c1d8d35b95bd7b7501ebdeac66ce2618": "1.6.0"
+    }
+  },
+  "swappy": {
+    "url": "https://github.com/jtheoof/swappy",
+    "submodules": false,
+    "versions": {
+      "c25040258fb9dde3dd7313e419a514436741cfe5": "1.8.0"
+    }
+  },
+  "swaybg": {
+    "url": "https://github.com/swaywm/swaybg",
+    "submodules": false,
+    "versions": {
+      "a59ea3dbe543b44177ad1b5bdb4afa1c5be9b9d2": "1.2.2"
+    }
+  },
+  "swayidle": {
+    "url": "https://github.com/swaywm/swayidle",
+    "submodules": false,
+    "versions": {
+      "160ce90e53401b4978a9fbfa08d1124378fd929d": "1.9.1"
+    }
+  },
+  "swayimg": {
+    "url": "https://github.com/artemsen/swayimg",
+    "submodules": false,
+    "versions": {
+      "b20790cba854a520d88ca7b8d82022fae3c6b447": "5.7"
+    }
+  },
+  "sxhkd": {
+    "url": "https://github.com/baskerville/sxhkd",
+    "submodules": false,
+    "versions": {
+      "2cc7aca40f38cd47fbeea1f37fe310ef34386435": "0.6.3"
+    }
+  },
+  "sxiv": {
+    "url": "https://github.com/xyb3rt/sxiv",
+    "submodules": false,
+    "versions": {
+      "1d28627868f5133a25a0197af21a187799ffa98e": "26"
+    }
+  },
+  "tealdeer": {
+    "url": "https://github.com/tealdeer-rs/tealdeer",
+    "submodules": false,
+    "versions": {
+      "993a8e0232ef42c4d9935ff5598796b6e98bf213": "1.9.1"
+    }
+  },
+  "termdown": {
+    "url": "https://github.com/trehn/termdown",
+    "submodules": false,
+    "versions": {
+      "d5db513c5f76ee434f617c5e8ec9fb93aeec9ca1": "2.0.1"
+    }
+  },
+  "termshot": {
+    "url": "https://github.com/homeport/termshot",
+    "submodules": false,
+    "versions": {
+      "ff9a28bdeb4dd9dc34dfc3084dee5e50b7bc39ae": "0.6.1"
+    }
+  },
+  "tig": {
+    "url": "https://github.com/jonas/tig",
+    "submodules": false,
+    "versions": {
+      "04126d7d7c7aaabef2e932decfc8016d94648e41": "2.6.1"
+    }
+  },
+  "timg": {
+    "url": "https://github.com/hzeller/timg",
+    "submodules": false,
+    "versions": {
+      "1a75454106e1545fe9aaf9ec3936378642ba6097": "1.6.3"
+    }
+  },
+  "tldr": {
+    "url": "https://github.com/tldr-pages/tldr-python-client",
+    "submodules": false,
+    "versions": {
+      "548854517e524d027fc903a20aa4d50028106750": "3.4.4"
+    }
+  },
+  "tmux": {
+    "url": "https://github.com/tmux/tmux",
+    "submodules": false,
+    "versions": {
+      "7f2a35ad3321f9ba57a1062ca73b1f3ff26aca53": "3.8"
+    }
+  },
+  "tmux-mem-cpu-load": {
+    "url": "https://github.com/thewtex/tmux-mem-cpu-load",
+    "submodules": false,
+    "versions": {
+      "606622eb38dd7a0f87667f2417562bdd8875530b": "3.8.3"
+    }
+  },
+  "tofi": {
+    "url": "https://github.com/philj56/tofi",
+    "submodules": false,
+    "versions": {
+      "71a4801d20d8904cfcfa5e92c96d53ee06a2c69f": "0.9.1"
+    }
+  },
+  "tokei": {
+    "url": "https://github.com/XAMPPRocky/tokei",
+    "submodules": false,
+    "versions": {
+      "c14f744716272fadeb27a74443cdffa0af35f82f": "15.0.0"
+    }
+  },
+  "trash-cli": {
+    "url": "https://github.com/andreafrancia/trash-cli",
+    "submodules": false,
+    "versions": {
+      "826460232bfe613086d42e733e03579d2f61406e": "0.26.9.29"
+    }
+  },
+  "tre-command": {
+    "url": "https://github.com/dduan/tre",
+    "submodules": false,
+    "versions": {
+      "2caab2805d14340b71118d7d6c02b8ff340d8e54": "0.4.0"
+    }
+  },
+  "tty-clock": {
+    "url": "https://github.com/xorg62/tty-clock",
+    "submodules": false,
+    "versions": {
+      "9e00c32098524c30dac4dab701f7e33f8bc7c880": "2.3-unstable-2021-04-07"
+    }
+  },
+  "unclutter-xfixes": {
+    "url": "https://github.com/Airblader/unclutter-xfixes",
+    "submodules": false,
+    "versions": {
+      "0eb7a8f4365c05d09db048bd1a45f8943c1d5da3": "1.6-unstable-2024-11-25"
+    }
+  },
+  "viddy": {
+    "url": "https://github.com/sachaos/viddy",
+    "submodules": false,
+    "versions": {
+      "eee2ff2c104b16c242b3190ba2bc65bb031580dc": "1.3.1"
+    }
+  },
+  "vis": {
+    "url": "https://github.com/martanne/vis",
+    "submodules": false,
+    "versions": {
+      "bd0bb3449e6eef991d507689c4bfba53c14fd9c5": "0.9-unstable-2026-10-03"
+    }
+  },
+  "viu": {
+    "url": "https://github.com/atanunq/viu",
+    "submodules": false,
+    "versions": {
+      "3a1be37a5a45bd952d6a9dfd6e798f0453cdeaaa": "1.7.0"
+    }
+  },
+  "vivid": {
+    "url": "https://github.com/sharkdp/vivid",
+    "submodules": false,
+    "versions": {
+      "367d242252d07b306a354813767ee05946b3a55e": "0.11.1"
+    }
+  },
+  "vkbasalt": {
+    "url": "https://github.com/DadSchoorse/vkBasalt",
+    "submodules": false,
+    "versions": {
+      "4f97f09ffe91900e6ca136cc26cf7966f8f6970d": "0.3.2.10"
+    }
+  },
+  "vkmark": {
+    "url": "https://github.com/vkmark/vkmark",
+    "submodules": false,
+    "versions": {
+      "2bf2ca7f1623db7ad7840a4dd626444d11830815": "2025.01"
+    }
+  },
+  "watchexec": {
+    "url": "https://github.com/watchexec/watchexec",
+    "submodules": false,
+    "versions": {
+      "9b7fed6a52c7586815864fe5c5bd1b6b5e5cec37": "2.5.1"
+    }
+  },
+  "wayfreeze": {
+    "url": "https://github.com/Jappie3/wayfreeze",
+    "submodules": false,
+    "versions": {
+      "59ac913ebb71920992c52dc1002535b733994397": "0.2.1"
+    }
+  },
+  "wayshot": {
+    "url": "https://github.com/waycrate/wayshot",
+    "submodules": false,
+    "versions": {
+      "a2c10049a325b51989536d784ea5d084f88e3238": "1.7.1"
+    }
+  },
+  "wf-recorder": {
+    "url": "https://github.com/ammen99/wf-recorder",
+    "submodules": false,
+    "versions": {
+      "ca103be2473db0983baf74e17b291385c3c79d79": "0.6.0"
+    }
+  },
+  "wl-clipboard": {
+    "url": "https://github.com/bugaevc/wl-clipboard",
+    "submodules": false,
+    "versions": {
+      "67a7b937895bceec1ae5ccebb10216f63f70ca1b": "2.3.0"
+    }
+  },
+  "wl-clipboard-rs": {
+    "url": "https://github.com/YaLTeR/wl-clipboard-rs",
+    "submodules": false,
+    "versions": {
+      "16b63adcbd2191a8c29c2a467342fc24b4ea82dc": "0.9.5"
+    }
+  },
+  "wl-color-picker": {
+    "url": "https://github.com/jgmdev/wl-color-picker",
+    "submodules": false,
+    "versions": {
+      "06fbf3bccbadd5ed9bde5f86740db0516c160034": "1.4"
+    }
+  },
+  "wl-mirror": {
+    "url": "https://github.com/Ferdi265/wl-mirror",
+    "submodules": false,
+    "versions": {
+      "572701adf87cbc52d9a10e20a20f8473f24a3dd7": "0.18.5"
+    }
+  },
+  "wlogout": {
+    "url": "https://github.com/ArtsyMacaw/wlogout",
+    "submodules": false,
+    "versions": {
+      "2db390f3bb1f57e73b3172a7c24f4c1fe35c0c96": "1.2.2"
+    }
+  },
+  "wofi-emoji": {
+    "url": "https://github.com/Zeioth/wofi-emoji",
+    "submodules": false,
+    "versions": {
+      "7fe4c6316cb69ff7d8cf1b98ece4695d42785e2a": "1.1.0"
+    }
+  },
+  "wshowkeys": {
+    "url": "https://github.com/ammgws/wshowkeys",
+    "submodules": false,
+    "versions": {
+      "e8bfc78f08ebdd1316daae59ecc77e62bba68b2b": "2021-08-01"
+    }
+  },
+  "wtype": {
+    "url": "https://github.com/atx/wtype",
+    "submodules": false,
+    "versions": {
+      "4b9cc29664f178cf380ccfe7f98405d38dffda3c": "0.5"
+    }
+  },
+  "xbanish": {
+    "url": "https://github.com/jcs/xbanish",
+    "submodules": false,
+    "versions": {
+      "3dcc4484c0c8859fe1fe53cc0390ebb178411d51": "1.8"
+    }
+  },
+  "xclip": {
+    "url": "https://github.com/astrand/xclip",
+    "submodules": false,
+    "versions": {
+      "9aa7090c3b8b437c6489edca32ae43d82e0c1281": "0.13"
+    }
+  },
+  "xcolor": {
+    "url": "https://github.com/Soft/xcolor",
+    "submodules": false,
+    "versions": {
+      "fda66fd4380c0dd8c9e26576178ab465eca85797": "0.5.1"
+    }
+  },
+  "xcwd": {
+    "url": "https://github.com/schischi/xcwd",
+    "submodules": false,
+    "versions": {
+      "9d0553cd0e3ff6fcb89b6c7e9c25429d1fbafb72": "1.0"
+    }
+  },
+  "xdg-ninja": {
+    "url": "https://github.com/b3nj5m1n/xdg-ninja",
+    "submodules": false,
+    "versions": {
+      "ebf481aee21326cacb87bcb628b19be53b00db82": "0.2.0.2-unstable-2026-10-04"
+    }
+  },
+  "xdo": {
+    "url": "https://github.com/baskerville/xdo",
+    "submodules": false,
+    "versions": {
+      "dc34b20e6e8ddb43d6d2d7fa1d2b25be4d83b83a": "0.5.7"
+    }
+  },
+  "xdot": {
+    "url": "https://github.com/jrfonseca/xdot.py",
+    "submodules": false,
+    "versions": {
+      "1a36bbaf3b374e4de02236575a77262dd0c5b497": "1.6"
+    }
+  },
+  "xdotool": {
+    "url": "https://github.com/jordansissel/xdotool",
+    "submodules": false,
+    "versions": {
+      "d37c16111dbe38ea29194f20ac9de03cff8dfc1c": "4.20260303.1"
+    }
+  },
+  "xh": {
+    "url": "https://github.com/ducaale/xh",
+    "submodules": false,
+    "versions": {
+      "319d39c2561d2a8697acb3eb9800abcc33bbad98": "0.26.3"
+    }
+  },
+  "xsel": {
+    "url": "https://github.com/kfish/xsel",
+    "submodules": false,
+    "versions": {
+      "8c89a9225ea898b67c5a067d1a7f8e78f0a458aa": "1.2.1"
+    }
+  },
+  "xsettingsd": {
+    "url": "https://github.com/derat/xsettingsd",
+    "submodules": false,
+    "versions": {
+      "b9908f92b2fedd4e2f345c1e36879750504b0f06": "1.0.2"
+    }
+  },
+  "xwallpaper": {
+    "url": "https://github.com/stoeckmann/xwallpaper",
+    "submodules": false,
+    "versions": {
+      "18c8fe0b98e2e99efaf7fa6895fc904f14aa5817": "0.7.6"
+    }
+  },
+  "yj": {
+    "url": "https://github.com/sclevine/yj",
+    "submodules": false,
+    "versions": {
+      "500a688b5c2bd05426ac1351f93c16e32c733eb7": "5.1.0"
+    }
+  },
+  "yq-go": {
+    "url": "https://github.com/mikefarah/yq",
+    "submodules": false,
+    "versions": {
+      "504fc38780cc46be8444ea1b72fb55919fc0bfb0": "4.54.1"
+    }
+  },
+  "z-lua": {
+    "url": "https://github.com/skywind3000/z.lua",
+    "submodules": false,
+    "versions": {
+      "e088f154d35270c1cde6cb6ce12e18b0c2c82ee3": "1.8.27"
+    }
+  },
+  "zoxide": {
+    "url": "https://github.com/ajeetdsouza/zoxide",
+    "submodules": false,
+    "versions": {
+      "155acd3c836306a662b02983e4b77bcfe3a5e9dd": "0.11.0"
+    }
+  },
+  "zsh-autopair": {
+    "url": "https://github.com/hlissner/zsh-autopair",
+    "submodules": false,
+    "versions": {
+      "449a7c3d095bc8f3d78cf37b9549f8bb4c383f3d": "1.0-unstable-2024-07-14"
+    }
+  },
+  "zsh-autosuggestions": {
+    "url": "https://github.com/zsh-users/zsh-autosuggestions",
+    "submodules": false,
+    "versions": {
+      "e52ee8ca55bcc56a17c828767a3f98f22a68d4eb": "0.7.1"
+    }
+  },
+  "zsh-completions": {
+    "url": "https://github.com/zsh-users/zsh-completions",
+    "submodules": false,
+    "versions": {
+      "28c5bdcaf81bb89e56d0df8267d822c3b8aed9e0": "0.36.0"
+    }
+  },
+  "zsh-fzf-tab": {
+    "url": "https://github.com/Aloxaf/fzf-tab",
+    "submodules": false,
+    "versions": {
+      "d7e0234614dbe5369fdd760907d12c0e05a4dccc": "1.3.0"
+    }
+  },
+  "zsh-history-substring-search": {
+    "url": "https://github.com/zsh-users/zsh-history-substring-search",
+    "submodules": false,
+    "versions": {
+      "400e58a87f72ecec14f783fbd29bc6be4ff1641c": "1.1.0"
+    }
+  },
+  "zsh-nix-shell": {
+    "url": "https://github.com/chisui/zsh-nix-shell",
+    "submodules": false,
+    "versions": {
+      "8b86281cf9e9ef9f207433dd8b36d157dd48d50a": "0.8.0"
+    }
+  },
+  "zsh-you-should-use": {
+    "url": "https://github.com/MichaelAquilina/zsh-you-should-use",
+    "submodules": false,
+    "versions": {
+      "ff371d6a11b653e1fa8dda4e61c896c78de26bfa": "1.11.1"
+    }
+  },
+  "zsh-z": {
+    "url": "https://github.com/agkozak/zsh-z",
+    "submodules": false,
+    "versions": {
+      "7f8ff4df11b50a14e3666c7cd212baa399c9b92a": "2.0.1"
+    }
+  }
+}

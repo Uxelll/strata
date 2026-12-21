@@ -101,6 +101,8 @@ let
 in
 {
   config = {
+    nixpkgs.overlays = lib.optional (cfg.tack.enabled && cfg.tack.pins != { })
+      ((import ../nix/tack-pins.nix { inherit lib; }).selectedOverlay cfg.tack.pins);
     assertions = [
       {
         assertion = cfg.schemaVersion == contract.schemaVersion;

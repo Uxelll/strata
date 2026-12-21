@@ -5,6 +5,31 @@ let
   inherit (lib) mkOption mkEnableOption types;
   contract = import ./contract.nix;
   cfg = config.strata;
+  tackRevision = types.submodule {
+    options = {
+      rev = mkOption {
+        type = types.strMatching "[0-9a-f]{40}";
+        description = "Pinned lowercase 40-hex Git revision.";
+      };
+      narHash = mkOption {
+        type = types.strMatching "sha256-[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=";
+        description = "Canonical SHA-256 SRI NAR hash for the pinned source.";
+      };
+    };
+  };
+  tackPin = types.submodule {
+    options = {
+      current = mkOption {
+        type = tackRevision;
+        description = "Active selected revision for this pin.";
+      };
+      previous = mkOption {
+        type = types.nullOr tackRevision;
+        default = null;
+        description = "Previous selected revision available for one-step rollback.";
+      };
+    };
+  };
 
   sshSubmodule = types.submodule {
     options = {
@@ -394,6 +419,11 @@ in
         default = true;
         description = "Enable curated Zsh/Bash aliases and history ergonomics.";
       };
+      projectTools = mkOption {
+        type = types.bool;
+        default = false;
+        description = "Install devenv and enable direnv shell integration on desktops.";
+      };
       nixLd = mkOption {
         type = types.bool;
         default = false;
@@ -653,6 +683,28 @@ in
       type = types.listOf extraUserSubmodule;
       default = [ ];
       description = "Additional declarative local user accounts.";
+    };
+
+    tack = mkOption {
+      default = { enabled = false; pins = { }; };
+      type = types.submodule {
+        options = {
+          enabled = mkOption {
+            type = types.bool;
+            default = false;
+            description = "Enable the selected package source overrides at the next rebuild.";
+          };
+          pins = mkOption {
+            default = { };
+            description = "Selected package revisions applied by the Tack overlay when enabled.";
+            type = types.attrsOf tackPin;
+            apply = pins:
+              let unknown = lib.filter (name: !(builtins.elem name contract.tackNames)) (builtins.attrNames pins);
+              in if unknown == [ ] then pins
+              else throw "strata.tack.pins contains unreviewed pin names: ${lib.concatStringsSep ", " unknown}";
+          };
+        };
+      };
     };
 
     extraPackages = mkOption {

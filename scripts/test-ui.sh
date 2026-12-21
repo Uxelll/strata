@@ -13,6 +13,8 @@ exec bwrap --unshare-all --die-with-parent --new-session --clearenv \
   --dir /home/test --dir /run/test --dir /fixture --chdir /fixture \
   --ro-bind "$PWD/tests/desktop.py" /test.py \
   --ro-bind "$PWD/manifest.example.json" /fixture/manifest.json \
+  --ro-bind "$PWD/.tack/pins.toml" /fixture/.tack/pins.toml \
+  --ro-bind "$PWD/.tack/pins.lock.json" /fixture/.tack/pins.lock.json \
   --bind "$1/screenshots" /shots \
   --setenv OMP_THREAD_LIMIT 1 --setenv HOME /home/test --setenv USER test --setenv LANG C.UTF-8 \
   --setenv PATH "$PATH" --setenv XDG_RUNTIME_DIR /run/test \

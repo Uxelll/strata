@@ -41,8 +41,9 @@ Older v2 manifests are accepted. The installer and system builder ignore retired
 **Software** shows saved Nix declarations and whether they are active. Review and apply a rebuild to activate pending changes. Built-in package reasons come from the evaluated system inventory in `/etc/strata/builtins.json`. An edited or offline profile can show estimated defaults until activation.
 
 - **Sources** installs Flatpaks immediately after confirmation. The minimal persistence preset uses the user installation. Other presets use the system installation.
-- **Dev Envs** previews files under `~/Projects`. Enable `programs.strataSuite.projectTools` in a NixOS module for devenv and direnv. Review each project before running `direnv allow`. Rescan after an interrupted setup. Recovery requires an unchanged generated `devenv.nix`.
-- NixOS modules can set `programs.strataSuite.extras` and `programs.strataSuite.appImages` independently. See [Tack pins](docs/tack-pins.md) for opt-in MangoHud updates and recovery.
+- **Apps → Dev Envs** previews files under `~/Projects`. Choose **Enable developer tools** and review the rebuild to install devenv and direnv. Open a new terminal after activation. Review each project before running `direnv allow`. Rescan after an interrupted setup. Recovery requires an unchanged generated `devenv.nix`.
+- NixOS modules can set `programs.strataSuite.extras` and `programs.strataSuite.appImages` independently.
+- **Apps → Sources → Tack pins** lets you enable Tack, track individual pins, review upstream updates, and roll back one revision. Changes save to `strata.tack` in the manifest and require rebuild review. See [Tack pins](docs/tack-pins.md) for the catalog, CLI maintenance workflow, and recovery.
 
 Existing user profiles remain on disk and can be managed with `nix profile`. Update flake inputs from the flake directory with `nix flake update` and review the lockfile before rebuilding. Use KDE for session display changes or the manifest for reproducible monitor settings.
 

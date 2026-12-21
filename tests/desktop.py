@@ -1,4 +1,5 @@
 """Black-box GPUI checks. Run only inside scripts/test-ui.sh."""
+import json
 import os
 import subprocess as sp
 import sys
@@ -84,12 +85,31 @@ def main():
     project = Path.home() / "Projects" / "sample"
     project.mkdir(parents=True)
     (project / "Cargo.toml").write_text("[package]\n")
+    custom = project.parent / "webapp"
+    custom.mkdir()
+    (custom / "pyproject.toml").touch()
+    (custom / "devenv.nix").write_text("{}")
     for mode in ("simulate", "apply"):
         with launch(STRATA_PAGE="packages", STRATA_DRY_RUN="1" if mode == "simulate" else "0") as window:
             capture(window, mode + "-packages", "installed apps")
+            if mode == "simulate":
+                x("mousemove", "--window", window, "350", "121", "click", "1")
+                capture(window, "tack-pins", "check tags")
+                x("mousemove", "--window", window, "270", "392", "click", "1")
+                x("type", "ripgrep")
+                capture(window, "tack-search", "ripgrep", absent="bash-preexec")
+                x("mousemove", "--window", window, "970", "448", "click", "1")
+                capture(window, "tack-offline", "check failed")
+                x("mousemove", "--window", window, "980", "336", "click", "1")
+                capture(window, "tack-reload", "check tags", absent="check failed")
             x("mousemove", "--window", window, "440", "121", "click", "1")
             capture(window, mode + "-projects", "sample")
-            x("mousemove", "--window", window, "373", "284", "click", "1")
+            if mode == "simulate":
+                capture(window, "custom-project", "review manually", absent="review recovery")
+                x("mousemove", "--window", window, "630", "120", "click", "1")
+                x("type", "rust")
+                capture(window, "project-filter", "sample", absent="webapp")
+            x("mousemove", "--window", window, "960", "284", "click", "1")
             capture(window, mode + "-preview", "review project files", crop="400x60+397+211")
             assert sorted(p.name for p in project.iterdir()) == ["Cargo.toml"]
             x("mousemove", "--window", window, "741", "530", "click", "1")
@@ -99,6 +119,85 @@ def main():
         else:
             assert "languages.rust.enable = true;" in (project / "devenv.nix").read_text()
             assert (project / ".envrc").read_text() == 'eval "$(devenv direnvrc)"\nuse devenv\n'
+        assert (custom / "devenv.nix").read_text() == "{}"
+        assert not (custom / ".envrc").exists()
+
+    manifest = Path.home() / "manifest.json"
+    original = json.loads(Path("/fixture/manifest.json").read_text())
+    del original["features"]["projectTools"]
+    manifest.write_text(json.dumps(original))
+    for mode in ("simulate", "apply", "reload"):
+        with launch(STRATA_PAGE="packages", STRATA_MANIFEST=str(manifest),
+                    STRATA_LOCK_FILE="/tmp/tools.lock",
+                    STRATA_DRY_RUN="1" if mode == "simulate" else "0") as window:
+            capture(window, mode + "-tools-start", "installed apps")
+            x("mousemove", "--window", window, "440", "121", "click", "1")
+            capture(window, mode + "-tools", "review rebuild" if mode == "reload" else "enable developer tools",
+                    crop="184x48+842+162")
+            x("mousemove", "--window", window, "940", "185", "click", "1")
+            if mode == "simulate":
+                capture(window, "tools-simulation", "simulation mode")
+                assert json.loads(manifest.read_text()) == original
+            else:
+                capture(window, mode + "-tools-review", "apply your changes")
+                saved = json.loads(manifest.read_text())
+                assert saved["features"].pop("projectTools") is True
+                assert saved == original
+
+    lock = json.loads(Path("/fixture/.tack/pins.lock.json").read_text())
+    tack_manifest = Path.home() / "manifest-tack.json"
+    tack_original = json.loads(Path("/fixture/manifest.json").read_text())
+    tack_original["tack"] = {"enabled": False, "pins": {}}
+    tack_manifest.write_text(json.dumps(tack_original))
+    with launch(STRATA_PAGE="packages", STRATA_MANIFEST=str(tack_manifest),
+                STRATA_FLAKE_DIR="/fixture", STRATA_LOCK_FILE="/tmp/tack.lock") as window:
+        capture(window, "tack-manage-start", "installed apps")
+        x("mousemove", "--window", window, "350", "121", "click", "1")
+        capture(window, "tack-manage-off", "check tags")
+        x("mousemove", "--window", window, "770", "339", "click", "1")
+        capture(window, "tack-manage-enabled", "0 tracked")
+        x("mousemove", "--window", window, "990", "448", "click", "1")
+        capture(window, "tack-manage-tracked", "1 tracked")
+        saved = json.loads(tack_manifest.read_text())
+        assert saved["tack"]["enabled"] is True
+        assert list(saved["tack"]["pins"]) == ["bash-git-prompt"]
+        selected = saved["tack"]["pins"]["bash-git-prompt"]
+        assert selected["current"] == {
+            "rev": lock["bash-git-prompt"]["rev"],
+            "narHash": lock["bash-git-prompt"]["narHash"],
+        }
+        assert selected["previous"] is None
+
+    tack_previous = "c" * 40
+    tack_original["tack"] = {
+        "enabled": True,
+        "pins": {
+            "bash-git-prompt": {
+                "current": {
+                    "rev": lock["bash-git-prompt"]["rev"],
+                    "narHash": lock["bash-git-prompt"]["narHash"],
+                },
+                "previous": {
+                    "rev": tack_previous,
+                    "narHash": lock["bash-git-prompt"]["narHash"],
+                },
+            }
+        },
+    }
+    tack_manifest.write_text(json.dumps(tack_original))
+    with launch(STRATA_PAGE="packages", STRATA_MANIFEST=str(tack_manifest),
+                STRATA_FLAKE_DIR="/fixture", STRATA_LOCK_FILE="/tmp/tack.lock") as window:
+        capture(window, "tack-manage-reload", "installed apps")
+        x("mousemove", "--window", window, "350", "121", "click", "1")
+        capture(window, "tack-manage-rollback-start", "roll back")
+        x("mousemove", "--window", window, "890", "448", "click", "1")
+        capture(window, "tack-manage-rollback-confirm", "roll back bash-git-prompt",
+                crop="400x60+400+240")
+        x("mousemove", "--window", window, "716", "494", "click", "1")
+        capture(window, "tack-manage-rollback-done", "generations")
+        saved = json.loads(tack_manifest.read_text())
+        assert saved["tack"]["pins"]["bash-git-prompt"]["current"]["rev"] == tack_previous
+        assert saved["tack"]["pins"]["bash-git-prompt"]["previous"] is None
 
     with launch(XDG_CURRENT_DESKTOP="GNOME", STRATA_THEMES_DIR=str(themes)) as window:
         capture(window, "overview", "first build")

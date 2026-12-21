@@ -1,73 +1,69 @@
-# Declarative, opt-in Tack upstream package pinning overlay for StrataOS.
-#
-# Reads `.tack/pins.toml` and `.tack/pins.lock.json` directly via `builtins.fetchTree`
-# (no Tack binary or generated flake loader required at build time, zero IFD).
-#
-# Adding a new upstream-tracked package:
-#   1. Run `tack add --fetch [--submodules] <name> 'git+https://github.com/<org>/<repo>?rev=<sha>'`
-#   2. Add a recipe entry below mapping `<name>` to its nixpkgs override.
-#   3. Roll back any broken update instantly with `tack undo`.
 { lib, root ? ../. }:
 let
+  sources = builtins.fromJSON (builtins.readFile ./tack-sources.json);
+  declaration = builtins.fromTOML (builtins.readFile (root + "/.tack/pins.toml"));
   lock = builtins.fromJSON (builtins.readFile (root + "/.tack/pins.lock.json"));
-  specs = (builtins.fromTOML (builtins.readFile (root + "/.tack/pins.toml"))).inputs;
-
-  validatePin = name: pin:
-    let
-      spec = specs.${name} or (throw "Tack pin '${name}' exists in pins.lock.json but is missing from pins.toml");
-      wantSub = spec.submodules or false;
-      gotSub = pin.submodules or false;
-    in
-    assert lib.assertMsg (pin.type == "git")
-      "Tack pin '${name}': expected type = \"git\", got '${pin.type}'";
-    assert lib.assertMsg (pin ? rev && builtins.isString pin.rev && pin.rev != "")
-      "Tack pin '${name}': missing rev in pins.lock.json";
-    assert lib.assertMsg (pin ? narHash && builtins.isString pin.narHash && pin.narHash != "")
-      "Tack pin '${name}': missing narHash in pins.lock.json";
-    assert lib.assertMsg (spec.type == "fetch")
-      "Tack pin '${name}': expected pins.toml type = \"fetch\", got '${spec.type}'";
-    assert lib.assertMsg (spec.url == "git+${pin.url}?rev=${pin.rev}")
-      "Tack pin '${name}': pins.toml url '${spec.url}' does not match pins.lock.json '${pin.url}?rev=${pin.rev}'";
-    assert lib.assertMsg (wantSub == gotSub)
-      "Tack pin '${name}': submodules mismatch between pins.toml and pins.lock.json";
-    pin;
-
-  validatedPins = builtins.mapAttrs validatePin lock;
-
-  # Known revision -> version labels for pins that override nixpkgs' version string.
-  knownVersions = {
-    mangohud = {
-      "992103e4fb744897826de04ea00a2f71e7018214" = "0.8.4";
-      "330c42a5956e005a4d102473f5782bb0e3d94b6f" = "0.8.3";
-    };
-  };
+  validatedPins =
+    assert lib.assertMsg (builtins.attrNames recipes == builtins.attrNames sources)
+      "Each reviewed Tack source requires a matching override recipe";
+    import ./validate-tack.nix { inherit lib sources declaration lock; };
 
   versionFor = name: pin:
-    let
-      mapFor = knownVersions.${name} or { };
-    in
-    mapFor.${pin.rev} or "unstable-${builtins.substring 0 7 pin.rev}";
+    sources.${name}.versions.${pin.rev} or "unstable-${builtins.substring 0 7 pin.rev}";
 
-  # Per-package override recipes. Only packages present in `.tack/pins.lock.json`
-  # are overridden; every other package continues coming untouched from nixpkgs.
-  recipes = prev: fetcher: {
-    mangohud = pin:
-      (prev.mangohud.override { lowerBitnessSupport = false; }).overrideAttrs (_: {
-        version = versionFor "mangohud" pin;
-        src = (fetcher pin).outPath;
-      });
-  };
+  direct = [
+    "bash-git-prompt" "bash-preexec" "bat" "bcal" "bemenu" "bmon" "bottom" "brightnessctl"
+    "btop" "catimg" "cava" "chafa" "choose" "cliphist" "clipmenu" "clipnotify" "cloc" "cmatrix"
+    "cmus" "codespell" "colordiff" "cowsay" "cpufetch" "csvlens" "csvtk" "curlie" "dasel"
+    "delta" "diffr" "difftastic" "direnv" "distrobox" "doggo" "dragon-drop" "duc" "duf"
+    "duff" "dunst" "exif" "eza" "fasd" "fastfetch-unwrapped" "fastmod" "fclones" "fd"
+    "fdupes" "feh" "fend" "fff" "ffmpegthumbnailer" "fx" "fzf" "fzf-git-sh" "fzy"
+    "gdu" "ghq" "git-absorb" "git-extras" "git-imerge" "git-open" "git-quick-stats"
+    "git-recent" "git-standup" "glances" "glmark2" "glow" "gotop" "gping" "grex" "grimblast"
+    "gron" "gum" "hck" "hexyl" "htop" "httpie" "httpstat" "hwatch" "hyperfine" "hyprpicker"
+    "hyprshot" "hyprsunset" "i3blocks" "icdiff" "inotify-tools" "iotop-c" "jless" "jo" "jp"
+    "jp2a" "jpegoptim" "jq-lsp" "jqp" "jshon" "lazydocker" "lazygit" "lazyjournal" "lf" "lsd"
+    "macchina" "maim" "mako" "mcfly" "micro" "miller" "mpc" "mpd-mpris" "mpvpaper" "multitail"
+    "nnn" "notify-desktop" "numbat" "onefetch" "ouch" "oxipng" "pamixer" "pastel" "peco"
+    "pfetch" "pipes" "playerctl" "powerline-go" "prettyping" "procs" "progress" "pulsemixer"
+    "pure-prompt" "radeontop" "ranger" "ripgrep" "ripgrep-all" "rofi-calc" "rofi-emoji"
+    "rofi-power-menu" "s-tui" "scc" "screenfetch" "scrot" "sd" "shellharden" "shfmt" "sift"
+    "skim" "sl" "slop" "slurp" "superfile" "swappy" "swaybg" "swayidle" "swayimg" "sxhkd"
+    "sxiv" "tealdeer" "termdown" "termshot" "tig" "timg" "tldr" "tmux" "tmux-mem-cpu-load"
+    "tofi" "tokei" "trash-cli" "tre-command" "tty-clock" "unclutter-xfixes" "viddy" "vis" "viu"
+    "vivid" "vkbasalt" "vkmark" "watchexec" "wayfreeze" "wayshot" "wf-recorder" "wl-clipboard"
+    "wl-clipboard-rs" "wl-color-picker" "wl-mirror" "wlogout" "wofi-emoji" "wshowkeys" "wtype"
+    "xbanish" "xclip" "xcolor" "xcwd" "xdg-ninja" "xdo" "xdot" "xdotool" "xh" "xsel"
+    "xsettingsd" "xwallpaper" "yj" "yq-go" "z-lua" "zoxide" "zsh-autopair"
+    "zsh-autosuggestions" "zsh-completions" "zsh-fzf-tab" "zsh-history-substring-search"
+    "zsh-nix-shell" "zsh-you-should-use" "zsh-z"
+  ];
+  directRecipe = name: prev: attrs:
+    prev.${name}.overrideAttrs (old: {
+      inherit (attrs) version;
+      src = if (old.src.outPath or null) == attrs.src.outPath then old.src else attrs.src;
+    });
+  recipes = lib.genAttrs direct directRecipe;
 
   mkOverlay = { pins, fetcher ? builtins.fetchTree }: _final: prev:
-    let
-      rs = recipes prev fetcher;
-      applicable = lib.filterAttrs (name: _: rs ? ${name}) pins;
-    in
-    builtins.mapAttrs (name: pin: rs.${name} pin) applicable;
+    builtins.mapAttrs (name: pin: recipes.${name} prev {
+      version = versionFor name pin;
+      src = fetcher pin;
+    }) (lib.filterAttrs (name: _: recipes ? ${name}) pins);
 
   overlay = mkOverlay { pins = validatedPins; };
+  selectedPins = selections:
+    builtins.mapAttrs (name: selection:
+      (removeAttrs validatedPins.${name} [ "lastModified" ]) // {
+        inherit (selection.current) rev narHash;
+      }
+    ) selections;
+  mkSelectedOverlay = { selections, fetcher ? builtins.fetchTree }:
+    mkOverlay { pins = selectedPins selections; fetcher = fetcher; };
 in
 {
-  inherit overlay mkOverlay validatedPins specs versionFor;
+  inherit overlay mkOverlay validatedPins versionFor selectedPins mkSelectedOverlay;
+  selectedOverlay = selections: mkSelectedOverlay { inherit selections; };
+  specs = declaration.inputs;
   pinNames = builtins.attrNames validatedPins;
 }
