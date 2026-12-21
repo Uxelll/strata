@@ -13,6 +13,8 @@ let
   desktopCfg = mkProf "desktop" { };
   laptopCfg = mkProf "laptop" { };
   gamingCfg = mkProf "gaming" { };
+  gamingOnlyCfg = mkProf "desktop" { features.gaming = true; performance.tuning = false; };
+  untunedCfg = mkProf "desktop" { features.gaming = false; performance.tuning = false; };
   gamingBpflandCfg = mkProf "gaming" { performance.scheduler = "scx_bpfland"; };
   gamingNoScxCfg = mkProf "gaming" { performance.scheduler = "none"; };
   customOomdCfg = mkProf "desktop" { performance.oomdMemoryPressureLimit = 72; };
@@ -39,6 +41,10 @@ let
     (gamingCfg.services.scx-loader.config.default_sched == "scx_cake")
     (gamingCfg.services.scx-loader.config.default_mode == "Auto")
     (gamingCfg.strata.features.gaming == true)
+    (gamingCfg.boot.kernel.sysctl."vm.max_map_count" == 2147483642)
+    (desktopCfg.boot.kernel.sysctl."vm.max_map_count" == 2147483642)
+    (gamingOnlyCfg.boot.kernel.sysctl."vm.max_map_count" == 2147483642)
+    ((untunedCfg.boot.kernel.sysctl."vm.max_map_count" or null) != 2147483642)
     (gamingCfg.programs.steam.enable == true)
 
     (gamingBpflandCfg.services.scx-loader.config.default_sched == "scx_bpfland")
