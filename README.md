@@ -20,7 +20,7 @@ StrataOS combines a guided installer and native control center with a reproducib
      - `strata-core`: zero-GUI core providing JSON parsing, Nix-generated Schema v2 contract, atomic I/O, SHA-256 compare-and-swap locking, zero-subprocess `statvfs`/PCI hardware telemetry, and modular installer pipeline.
      - `strata-priv-helper`: minimal root Polkit helper depending **only** on `strata-core` (verified zero GUI/display/GTK/Vulkan linkage via `ldd`).
      - `strata-desktop`: unprivileged GPU-accelerated native GPUI (`gpui 0.2.2` over Wayland/X11 & Vulkan/Blade) Control Center & Guided System Installer packaged hermetically with `rustPlatform.buildRustPackage` and zero GTK/GLib linkage (verified via `ldd`).
-- **Navigation** groups the control center into Home, System, Software, Protection, and Personalization. Use **Show all pages** for the complete list or **Ctrl+K** to find a page or action.
+   - **Navigation** starts on Overview with updates, snapshots, and diagnostics. Choose a page from the sidebar or open the top-left menu in narrow windows. **Review changes** shows saved edits from any page. **Ctrl+K** searches pages and actions.
    - Protected by advisory `flock` locking + SHA-256 compare-and-swap on privileged writes, Schema v2 validation before write, atomic `.bak` backups, and graphical confirmation dialogs for destructive operations.
 3. **True Stateless Ephemeral Root ([`modules/stateless.nix`](modules/stateless.nix), [`modules/storage.nix`](modules/storage.nix))**:
    - `/` and `/tmp` are mounted as volatile `tmpfs` instances wiped clean on every reboot.

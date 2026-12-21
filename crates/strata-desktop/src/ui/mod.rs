@@ -803,10 +803,14 @@ impl StrataApp {
 
 impl StrataApp {
     fn close_overlays(&mut self, cx: &mut Context<Self>) {
-        self.menu_open = false;
-        self.sidebar_open = false;
         if self.active_modal.is_some() {
             self.close_active_modal(cx);
+            return;
+        }
+        if self.menu_open || self.sidebar_open {
+            self.menu_open = false;
+            self.sidebar_open = false;
+            cx.notify();
             return;
         }
         if self.console_visible {
@@ -942,40 +946,51 @@ impl Render for StrataApp {
         if self.installer_mode {
             root = root.child(self.render_installer_root(window, cx));
         } else {
-            let topbar = self.render_workspace_topbar(cx);
-            let body = self.render_workspace_overview(window, cx);
-            let main_column = div()
+            let compact = window.viewport_size().width < px(1000.0);
+            let topbar = self.render_workspace_topbar(compact, cx);
+            let page = self.render_workspace_page(window, cx);
+            let content = div()
                 .flex_1()
-                .min_w(px(0.0))
                 .min_h_0()
-                .h_full()
                 .flex()
-                .flex_col()
-                .bg(t.window_bg)
-                .child(topbar)
-                .child(
-                    div()
-                        .id("workspace-scroll")
-                        .flex_1()
-                        .min_h_0()
-                        .min_w_0()
-                        .w_full()
-                        .flex()
-                        .justify_center()
-                        .overflow_y_scroll()
-                        .child(body),
-                );
-            root = root.child(main_column);
+                .when(!compact, |d| d.child(self.render_navigation(cx)))
+                .child(page);
+            root = root.child(
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .bg(t.window_bg)
+                    .child(topbar)
+                    .child(content),
+            );
 
+            if compact && self.sidebar_open {
+                root = root.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .child(
+                            div()
+                                .id("dismiss-navigation")
+                                .absolute()
+                                .inset_0()
+                                .bg(gpui::black().opacity(0.35))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.sidebar_open = false;
+                                    cx.notify();
+                                })),
+                        )
+                        .child(self.render_navigation(cx)),
+                );
+            }
             if self.tasks_open {
                 root = root.child(self.render_task_catalog_overlay(cx));
             } else if self.cart_open {
                 root = root.child(self.render_cart_overlay(cx));
-            } else if self.active_page != "overview" && self.active_page != "installer" {
-                root = root.child(self.render_active_tool_layer(window, cx));
             }
 
-            if self.menu_open && !self.tasks_open && !self.cart_open && self.active_page == "overview" {
+            if self.menu_open && !self.tasks_open && !self.cart_open {
                 let menu = self.render_menu(cx);
                 root = root.child(
                     div()

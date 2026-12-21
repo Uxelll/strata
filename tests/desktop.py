@@ -107,9 +107,9 @@ exit 1
     with launch(STRATA_PAGE="lifecycle", STRATA_DRY_RUN="0", STRATA_MANIFEST="/fixture/manifest.json",
                 STRATA_LOCK_FILE="/tmp/log-test.lock", PATH=f"{Path.home()}:{os.environ['PATH']}") as window:
         capture(window, "build-ready", "generations")
-        x("mousemove", "--window", window, "975", "242", "click", "1")
+        x("mousemove", "--window", window, "1110", "294", "click", "1")
         capture(window, "build-failure", "missing test package", absent="copying source")
-        x("mousemove", "--window", window, "940", "128", "click", "1")
+        x("mousemove", "--window", window, "1070", "178", "click", "1")
         capture(window, "build-log", "756 lines", crop="200x80+230+95")
         x("mousemove", "--window", window, "815", "629", "click", "1")
         time.sleep(0.2)
@@ -125,23 +125,23 @@ exit 1
         with launch(STRATA_PAGE="packages", STRATA_DRY_RUN="1" if mode == "simulate" else "0") as window:
             capture(window, mode + "-packages", "installed apps")
             if mode == "simulate":
-                x("mousemove", "--window", window, "350", "121", "click", "1")
+                x("mousemove", "--window", window, "443", "170", "click", "1")
                 capture(window, "tack-pins", "check tags")
-                x("mousemove", "--window", window, "270", "392", "click", "1")
+                x("mousemove", "--window", window, "345", "441", "click", "1")
                 x("type", "ripgrep")
                 capture(window, "tack-search", "ripgrep", absent="bash-preexec")
-                x("mousemove", "--window", window, "970", "448", "click", "1")
+                x("mousemove", "--window", window, "1110", "497", "click", "1")
                 capture(window, "tack-offline", "check failed")
-                x("mousemove", "--window", window, "980", "336", "click", "1")
+                x("mousemove", "--window", window, "1120", "385", "click", "1")
                 capture(window, "tack-reload", "check tags", absent="check failed")
-            x("mousemove", "--window", window, "440", "121", "click", "1")
+            x("mousemove", "--window", window, "525", "170", "click", "1")
             capture(window, mode + "-projects", "sample")
             if mode == "simulate":
                 capture(window, "custom-project", "review manually", absent="review recovery")
-                x("mousemove", "--window", window, "630", "120", "click", "1")
+                x("mousemove", "--window", window, "730", "169", "click", "1")
                 x("type", "rust")
                 capture(window, "project-filter", "sample", absent="webapp")
-            x("mousemove", "--window", window, "960", "284", "click", "1")
+            x("mousemove", "--window", window, "1099", "333", "click", "1")
             capture(window, mode + "-preview", "review project files", crop="400x60+397+211")
             assert sorted(p.name for p in project.iterdir()) == ["Cargo.toml"]
             x("mousemove", "--window", window, "741", "530", "click", "1")
@@ -163,10 +163,10 @@ exit 1
                     STRATA_LOCK_FILE="/tmp/tools.lock",
                     STRATA_DRY_RUN="1" if mode == "simulate" else "0") as window:
             capture(window, mode + "-tools-start", "installed apps")
-            x("mousemove", "--window", window, "440", "121", "click", "1")
+            x("mousemove", "--window", window, "525", "170", "click", "1")
             capture(window, mode + "-tools", "review rebuild" if mode == "reload" else "enable developer tools",
-                    crop="184x48+842+162")
-            x("mousemove", "--window", window, "940", "185", "click", "1")
+                    crop="184x48+981+211")
+            x("mousemove", "--window", window, "1079", "234", "click", "1")
             if mode == "simulate":
                 capture(window, "tools-simulation", "simulation mode")
                 assert json.loads(manifest.read_text()) == original
@@ -184,11 +184,11 @@ exit 1
     with launch(STRATA_PAGE="packages", STRATA_MANIFEST=str(tack_manifest),
                 STRATA_FLAKE_DIR="/fixture", STRATA_LOCK_FILE="/tmp/tack.lock") as window:
         capture(window, "tack-manage-start", "installed apps")
-        x("mousemove", "--window", window, "350", "121", "click", "1")
+        x("mousemove", "--window", window, "443", "170", "click", "1")
         capture(window, "tack-manage-off", "check tags")
-        x("mousemove", "--window", window, "770", "339", "click", "1")
+        x("mousemove", "--window", window, "909", "388", "click", "1")
         capture(window, "tack-manage-enabled", "0 tracked")
-        x("mousemove", "--window", window, "990", "448", "click", "1")
+        x("mousemove", "--window", window, "1129", "497", "click", "1")
         capture(window, "tack-manage-tracked", "1 tracked")
         saved = json.loads(tack_manifest.read_text())
         assert saved["tack"]["enabled"] is True
@@ -220,9 +220,9 @@ exit 1
     with launch(STRATA_PAGE="packages", STRATA_MANIFEST=str(tack_manifest),
                 STRATA_FLAKE_DIR="/fixture", STRATA_LOCK_FILE="/tmp/tack.lock") as window:
         capture(window, "tack-manage-reload", "installed apps")
-        x("mousemove", "--window", window, "350", "121", "click", "1")
+        x("mousemove", "--window", window, "443", "170", "click", "1")
         capture(window, "tack-manage-rollback-start", "roll back")
-        x("mousemove", "--window", window, "890", "448", "click", "1")
+        x("mousemove", "--window", window, "1029", "497", "click", "1")
         capture(window, "tack-manage-rollback-confirm", "roll back bash-git-prompt",
                 crop="400x60+400+240")
         x("mousemove", "--window", window, "716", "494", "click", "1")
@@ -233,6 +233,12 @@ exit 1
 
     with launch(XDG_CURRENT_DESKTOP="GNOME", STRATA_THEMES_DIR=str(themes)) as window:
         capture(window, "overview", "first build")
+        x("mousemove", "--window", window, "85", "308", "click", "1")
+        capture(window, "sidebar-apps", "installed apps")
+        x("mousemove", "--window", window, "890", "26", "click", "1")
+        capture(window, "review", "no previous build")
+        x("key", "Escape")
+        capture(window, "review-dismissed", "installed apps", absent="no previous build")
         search("zzzzzz")
         capture(window, "empty-search", "no matches", crop="620x340+290+70")
         x("key", "ctrl+j")
@@ -242,7 +248,7 @@ exit 1
             ("lifecycle", "generations"), ("diagnostics", "system health"),
             ("packages", "installed apps"), ("persistence", "survives"),
             ("profiles", "how do you use"), ("security", "device protection"),
-            ("snapshots", "read-only"), ("settings", "advanced settings"),
+            ("snapshots", "read-only"), ("settings", "network, and performance"),
             ("themes", "signature themes"),
         ]:
             search(page)
@@ -252,7 +258,7 @@ exit 1
         x("mousemove", "--window", window, "820", "430", "click", "1")
         capture(window, "light", "origin linen", light=True)
         # Persist the preview from the page's action row.
-        x("mousemove", "--window", window, "978", "220", "click", "1")
+        x("mousemove", "--window", window, "1117", "262", "click", "1")
         theme = Path.home() / ".config/strata/current-theme"
         for _ in range(100):
             if theme.exists() and theme.read_text().strip() == "origin-linen":
@@ -272,6 +278,11 @@ exit 1
         capture(window, "reloaded", "signature themes", light=True)
         x("windowsize", "--sync", window, "900", "640")
         capture(window, "compact", "signature themes", light=True, size="900x640")
+
+        x("mousemove", "--window", window, "30", "26", "click", "1")
+        capture(window, "drawer", "security", light=True, size="900x640")
+        x("mousemove", "--window", window, "80", "60", "click", "1")
+        capture(window, "compact-overview", "first build", light=True, size="900x640")
 
     with launch(STRATA_INSTALLER_MODE="1", STRATA_DRY_RUN="1") as window:
         capture(window, "installer", "no available drive", light=True)
