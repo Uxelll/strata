@@ -27,11 +27,13 @@ verify() {
     check-fast)
       git diff --check
       git diff --cached --check
-      shellcheck tests/*.sh scripts/*.sh .codex/hooks/*.sh .githooks/pre-push
+      shellcheck install.sh tests/*.sh scripts/*.sh .codex/hooks/*.sh .claude/hooks/*.sh .githooks/pre-push
       bash tests/verification.sh
       cargo metadata --format-version 1 --no-deps --locked --offline >/dev/null
-      python3 -c 'import ast, pathlib; [ast.parse(p.read_text(), str(p)) for p in pathlib.Path("tests").glob("*.py")]'
-      nix-instantiate --parse flake.nix >/dev/null
+      cargo clippy -p strata-core -p strata-priv-helper --all-targets --offline -- -D warnings
+      python3 -c 'import ast, pathlib; [ast.parse(p.read_text(), str(p)) for root in ("tests", "scripts", "nix") for p in pathlib.Path(root).glob("*.py")]'
+      python3 scripts/check-docs.py
+      find flake.nix modules checks nix tests -name '*.nix' -exec nix-instantiate --parse {} + >/dev/null
       ;;
     test-core) "${build[@]}" .#test-core ;;
     test-ui)

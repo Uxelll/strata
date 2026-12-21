@@ -30,3 +30,62 @@ expect_failure() {
 expect_failure 1 scripts/verify.sh
 expect_failure 2 "$root/.codex/hooks/stop-verify.sh" <<<'{}'
 "$root/.codex/hooks/stop-verify.sh" <<<'{"stop_hook_active":true}'
+
+docfix=$(mktemp -d)
+trap 'rm -rf -- "$fixture" "$docfix"' EXIT
+git init -q "$docfix"
+printf '# ok\n[good](ok.md)\n' > "$docfix/README.md"
+printf 'ok\n' > "$docfix/ok.md"
+printf 'Read AGENTS.md.\n' > "$docfix/CLAUDE.md"
+git -C "$docfix" add README.md ok.md CLAUDE.md
+python3 "$root/scripts/check-docs.py" "$docfix"
+
+printf '# bad\n[missing](nope.md)\n' > "$docfix/README.md"
+if python3 "$root/scripts/check-docs.py" "$docfix" >/dev/null 2>&1; then
+  echo "check-docs.py failed to catch broken link" >&2
+  exit 1
+fi
+printf '# ok\n[good](ok.md)\n' > "$docfix/README.md"
+
+mkdir -p "$docfix/.agents/skills/s" "$docfix/.claude/skills/s"
+printf 'a\n' > "$docfix/.agents/skills/s/SKILL.md"
+printf 'b\n' > "$docfix/.claude/skills/s/SKILL.md"
+if python3 "$root/scripts/check-docs.py" "$docfix" >/dev/null 2>&1; then
+  echo "check-docs.py failed to catch diverged skills" >&2
+  exit 1
+fi
+rm -rf "$docfix/.agents" "$docfix/.claude"
+
+printf '%0.s#' {1..205} > "$docfix/CLAUDE.md"
+if python3 "$root/scripts/check-docs.py" "$docfix" >/dev/null 2>&1; then
+  echo "check-docs.py failed to catch bloated CLAUDE.md" >&2
+  exit 1
+fi
+printf 'Read AGENTS.md.\n' > "$docfix/CLAUDE.md"
+
+printf 'SECRET=1\n' > "$docfix/.env"
+git -C "$docfix" add .env
+if python3 "$root/scripts/check-docs.py" "$docfix" >/dev/null 2>&1; then
+  echo "check-docs.py failed to catch tracked .env" >&2
+  exit 1
+fi
+git -C "$docfix" rm -q --cached .env
+rm -f "$docfix/.env"
+
+printf 'do not mention strata-watch\n' > "$docfix/AGENTS.md"
+if python3 "$root/scripts/check-docs.py" "$docfix" >/dev/null 2>&1; then
+  echo "check-docs.py failed to catch retired token" >&2
+  exit 1
+fi
+rm -f "$docfix/AGENTS.md"
+
+printf 'fn main() {}\n' > "$docfix/main.rs"
+git -C "$docfix" add main.rs
+git -C "$docfix" -c user.name=t -c user.email=t@t commit -qm init
+printf 'fn main() {}\n// https://github.com/example/repo/issues/1\n' > "$docfix/main.rs"
+python3 "$root/scripts/check-docs.py" "$docfix"
+printf 'fn main() {}\n// workaround comment\n' > "$docfix/main.rs"
+if python3 "$root/scripts/check-docs.py" "$docfix" >/dev/null 2>&1; then
+  echo "check-docs.py failed to catch added non-URL comment" >&2
+  exit 1
+fi

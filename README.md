@@ -97,7 +97,7 @@ Existing user profiles remain on disk and can be managed with `nix profile`. Upd
 ├── checks/                         # 11 hermetic Nix verification derivations
 ├── tests/                          # NixOS VM stateless lifecycle test suite
 ├── scripts/                        # WCAG auditor and benchmark automation
-└── docs/                           # Complete 8-phase engineering documentation suite
+└── docs/                           # Edition comparison and Tack pin maintenance docs
 ```
 
 ---
@@ -190,14 +190,8 @@ just check
 
 ---
 
-## Engineering Documentation Suite
+## Documentation
 
-1. [Choosing an edition](docs/11-strataos-origin.md)
-2. [Phase 1: Systems Research, Problem Statement & Requirements](docs/01-discovery-and-assessment.md)
-2. [Phase 2: System Architecture & Engineering Trade-Offs](docs/02-architecture-and-design.md)
-3. [Phase 3: Identity, Branding & Dual-Polarity Design System](docs/03-identity-and-design-system.md)
-4. [Phase 4: Stateless Architecture, Selective Persistence & Storage](docs/04-stateless-and-storage.md)
-5. [Phase 5: Security by Design, Transactional Reliability & Recovery](docs/05-security-and-reliability.md)
-6. [Phase 6: Desktop Control Center & Graphical Installer Guide](docs/06-cli-and-installer-guide.md)
-7. [Phase 7: Performance Benchmarks, Automated Testing & Validation](docs/07-benchmarks-and-validation.md)
-8. [Phase 8: Release Engineering, Maintenance Policies & Roadmap](docs/08-production-roadmap.md)
+- [Choosing an edition](docs/11-strataos-origin.md)
+- [Tack upstream package pins](docs/tack-pins.md)
+- [Local verification and CI](tests/README.md)
