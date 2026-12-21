@@ -9,6 +9,8 @@
 //!   - `snapshot-create` / `snapshot-prune` / `snapshot-restore`
 //!   - `exec-install` / `exec-repair` (reads install plan JSON over stdin pipe; zero `/tmp` secrets)
 
+#![forbid(unsafe_code)]
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::fs::{self, OpenOptions};

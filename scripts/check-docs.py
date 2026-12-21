@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import pathlib
 import re
 import subprocess
@@ -12,17 +13,93 @@ FENCE_RE = re.compile(r"```.*?```", re.DOTALL)
 SECRET_NAME_RE = re.compile(
     r"(^|/)(\.env(\.[A-Za-z0-9_.-]+)?|id_rsa|id_ed25519|.*\.(pem|key))$"
 )
+SECRET_CONTENT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("private key header", re.compile(r"-----BEGIN (?:RSA |OPENSSH |EC |DSA |ENCRYPTED )?PRIVATE KEY-----")),
+    ("GitHub token", re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{20,})\b")),
+    ("AWS access key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
+)
+SECRET_SCAN_EXEMPT = {"scripts/check-docs.py", "tests/verification.sh"}
 URL_RE = re.compile(r"https?://")
+STRING_LIT_RE = re.compile(r'"(?:\\.|[^"\\])*"')
 RETIRED_TOKENS = ("strata-watch", "selfHeal", "runtimeAudit")
-RULE_FILES = ("AGENTS.md", "RELIABILITY.md")
+RETIRED_EXEMPT = {
+    "README.md",
+    "modules/contract.nix",
+    "scripts/check-docs.py",
+    "tests/verification.sh",
+}
+UI_PREFIX = "crates/strata-desktop/src/ui/"
+UI_FORBIDDEN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("direct subprocess call in UI layer", re.compile(r"\b(?:std::process::Command|use\s+std::process\b)")),
+    ("direct filesystem I/O in UI layer", re.compile(r"\b(?:std::fs::|use\s+std::fs\b)")),
+    ("bare block div().child(...) wrapper in UI layer", re.compile(r"\bdiv\(\)\.child\(")),
+)
+RUST_ESCAPE_RE = re.compile(r"#!?\[(?:allow|expect|ignore)\b")
+SHELL_ESCAPE_RE = re.compile(r"#\s*shellcheck\s+disable=")
+PY_ESCAPE_RE = re.compile(r"#\s*(?:noqa\b|type:\s*ignore\b)")
+ALLOWED_ESCAPES = {
+    ("crates/strata-core/src/installer/disks.rs", "#[allow(unsafe_code)]"),
+}
+DEFAULT_RUST_PROD_BUDGET = 650
+RUST_PROD_LINE_BUDGETS: dict[str, int] = {
+    "crates/strata-core/src/installer/disks.rs": 668,
+    "crates/strata-core/src/installer/mod.rs": 698,
+    "crates/strata-core/src/installer/pipeline.rs": 1996,
+    "crates/strata-core/src/lock.rs": 711,
+    "crates/strata-core/src/schema.rs": 1240,
+    "crates/strata-core/src/state.rs": 2906,
+    "crates/strata-desktop/src/doctor.rs": 1295,
+    "crates/strata-desktop/src/lifecycle.rs": 2218,
+    "crates/strata-desktop/src/packages.rs": 1494,
+    "crates/strata-desktop/src/theme.rs": 738,
+    "crates/strata-desktop/src/ui/design_system.rs": 939,
+    "crates/strata-desktop/src/ui/mod.rs": 1004,
+    "crates/strata-desktop/src/ui/modals.rs": 756,
+    "crates/strata-desktop/src/ui/page_installer.rs": 2076,
+    "crates/strata-desktop/src/ui/page_packages.rs": 1593,
+    "crates/strata-desktop/src/ui/page_security.rs": 736,
+    "crates/strata-desktop/src/ui/page_settings.rs": 1253,
+    "crates/strata-desktop/src/ui/text_input.rs": 1344,
+    "crates/strata-desktop/src/ui/workers.rs": 662,
+    "crates/strata-desktop/src/ui/workspace.rs": 2424,
+    "crates/strata-priv-helper/src/main.rs": 943,
+}
 
 
-def check_diff_comments(root: pathlib.Path, errors: list[str], pr: list[str] | None) -> None:
-    revisions = [[], ["--cached"]]
+def rust_prod_lines(text: str) -> list[str]:
+    lines = text.splitlines()
+    for idx, line in enumerate(lines):
+        if line.strip() == "#[cfg(test)]":
+            return lines[:idx]
+    return lines
+
+
+def extract_rs_comment(line: str) -> str | None:
+    stripped = line.strip()
+    if stripped.startswith(("///", "//!")):
+        return None
+    if stripped.startswith("//"):
+        return stripped
+    no_strings = STRING_LIT_RE.sub('""', line)
+    if "//" in no_strings:
+        comment = no_strings.split("//", 1)[1]
+        if not comment.startswith(("/", "!")):
+            return "//" + comment
+    if "/*" in no_strings:
+        return "/*" + no_strings.split("/*", 1)[1]
+    return None
+
+
+def iter_added_diff_lines(
+    root: pathlib.Path, pr: list[str] | None, pathspecs: list[str]
+) -> list[tuple[str, str]]:
+    revisions: list[list[str]] = [[], ["--cached"]]
     if pr:
         revisions.append([f"{pr[0]}...{pr[1]}"])
+    seen: set[tuple[str, str]] = set()
+    added: list[tuple[str, str]] = []
     for revision in revisions:
-        args = ["diff", "-U0", *revision, "--", "*.rs"]
+        args = ["diff", "-U0", *revision, "--", *pathspecs]
         out = subprocess.check_output(
             ["git", "-C", str(root), *args], text=True, errors="replace"
         )
@@ -33,11 +110,28 @@ def check_diff_comments(root: pathlib.Path, errors: list[str], pr: list[str] | N
                 continue
             if not line.startswith("+") or line.startswith("+++"):
                 continue
-            text = line[1:].strip()
-            if text.startswith("//") and not URL_RE.search(text):
-                errors.append(
-                    f"{cur_file}: added non-URL comment '{text[:72]}'"
-                )
+            item = (cur_file, line[1:])
+            if item not in seen:
+                seen.add(item)
+                added.append(item)
+    return added
+
+
+def check_diff_rules(root: pathlib.Path, errors: list[str], pr: list[str] | None) -> None:
+    for cur_file, text in iter_added_diff_lines(root, pr, ["*.rs", "*.sh", "*.py"]):
+        stripped = text.strip()
+        if cur_file.endswith(".rs"):
+            comment = extract_rs_comment(text)
+            if comment is not None and not URL_RE.search(comment):
+                errors.append(f"{cur_file}: added non-URL comment '{comment[:72]}'")
+            if RUST_ESCAPE_RE.search(stripped) and (cur_file, stripped) not in ALLOWED_ESCAPES:
+                errors.append(f"{cur_file}: added lint/test escape hatch '{stripped[:72]}'")
+        elif cur_file.endswith(".sh"):
+            if SHELL_ESCAPE_RE.search(text):
+                errors.append(f"{cur_file}: added shellcheck escape hatch '{stripped[:72]}'")
+        elif cur_file.endswith(".py") and cur_file not in SECRET_SCAN_EXEMPT:
+            if PY_ESCAPE_RE.search(text):
+                errors.append(f"{cur_file}: added Python lint escape hatch '{stripped[:72]}'")
 
 
 def tracked_files(root: pathlib.Path) -> list[str]:
@@ -66,6 +160,57 @@ def check_links(root: pathlib.Path, rel: str, errors: list[str]) -> None:
             errors.append(f"{rel}: broken relative link '{raw}'")
 
 
+def check_secret_contents(root: pathlib.Path, rel: str, errors: list[str]) -> None:
+    if rel in SECRET_SCAN_EXEMPT:
+        return
+    path = root / rel
+    if not path.is_file() or path.stat().st_size > 2 * 1024 * 1024:
+        return
+    raw = path.read_bytes()
+    if b"\x00" in raw[:4096]:
+        return
+    text = raw.decode("utf-8", errors="replace")
+    for label, pattern in SECRET_CONTENT_PATTERNS:
+        if pattern.search(text):
+            errors.append(f"{rel}: contains forbidden {label}")
+
+
+def check_retired_tokens(root: pathlib.Path, rel: str, errors: list[str]) -> None:
+    if rel in RETIRED_EXEMPT or rel.startswith(("checks/", "tests/")):
+        return
+    if not rel.endswith((".md", ".nix", ".rs", ".sh", ".py")):
+        return
+    path = root / rel
+    if not path.is_file():
+        return
+    text = path.read_text(encoding="utf-8", errors="replace")
+    if rel.endswith(".rs"):
+        text = "\n".join(rust_prod_lines(text))
+    for token in RETIRED_TOKENS:
+        if token in text:
+            errors.append(f"{rel}: references retired token '{token}'")
+
+
+def check_rust_invariants(root: pathlib.Path, rel: str, errors: list[str]) -> None:
+    path = root / rel
+    if not path.is_file():
+        return
+    text = path.read_text(encoding="utf-8", errors="replace")
+    prod = rust_prod_lines(text)
+    prod_text = "\n".join(prod)
+
+    if rel.startswith(UI_PREFIX):
+        for label, pattern in UI_FORBIDDEN_PATTERNS:
+            if pattern.search(prod_text):
+                errors.append(f"{rel}: {label}")
+
+    budget = RUST_PROD_LINE_BUDGETS.get(rel, DEFAULT_RUST_PROD_BUDGET)
+    if len(prod) > budget:
+        errors.append(
+            f"{rel}: {len(prod)} production lines exceeds {budget}-line ratchet budget (split into smaller modules)"
+        )
+
+
 def check_skill_duplication(root: pathlib.Path, errors: list[str]) -> None:
     agents = root / ".agents" / "skills"
     claude = root / ".claude" / "skills"
@@ -83,6 +228,29 @@ def check_skill_duplication(root: pathlib.Path, errors: list[str]) -> None:
         errors.append(".agents/skills and .claude/skills have diverged")
 
 
+def check_agent_hooks(root: pathlib.Path, errors: list[str]) -> None:
+    codex_dir = root / ".codex" / "hooks"
+    claude_dir = root / ".claude" / "hooks"
+    if not (codex_dir.is_dir() or claude_dir.is_dir()):
+        return
+    required = [
+        ".codex/hooks/guard-bash.sh",
+        ".codex/hooks/stop-verify.sh",
+        ".claude/hooks/verify-before-stop.sh",
+    ]
+    for rel in required:
+        hook = root / rel
+        if not hook.is_file():
+            errors.append(f"{rel}: missing required agent verification hook")
+            continue
+        if not os.access(hook, os.X_OK):
+            errors.append(f"{rel}: hook must be executable")
+        if rel.endswith(("stop-verify.sh", "verify-before-stop.sh")):
+            content = hook.read_text(encoding="utf-8", errors="replace")
+            if "scripts/verify.sh" not in content:
+                errors.append(f"{rel}: stop hook must invoke scripts/verify.sh")
+
+
 def check_root(root: pathlib.Path, pr: list[str] | None = None) -> list[str]:
     errors: list[str] = []
     files = tracked_files(root)
@@ -90,8 +258,12 @@ def check_root(root: pathlib.Path, pr: list[str] | None = None) -> list[str]:
     for rel in files:
         if SECRET_NAME_RE.search(rel):
             errors.append(f"{rel}: tracked secret or env filename is forbidden")
+        check_secret_contents(root, rel, errors)
+        check_retired_tokens(root, rel, errors)
         if rel.endswith(".md"):
             check_links(root, rel, errors)
+        elif rel.endswith(".rs"):
+            check_rust_invariants(root, rel, errors)
 
     claude_md = root / "CLAUDE.md"
     if claude_md.is_file() and claude_md.stat().st_size > 200:
@@ -99,17 +271,18 @@ def check_root(root: pathlib.Path, pr: list[str] | None = None) -> list[str]:
             f"CLAUDE.md: {claude_md.stat().st_size} B exceeds 200 B pointer limit"
         )
 
-    for name in RULE_FILES:
+    for name in ("AGENTS.md", "RELIABILITY.md"):
         p = root / name
         if not p.is_file():
             continue
         content = p.read_text(encoding="utf-8", errors="replace")
         for token in RETIRED_TOKENS:
-            if token in content:
+            if token in content and f"{name}: references retired token '{token}'" not in errors:
                 errors.append(f"{name}: references retired token '{token}'")
 
     check_skill_duplication(root, errors)
-    check_diff_comments(root, errors, pr)
+    check_agent_hooks(root, errors)
+    check_diff_rules(root, errors, pr)
     return errors
 
 

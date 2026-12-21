@@ -57,8 +57,8 @@ def contrast_ratio(a: str, b: str) -> float:
 
 def hsl(hex_str: str) -> tuple[float, float, float]:
     r, g, b = rgb(hex_str)
-    h, l, s = colorsys.rgb_to_hls(r, g, b)
-    return h * 360.0, s * 100.0, l * 100.0
+    h, lightness, s = colorsys.rgb_to_hls(r, g, b)
+    return h * 360.0, s * 100.0, lightness * 100.0
 
 
 def in_hue_band(h: float, lo: float, hi: float) -> bool:
@@ -119,13 +119,13 @@ def main(json_path: str) -> int:
         for slot, (role, lo, hi) in ROLES.items():
             val = theme[slot]
             c = contrast_ratio(val, bg)
-            h, s, l = hsl(val)
+            h, s, lightness = hsl(val)
             ok = in_hue_band(h, lo, hi) and s >= 25.0
             status = "OK" if ok and c >= 4.5 else "FAIL"
-            print(f"  {slot} ({role:7}) {val}  C={c:5.2f}:1  H={h:5.1f}  S={s:5.1f}  L={l:5.1f} [{status}]")
+            print(f"  {slot} ({role:7}) {val}  C={c:5.2f}:1  H={h:5.1f}  S={s:5.1f}  L={lightness:5.1f} [{status}]")
             if not ok:
                 failures.append(f"{name}.{slot} ({role}) outside hue/saturation band: {val} H={h:.1f} S={s:.1f}")
-            slots_meta[slot] = (val, c, h, s, l)
+            slots_meta[slot] = (val, c, h, s, lightness)
 
         for slot in ACCENT_SLOTS:
             val = theme[slot]

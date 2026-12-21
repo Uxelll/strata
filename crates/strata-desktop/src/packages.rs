@@ -1370,7 +1370,8 @@ fn is_installed_system_config(cfg: &AppConfig) -> bool {
     }
     let canon =
         fs::canonicalize(&cfg.flake_dir.value).unwrap_or_else(|_| cfg.flake_dir.value.clone());
-    canon == PathBuf::from("/persist/etc/nixos") || canon == PathBuf::from("/etc/nixos")
+    canon == std::path::Path::new("/persist/etc/nixos")
+        || canon == std::path::Path::new("/etc/nixos")
 }
 
 pub fn flatpak_install_scope(cfg: &AppConfig, desired: &JsonValue) -> Result<FlatpakScope, String> {

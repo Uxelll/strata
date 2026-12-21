@@ -6,46 +6,13 @@ use super::design_system::{
 };
 use super::StrataApp;
 use crate::contract::persistence_presets;
-use crate::json::JsonValue;
 use crate::state::{
     add_persist_path, get_persistence_status, remove_persist_path, set_persistence_preset,
     PersistKind, PersistScope,
 };
+use crate::telemetry::{read_builtin_persistence_ledger, read_mounted_paths};
 use gpui::{div, prelude::*, px, AnyElement, Context, Div, FontWeight, Window};
-use std::collections::HashSet;
-use std::fs;
 use std::path::PathBuf;
-
-fn unescape_proc_mount_path(raw: &str) -> String {
-    let unescaped = raw
-        .replace("\\040", " ")
-        .replace("\\011", "\t")
-        .replace("\\012", "\n")
-        .replace("\\134", "\\");
-    if unescaped.len() > 1 {
-        unescaped.trim_end_matches('/').to_string()
-    } else {
-        unescaped
-    }
-}
-
-fn read_mounted_paths() -> HashSet<String> {
-    fs::read_to_string("/proc/mounts")
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|line| line.split_whitespace().nth(1).map(unescape_proc_mount_path))
-        .collect()
-}
-
-fn read_builtin_ledger() -> Option<JsonValue> {
-    let ledger_path = std::env::var("STRATA_PERSISTENCE_JSON")
-        .ok()
-        .filter(|s| !s.trim().is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/etc/strata/persistence.json"));
-    let raw = fs::read_to_string(&ledger_path).ok()?;
-    JsonValue::parse(&raw).ok()
-}
 
 impl StrataApp {
     pub(super) fn refresh_persistence_state(&mut self, cx: &mut Context<Self>) {
@@ -53,7 +20,7 @@ impl StrataApp {
         let ps = get_persistence_status(&self.cfg, &doc);
         self.persist.preset = ps.preset;
         self.persist.mounted_paths = read_mounted_paths();
-        self.persist.builtin_ledger = read_builtin_ledger();
+        self.persist.builtin_ledger = read_builtin_persistence_ledger();
         cx.notify();
     }
 

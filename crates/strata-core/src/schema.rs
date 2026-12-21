@@ -432,19 +432,27 @@ pub fn validate_manifest(doc: &JsonValue) -> Result<(), Vec<String>> {
             _ => errors.push("storage.zramMaxGiB must be a positive integer".into()),
         }
     }
+    for (key, label) in [
+        ("tmpfsRootSize", "storage.tmpfsRootSize"),
+        ("tmpfsTmpSize", "storage.tmpfsTmpSize"),
+    ] {
+        if let Some(val) = doc.get_path(&["storage", key]) {
+            let valid = val.as_str().is_some_and(|s| {
+                if let Some(pct) = s.strip_suffix('%') {
+                    pct.parse::<u64>().is_ok_and(|n| (1..=100).contains(&n))
+                } else {
+                    let num = s.trim_end_matches(['k', 'K', 'm', 'M', 'g', 'G']);
+                    s.len() - num.len() <= 1 && num.parse::<u64>().is_ok_and(|n| n > 0)
+                }
+            });
+            if !valid {
+                errors.push(format!("{label} must be a positive tmpfs size (e.g. '25%' or '4G')"));
+            }
+        }
+    }
     check_bool(doc, &["storage", "smartd"], "storage.smartd", &mut errors);
-    check_bool(
-        doc,
-        &["storage", "tpm2Unlock"],
-        "storage.tpm2Unlock",
-        &mut errors,
-    );
-    check_bool(
-        doc,
-        &["storage", "btrfsAutoBalance"],
-        "storage.btrfsAutoBalance",
-        &mut errors,
-    );
+    check_bool(doc, &["storage", "tpm2Unlock"], "storage.tpm2Unlock", &mut errors);
+    check_bool(doc, &["storage", "btrfsAutoBalance"], "storage.btrfsAutoBalance", &mut errors);
     let enc_on = doc.bool_at(&["storage", "encryption"]).unwrap_or(false);
     if doc.bool_at(&["storage", "tpm2Unlock"]) == Some(true) && !enc_on {
         errors.push("storage.tpm2Unlock requires storage.encryption = true".into());
@@ -1615,5 +1623,61 @@ mod tests {
         );
         assert!(validate_manifest(&base(&stale_previous)).is_err());
         assert!(validate_manifest(&base(r#","tack":null"#)).is_err());
+    }
+
+    #[test]
+    fn property_manifest_contract_matrix_and_adversarial_rejection() {
+        for edition in editions() {
+            for profile in profiles() {
+                for palette in palettes() {
+                    let doc = JsonValue::parse(&format!(
+                        r#"{{"schemaVersion":2,"edition":"{edition}","profile":"{profile}","theme":{{"palette":"{palette}"}},"storage":{{"disk":"/dev/vda"}}}}"#
+                    ))
+                    .unwrap();
+                    assert_eq!(validate_manifest(&doc), Ok(()));
+                    let once = normalize_to_v2(&doc);
+                    let twice = normalize_to_v2(&once);
+                    assert_eq!(once, twice);
+                    assert_eq!(validate_manifest(&once), Ok(()));
+                }
+            }
+        }
+
+        for bad_user in reserved_usernames() {
+            assert!(
+                !is_valid_username(bad_user),
+                "reserved username must be rejected: {bad_user}"
+            );
+        }
+        for bad_pkg in [
+            "",
+            "-flag",
+            "--arg",
+            "foo bar",
+            "foo;id",
+            "foo/bar",
+            "../etc",
+            "a..b",
+            "pkg$(whoami)",
+        ] {
+            assert!(
+                !is_valid_pkg_attr(bad_pkg),
+                "adversarial package attr must be rejected: {bad_pkg}"
+            );
+        }
+        for bad_manifest in [
+            r#"{"schemaVersion":99,"storage":{"disk":"/dev/vda"}}"#,
+            r#"{"schemaVersion":2,"profile":"nonexistent","storage":{"disk":"/dev/vda"}}"#,
+            r#"{"schemaVersion":2,"theme":{"palette":"unknown-theme"},"storage":{"disk":"/dev/vda"}}"#,
+            r#"{"schemaVersion":2,"extraPackages":["--evil"],"storage":{"disk":"/dev/vda"}}"#,
+            r#"{"schemaVersion":2,"storage":{"disk":"/dev/vda","tmpfsRootSize":"not-a-size"}}"#,
+            r#"{"schemaVersion":2,"storage":{"disk":"/dev/vda"},"persistence":{"directories":["/etc/../shadow"]}}"#,
+        ] {
+            let doc = JsonValue::parse(bad_manifest).unwrap();
+            assert!(
+                validate_manifest(&doc).is_err(),
+                "adversarial manifest unexpectedly accepted: {bad_manifest}"
+            );
+        }
     }
 }

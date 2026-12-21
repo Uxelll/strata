@@ -7,3 +7,6 @@ license = "MIT"
 
 [dependencies]
 strata-core = { path = "../strata-core" }
+
+[lints]
+workspace = true

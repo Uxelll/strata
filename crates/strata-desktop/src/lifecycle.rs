@@ -24,6 +24,17 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub use crate::ProgressEvent;
 
+pub fn initiate_reboot(dry_run: bool) -> Result<String, String> {
+    if dry_run {
+        return Ok("[Simulation Mode] Would execute `systemctl reboot`.".into());
+    }
+    Command::new("systemctl")
+        .arg("reboot")
+        .spawn()
+        .map(|_| "Initiating system reboot...".to_string())
+        .map_err(|e| format!("Failed to initiate reboot via `systemctl reboot`: {e}"))
+}
+
 fn is_canonical_flake_dir(path: &Path) -> bool {
     path == Path::new("/persist/etc/nixos") || path == Path::new("/etc/nixos")
 }
@@ -2740,7 +2751,7 @@ exit 2
             fixture_lock("111111111111", "222222222222"),
         )
         .unwrap();
-        fs::set_permissions(&dir.join("flake.lock"), fs::Permissions::from_mode(0o444)).unwrap();
+        fs::set_permissions(dir.join("flake.lock"), fs::Permissions::from_mode(0o444)).unwrap();
         cfg.flake_dir.value = dir.clone();
         cfg.manifest_path.value = dir.join("manifest.json");
         cfg.manifest_path.origin = Origin::Env;

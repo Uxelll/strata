@@ -133,6 +133,21 @@ fn warn_border(t: &DesignTokens) -> Hsla {
 }
 
 #[derive(Clone, Copy)]
+struct LayerSpec {
+    backdrop_id: &'static str,
+    layer_id: &'static str,
+    dismiss: LayerDismiss,
+}
+
+struct CartModel {
+    count: usize,
+    icon_name: &'static str,
+    sub: String,
+    review_label: Option<&'static str>,
+    done_stat: Option<(&'static str, &'static str)>,
+}
+
+#[derive(Clone, Copy)]
 enum LayerDismiss {
     Tasks,
     Cart,
@@ -526,41 +541,6 @@ pub(super) fn record_completion(
     cx.notify();
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::ui::state::NAV_ITEMS;
-
-    #[test]
-    fn task_catalog_covers_every_workspace_page() {
-        let pages: Vec<_> = NAV_ITEMS.iter().filter(|item| item.id != "overview").collect();
-        assert_eq!(TASKS.len(), pages.len());
-        for item in pages {
-            assert!(
-                TASKS.iter().any(|task| task.id == item.id),
-                "missing task for {}",
-                item.id
-            );
-        }
-        for id in COMPLETION_UP_NEXT {
-            assert!(task_spec(id).is_some(), "missing task {id}");
-        }
-        for group in TASK_GROUPS {
-            assert!(TASKS.iter().any(|task| task.group == *group));
-        }
-    }
-
-    #[test]
-    fn cart_source_and_key_labels_are_stable() {
-        assert_eq!(diff_source_label("theme.palette"), "Appearance");
-        assert_eq!(diff_source_label("extraPackages"), "Apps");
-        assert_eq!(diff_source_label("features.flatpak"), "Sources");
-        assert_eq!(diff_source_label("persistence.preset"), "Persistence");
-        assert_eq!(humanize_change_key("theme.palette"), "Design palette");
-
-    }
-}
-
 impl StrataApp {
     pub(super) fn pending_diff_changes(&self) -> Vec<DiffChange> {
         if let Some(snap) = &self.cached_shell {
@@ -939,40 +919,40 @@ impl StrataApp {
             .into_any_element()
     }
 
-    fn cart_model(&self, completed: bool) -> (usize, &'static str, String, Option<&'static str>, Option<(&'static str, &'static str)>) {
+    fn cart_model(&self, completed: bool) -> CartModel {
         let t = self.tokens;
         let _ = t;
         if completed {
-            return (
-                0,
-                "check-circle",
-                "No staged changes · All changes applied · Session saved".into(),
-                None,
-                Some(("All applied", "ok")),
-            );
+            return CartModel {
+                count: 0,
+                icon_name: "check-circle",
+                sub: "No staged changes · All changes applied · Session saved".into(),
+                review_label: None,
+                done_stat: Some(("All applied", "ok")),
+            };
         }
         let (status, diff_res) = self.overview_status();
         let snapshot_count = status.snapshot_count;
         match diff_res {
             Ok(diff) => match diff.pending_state {
-                PendingState::Synced => (
-                    0,
-                    "check-circle",
-                    "No staged changes · System matches manifest.json".into(),
-                    None,
-                    Some(("All applied", "ok")),
-                ),
-                PendingState::NoBaseline => (
-                    0,
-                    "archive",
-                    if status.manifest_exists {
+                PendingState::Synced => CartModel {
+                    count: 0,
+                    icon_name: "check-circle",
+                    sub: "No staged changes · System matches manifest.json".into(),
+                    review_label: None,
+                    done_stat: Some(("All applied", "ok")),
+                },
+                PendingState::NoBaseline => CartModel {
+                    count: 0,
+                    icon_name: "archive",
+                    sub: if status.manifest_exists {
                         "No staged changes yet · First build ready".into()
                     } else {
                         "No staged changes yet · Create a manifest to begin".into()
                     },
-                    Some("Review changes"),
-                    None,
-                ),
+                    review_label: Some("Review changes"),
+                    done_stat: None,
+                },
                 PendingState::RebootRequired => {
                     let n = diff.changes.len();
                     let sub = if n > 0 {
@@ -984,13 +964,13 @@ impl StrataApp {
                     } else {
                         "Changes are built for next boot · Restart to finish".into()
                     };
-                    (
-                        n,
-                        "archive",
+                    CartModel {
+                        count: n,
+                        icon_name: "archive",
                         sub,
-                        Some("Review changes"),
-                        None,
-                    )
+                        review_label: Some("Review changes"),
+                        done_stat: None,
+                    }
                 }
                 PendingState::RebuildNeeded => {
                     let n = diff.changes.len();
@@ -1008,21 +988,33 @@ impl StrataApp {
                     if snapshot_count == 0 {
                         sub.push_str(" · 1 recommendation");
                     }
-                    (n, "archive", sub, Some("Review changes"), None)
+                    CartModel {
+                        count: n,
+                        icon_name: "archive",
+                        sub,
+                        review_label: Some("Review changes"),
+                        done_stat: None,
+                    }
                 }
             },
-            Err(_) => (
-                0,
-                "alert",
-                "Baseline unavailable · Open Updates to compare and rebuild".into(),
-                Some("Review changes"),
-                None,
-            ),
+            Err(_) => CartModel {
+                count: 0,
+                icon_name: "alert",
+                sub: "Baseline unavailable · Open Updates to compare and rebuild".into(),
+                review_label: Some("Review changes"),
+                done_stat: None,
+            },
         }
     }
 
     fn render_cart_dock(&self, completed: bool, t: &DesignTokens, cx: &mut Context<Self>) -> AnyElement {
-        let (count, icon_name, sub, review_label, done_stat) = self.cart_model(completed);
+        let CartModel {
+            count,
+            icon_name,
+            sub,
+            review_label,
+            done_stat,
+        } = self.cart_model(completed);
         let (icon_fg, icon_bg, icon_border) = if done_stat.is_some() {
             (t.success, t.success_soft, ok_border(t))
         } else if icon_name == "alert" {
@@ -1670,10 +1662,7 @@ impl StrataApp {
 
     fn render_layer_shell(
         &self,
-        backdrop_id: &'static str,
-        layer_id: &'static str,
-        dismiss: LayerDismiss,
-        fixed_height: bool,
+        spec: LayerSpec,
         header: gpui::Div,
         body: AnyElement,
         cx: &mut Context<Self>,
@@ -1681,14 +1670,13 @@ impl StrataApp {
         let t = self.tokens;
         let backdrop_alpha = if t.is_light { 0.35 } else { 0.62 };
         div()
-            .id(backdrop_id)
+            .id(spec.backdrop_id)
             .absolute()
             .inset_0()
             .flex()
             .items_center()
             .justify_center()
             .p(px(24.0))
-            .when(fixed_height, |d| d.items_start().pt(px(30.0)))
             .bg(hsla(0.0, 0.0, 0.0, backdrop_alpha))
             .on_mouse_down(
                 MouseButton::Left,
@@ -1696,7 +1684,7 @@ impl StrataApp {
                     if this.active_modal.is_some() {
                         return;
                     }
-                    match dismiss {
+                    match spec.dismiss {
                         LayerDismiss::Tasks => {
                             this.tasks_open = false;
                             this.task_query.update(cx, |input, cx| input.clear(cx));
@@ -1711,7 +1699,7 @@ impl StrataApp {
             )
             .child(
                 div()
-                    .id(layer_id)
+                    .id(spec.layer_id)
                     .w(px(920.0))
                     .max_w(gpui::relative(1.0))
                     .max_h(gpui::relative(1.0))
@@ -1882,10 +1870,11 @@ impl StrataApp {
             });
 
         self.render_layer_shell(
-            "tasks-backdrop",
-            "tasks-layer",
-            LayerDismiss::Tasks,
-            false,
+            LayerSpec {
+                backdrop_id: "tasks-backdrop",
+                layer_id: "tasks-layer",
+                dismiss: LayerDismiss::Tasks,
+            },
             header,
             body.into_any_element(),
             cx,
@@ -2332,10 +2321,11 @@ impl StrataApp {
             .child(footer);
 
         self.render_layer_shell(
-            "cart-backdrop",
-            "cart-layer",
-            LayerDismiss::Cart,
-            false,
+            LayerSpec {
+                backdrop_id: "cart-backdrop",
+                layer_id: "cart-layer",
+                dismiss: LayerDismiss::Cart,
+            },
             header,
             body.into_any_element(),
             cx,
@@ -2429,5 +2419,39 @@ impl StrataApp {
             .overflow_y_scroll()
             .child(div().w_full().flex().justify_center().child(body))
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::state::NAV_ITEMS;
+
+    #[test]
+    fn task_catalog_covers_every_workspace_page() {
+        let pages: Vec<_> = NAV_ITEMS.iter().filter(|item| item.id != "overview").collect();
+        assert_eq!(TASKS.len(), pages.len());
+        for item in pages {
+            assert!(
+                TASKS.iter().any(|task| task.id == item.id),
+                "missing task for {}",
+                item.id
+            );
+        }
+        for id in COMPLETION_UP_NEXT {
+            assert!(task_spec(id).is_some(), "missing task {id}");
+        }
+        for group in TASK_GROUPS {
+            assert!(TASKS.iter().any(|task| task.group == *group));
+        }
+    }
+
+    #[test]
+    fn cart_source_and_key_labels_are_stable() {
+        assert_eq!(diff_source_label("theme.palette"), "Appearance");
+        assert_eq!(diff_source_label("extraPackages"), "Apps");
+        assert_eq!(diff_source_label("features.flatpak"), "Sources");
+        assert_eq!(diff_source_label("persistence.preset"), "Persistence");
+        assert_eq!(humanize_change_key("theme.palette"), "Design palette");
     }
 }

@@ -31,6 +31,10 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+pub fn read_proc_mounts() -> String {
+    fs::read_to_string("/proc/mounts").unwrap_or_default()
+}
+
 fn require_uefi(uefi_booted: bool) -> Result<(), String> {
     if uefi_booted {
         Ok(())
@@ -94,7 +98,7 @@ pub struct InstallerWizardState {
 
 impl InstallerWizardState {
     pub fn new_detected(_cfg: &AppConfig) -> Self {
-        let mounts_content = fs::read_to_string("/proc/mounts").unwrap_or_default();
+        let mounts_content = read_proc_mounts();
         let disks = discover_candidate_disks(&mounts_content);
         let has_battery = detect_battery();
         let (gpus, prime) = detect_live_gpu_topology();

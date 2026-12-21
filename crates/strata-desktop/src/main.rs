@@ -3,6 +3,8 @@
 //! Unprivileged GPU-accelerated GUI entry point. Scoped root operations remain
 //! strictly isolated in the standalone zero-GUI `strata-priv-helper` binary.
 
+#![forbid(unsafe_code)]
+
 use std::env;
 use strata_desktop::config::{AppConfig, ConfigOverrides};
 use strata_desktop::doctor::run_diagnostics;

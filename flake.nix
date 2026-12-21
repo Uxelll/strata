@@ -367,7 +367,7 @@
         in
         {
           validation = pkgs.mkShell {
-            packages = with pkgs; [ cargo rustc clippy git shellcheck jq python3 just ];
+            packages = with pkgs; [ cargo rustc clippy git shellcheck jq python3 just deadnix ruff ];
             inherit ((strataPackagesFor system).strata-priv-helper)
               STRATA_CONTRACT_JSON STRATA_MANIFEST_EXAMPLE_JSON STRATA_MANIFEST_ORIGIN_JSON;
           };
@@ -400,6 +400,8 @@
               libglvnd
               openssl
               shellcheck
+              deadnix
+              ruff
               jq
               mkpasswd
               hyperfine

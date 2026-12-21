@@ -6,7 +6,6 @@
 //! `state`, `design_system`, `text_input`, and workspace `page_*` views.
 
 mod actions;
-mod appstream;
 mod assets;
 mod build_log;
 mod design_system;

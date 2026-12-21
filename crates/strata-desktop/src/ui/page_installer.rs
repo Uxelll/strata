@@ -1,16 +1,16 @@
 //! Guided 6-Step Graphical System Installer (`installer`).
 
 use super::design_system::{
-    btn, btn_click, card, checkbox_row, choice_card, icon, icon_btn_icon, notice, progress_bar, row,
-    row_icon, row_text, rows_card, section_title, segment, segmented_bar, status_badge,
-    status_card, status_text, switch, theme_preview, BadgeTone, BtnVariant,
+    btn, btn_click, card, checkbox_row, choice_card, hstack, icon, icon_btn_icon, notice,
+    progress_bar, row, row_icon, row_text, rows_card, section_title, segment, segmented_bar,
+    status_badge, status_card, status_text, switch, theme_preview, vstack, BadgeTone, BtnVariant,
 };
 use super::state::{ConfirmAction, PathTarget};
 use super::StrataApp;
 use crate::contract::{dns_modes, palettes, profiles};
 use crate::installer::{
-    capture_disk_identity, format_bytes_human, is_network_install_media, stage_dry_run_install,
-    verify_unchanged_disk, InstallerWizardState, PreflightReport,
+    capture_disk_identity, format_bytes_human, is_network_install_media, read_proc_mounts,
+    stage_dry_run_install, verify_unchanged_disk, InstallerWizardState, PreflightReport,
 };
 use crate::state::profile_detail_for;
 use crate::theme::get_theme;
@@ -93,7 +93,7 @@ impl StrataApp {
                 self.installer.profile = "laptop".into();
             }
         }
-        self.installer.mounts_cache = std::fs::read_to_string("/proc/mounts").unwrap_or_default();
+        self.installer.mounts_cache = read_proc_mounts();
         self.installer.preflight = Some(pf.clone());
         cx.notify();
     }
@@ -1433,8 +1433,7 @@ impl StrataApp {
                 .into_any_element(),
             btn("in-s4-next", "Review installation", BtnVariant::Suggested, false, &t)
                 .on_click(cx.listener(|this, _, _, cx| {
-                    this.installer.mounts_cache =
-                        std::fs::read_to_string("/proc/mounts").unwrap_or_default();
+                    this.installer.mounts_cache = read_proc_mounts();
                     this.installer.current_step = 4;
                     cx.notify();
                 }))
@@ -1564,7 +1563,7 @@ impl StrataApp {
         let save_button = btn("in-exp", "Save setup…", BtnVariant::Regular, false, &t)
             .on_click(cx.listener(|this, _, _, cx| {
                 let wiz = this.read_installer_wizard_state(cx);
-                let mounts = std::fs::read_to_string("/proc/mounts").unwrap_or_default();
+                let mounts = read_proc_mounts();
                 if let Err(errs) = wiz.validate(&mounts, false) {
                     this.set_status(false, errs.join("\n"), cx);
                     return;
@@ -1587,8 +1586,7 @@ impl StrataApp {
                     None,
                     false,
                     move || {
-                        let mounts =
-                            std::fs::read_to_string("/proc/mounts").unwrap_or_default();
+                        let mounts = read_proc_mounts();
                         if let Err(errs) = wiz.validate(&mounts, false) {
                             return Err(errs.join("\n"));
                         }
@@ -1612,7 +1610,7 @@ impl StrataApp {
             &t,
             cx.listener(|this, _, _, cx| {
                 let wiz = this.read_installer_wizard_state(cx);
-                let mounts = std::fs::read_to_string("/proc/mounts").unwrap_or_default();
+                let mounts = read_proc_mounts();
                 if let Err(errs) = wiz.validate(&mounts, !this.cfg.dry_run.value) {
                     this.set_status(false, errs.join("\n"), cx);
                     return;
@@ -1766,13 +1764,7 @@ impl StrataApp {
             ("Target verification and finalization", 96, 100),
         ];
 
-        let mut root_col = div()
-            .w_full()
-            .min_w(px(0.0))
-            .flex_shrink_0()
-            .flex()
-            .flex_col()
-            .gap(px(16.0));
+        let mut root_col = vstack(16.0);
 
         if self.installer.job_simulation && (succeeded || failed) {
             root_col = root_col.child(status_card(
@@ -1953,15 +1945,9 @@ impl StrataApp {
                     .flex_col()
                     .gap(px(8.0))
                     .child(
-                        div()
-                            .w_full()
-                            .min_w(px(0.0))
-                            .flex()
-                            .flex_row()
+                        hstack(8.0)
                             .flex_wrap()
-                            .items_center()
                             .justify_between()
-                            .gap(px(8.0))
                             .child(
                                 div()
                                     .text_size(px(14.0))

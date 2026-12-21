@@ -23,7 +23,7 @@ class Recovery(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         pins.LIVE = Path(self.tmp.name)
         pins.BACKUP = pins.LIVE / "previous.bak"
-        for name, text in zip(pins.FILES, self.base):
+        for name, text in zip(pins.FILES, self.base, strict=True):
             (pins.LIVE / name).write_text(text)
         self.addCleanup(self.restore_paths)
 
@@ -284,7 +284,7 @@ class Recovery(unittest.TestCase):
         rev = pins.validated_pins(old)["fd"]["rev"]
         new = [text.replace(rev, "a" * 40) for text in old]
         pins.BACKUP.write_text(json.dumps([old, new]))
-        for name, text in zip(pins.FILES, [new[0], old[1]]):
+        for name, text in zip(pins.FILES, [new[0], old[1]], strict=True):
             (pins.LIVE / name).write_text(text)
         with self.assertRaises(ValueError):
             pins.validated_pins(pins.read(pins.LIVE))
@@ -327,9 +327,9 @@ class Recovery(unittest.TestCase):
         exchange = pins.exchange
         for name in pins.FILES:
             with self.subTest(name=name):
-                def interrupt(path, staged):
+                def interrupt(path, staged, target=name):
                     exchange(path, staged)
-                    if path.name == name:
+                    if path.name == target:
                         os._exit(42)
 
                 pid = os.fork()

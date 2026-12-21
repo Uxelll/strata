@@ -122,8 +122,10 @@ static THEMES: OnceLock<Vec<ThemeMeta>> = OnceLock::new();
 pub fn theme_catalogue() -> &'static [ThemeMeta] {
     THEMES
         .get_or_init(|| {
-            serde_json::from_str::<Vec<ThemeMeta>>(THEMES_JSON)
-                .expect("embedded STRATA_THEMES_JSON must deserialize into Vec<ThemeMeta>")
+            serde_json::from_str::<Vec<ThemeMeta>>(THEMES_JSON).unwrap_or_else(|e| {
+                eprintln!("fatal: embedded STRATA_THEMES_JSON is invalid: {e}");
+                std::process::exit(1);
+            })
         })
         .as_slice()
 }

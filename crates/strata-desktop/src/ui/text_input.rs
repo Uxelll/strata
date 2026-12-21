@@ -437,10 +437,13 @@ impl TextInput {
             }
             let lh = self.multi_line_height.max(px(1.0));
             let row_ix = ((position.y - bounds.top()) / lh).floor().max(0.0) as usize;
-            let row = self
+            let Some(row) = self
                 .multi_rows
                 .get(row_ix)
-                .unwrap_or_else(|| self.multi_rows.last().unwrap());
+                .or_else(|| self.multi_rows.last())
+            else {
+                return self.content.len();
+            };
             let rel_byte = row
                 .shaped
                 .closest_index_for_x((position.x - bounds.left()).max(px(0.0)));

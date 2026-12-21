@@ -223,6 +223,26 @@ pub fn segment(
         .child(label.into())
 }
 
+pub fn vstack(gap: f32) -> Div {
+    div()
+        .w_full()
+        .min_w_0()
+        .flex_shrink_0()
+        .flex()
+        .flex_col()
+        .gap(px(gap))
+}
+
+pub fn hstack(gap: f32) -> Div {
+    div()
+        .w_full()
+        .min_w_0()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(gap))
+}
+
 /// Boxed preference-group surface used for lists and grouped rows.
 pub fn card(t: &DesignTokens) -> Div {
     div()

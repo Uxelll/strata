@@ -107,3 +107,58 @@ if python3 "$root/scripts/check-docs.py" "$docfix" --pr "$base" "$head" >output 
   exit 1
 fi
 grep -q 'main.rs: added non-URL comment' output
+
+printf 'fn main() {}\n/// Verified doc comment\n' > "$docfix/main.rs"
+python3 "$root/scripts/check-docs.py" "$docfix"
+printf 'fn main() { let _ = "https://ok"; } // trailing hack\n' > "$docfix/main.rs"
+if python3 "$root/scripts/check-docs.py" "$docfix" >output 2>&1; then
+  echo "check-docs.py missed trailing non-URL comment" >&2
+  exit 1
+fi
+grep -q 'main.rs: added non-URL comment' output
+
+printf '#[allow(clippy::all)]\nfn main() {}\n' > "$docfix/main.rs"
+if python3 "$root/scripts/check-docs.py" "$docfix" >output 2>&1; then
+  echo "check-docs.py missed Rust lint escape hatch" >&2
+  exit 1
+fi
+grep -q 'added lint/test escape hatch' output
+printf 'fn main() {}\n' > "$docfix/main.rs"
+
+printf '%s\n' '-----BEGIN OPENSSH PRIVATE KEY-----' > "$docfix/leaked.txt"
+git -C "$docfix" add leaked.txt
+if python3 "$root/scripts/check-docs.py" "$docfix" >output 2>&1; then
+  echo "check-docs.py missed secret content" >&2
+  exit 1
+fi
+grep -q 'contains forbidden private key header' output
+git -C "$docfix" rm -q --cached leaked.txt
+rm -f "$docfix/leaked.txt"
+
+mkdir -p "$docfix/crates/strata-desktop/src/ui"
+printf 'pub fn f() { let _ = std::process::Command::new("sh"); }\n' > "$docfix/crates/strata-desktop/src/ui/bad.rs"
+git -C "$docfix" add crates/strata-desktop/src/ui/bad.rs
+if python3 "$root/scripts/check-docs.py" "$docfix" >output 2>&1; then
+  echo "check-docs.py missed subprocess call in UI layer" >&2
+  exit 1
+fi
+grep -q 'direct subprocess call in UI layer' output
+
+printf 'pub fn f() { let _ = div().child(1); }\n' > "$docfix/crates/strata-desktop/src/ui/bad.rs"
+if python3 "$root/scripts/check-docs.py" "$docfix" >output 2>&1; then
+  echo "check-docs.py missed bare div().child(...) wrapper in UI layer" >&2
+  exit 1
+fi
+grep -q 'bare block div().child' output
+
+printf 'pub fn ok() {}\n#[cfg(test)]\nmod tests {\n  fn t() { let _ = std::process::Command::new("sh"); }\n}\n' > "$docfix/crates/strata-desktop/src/ui/bad.rs"
+python3 "$root/scripts/check-docs.py" "$docfix"
+
+python3 -c 'print("\n".join(f"fn f{i}() {{}}" for i in range(660)))' > "$docfix/crates/strata-desktop/src/ui/bad.rs"
+if python3 "$root/scripts/check-docs.py" "$docfix" >output 2>&1; then
+  echo "check-docs.py missed production line ratchet violation" >&2
+  exit 1
+fi
+grep -q 'ratchet budget' output
+git -C "$docfix" rm -qf --cached crates/strata-desktop/src/ui/bad.rs
+rm -rf "$docfix/crates"

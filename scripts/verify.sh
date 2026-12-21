@@ -36,6 +36,8 @@ verify() {
         --config "source.vendored-sources.directory=\"$vendor\"" \
         -p strata-core -p strata-priv-helper --all-targets --locked --offline -- -D warnings
       python3 -c 'import ast, pathlib; [ast.parse(p.read_text(), str(p)) for root in ("tests", "scripts", "nix") for p in pathlib.Path(root).glob("*.py")]'
+      ruff check --select E,F,W,B --ignore E501 scripts tests nix
+      deadnix --fail flake.nix modules checks nix tests
       local doc_args=()
       if [[ -n ${STRATA_PR_BASE:-} || -n ${STRATA_PR_HEAD:-} ]]; then
         doc_args=(--pr "${STRATA_PR_BASE:?}" "${STRATA_PR_HEAD:?}")

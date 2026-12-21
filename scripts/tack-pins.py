@@ -349,7 +349,7 @@ def build(pair, targets):
     with tempfile.TemporaryDirectory() as tmp:
         stage = Path(tmp) / ".tack"
         stage.mkdir()
-        for name, content in zip(FILES, pair):
+        for name, content in zip(FILES, pair, strict=True):
             (stage / name).write_text(content)
         expr = """
           let

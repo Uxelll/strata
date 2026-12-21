@@ -81,7 +81,7 @@ pub(super) struct StoreApp {
 
 impl StoreApp {
     pub fn from_hit(hit: PackageSearchHit) -> Self {
-        let data = super::appstream::lookup(&hit.attr).unwrap_or_default();
+        let data = crate::appstream::lookup(&hit.attr).unwrap_or_default();
         let pick = std::iter::once(&*FEATURED)
             .chain(PICKS.iter())
             .find(|app| app.attr == hit.attr);
@@ -100,12 +100,16 @@ impl StoreApp {
         } else {
             data.description
         };
+        let icon = data
+            .icon_png
+            .map(|bytes| Arc::new(Image::from_bytes(ImageFormat::Png, bytes)))
+            .or_else(|| pick.map(|app| app.icon.clone()));
         Self {
             hit,
             name,
             summary,
             description,
-            icon: data.icon.or_else(|| pick.map(|app| app.icon.clone())),
+            icon,
             screenshots: pick.map(|app| app.screenshots.to_vec()).unwrap_or_default(),
             links: data.screenshots,
             loading: false,
@@ -215,7 +219,8 @@ impl StrataApp {
                 move || {
                     links
                         .iter()
-                        .filter_map(|url| super::appstream::download(url))
+                        .filter_map(|url| crate::appstream::download_png(url))
+                        .map(|bytes| Arc::new(Image::from_bytes(ImageFormat::Png, bytes)))
                         .collect::<Vec<_>>()
                 },
                 move |this, images, cx| {

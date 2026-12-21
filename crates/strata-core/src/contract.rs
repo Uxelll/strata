@@ -89,8 +89,10 @@ static CONTRACT: OnceLock<Contract> = OnceLock::new();
 
 pub fn contract() -> &'static Contract {
     CONTRACT.get_or_init(|| {
-        let raw: RawContract<'static> = serde_json::from_str(CONTRACT_JSON)
-            .expect("embedded STRATA_CONTRACT_JSON must match StrataOS schema contract");
+        let raw: RawContract<'static> = serde_json::from_str(CONTRACT_JSON).unwrap_or_else(|e| {
+            eprintln!("fatal: embedded STRATA_CONTRACT_JSON is invalid: {e}");
+            std::process::exit(1);
+        });
         Contract {
             schema_version: raw.schema_version,
             editions: raw.editions,
