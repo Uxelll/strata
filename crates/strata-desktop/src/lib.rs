@@ -16,6 +16,7 @@ pub mod doctor;
 pub mod lifecycle;
 pub mod packages;
 pub mod snapshot;
+pub mod tack;
 pub mod telemetry;
 pub mod theme;
 pub mod ui;

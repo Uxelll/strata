@@ -1,5 +1,6 @@
 """Review and build upstream package pins before replacing the local pair."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import ctypes
 import fcntl
@@ -81,31 +82,88 @@ def describe(name, pin):
             f" submodules={pin.get('submodules', '-')} lastModified={pin.get('lastModified', '-')}")
 
 
+def parse_release_tag(name, ref):
+    escaped = re.escape(name)
+    match = re.fullmatch(
+        rf"refs/tags/(v?|{escaped}-v?|release-v?)([0-9]+(?:\.[0-9]+){{1,3}})",
+        ref,
+    )
+    if not match:
+        return None
+    prefix, version = match.groups()
+    return prefix, prefix + version, tuple(map(int, version.split(".")))
+
+
 def release_info(name, pinned):
     result = subprocess.run(
         ["git", "ls-remote", "--tags", SOURCES[name]["url"]],
         env=dict(os.environ, GIT_TERMINAL_PROMPT="0"),
         capture_output=True, text=True, timeout=30, check=True,
     )
-    refs = {ref: rev for rev, ref in (line.split("\t") for line in result.stdout.splitlines())}
+    refs = {ref: rev for rev, ref in (line.split("\t") for line in result.stdout.splitlines() if "\t" in line)}
     releases = {}
     for ref, rev in refs.items():
-        match = re.fullmatch(r"refs/tags/(v?)([0-9]+(?:\.[0-9]+){1,3})", ref)
-        if match:
-            prefix, version = match.groups()
+        parsed = parse_release_tag(name, ref)
+        if parsed:
+            prefix, label, version_tuple = parsed
             commit = refs.get(ref + "^{}", rev)
             if not re.fullmatch("[0-9a-f]{40}", commit):
                 raise ValueError(f"{name}: invalid tag revision")
-            releases[prefix + version] = (tuple(map(int, version.split("."))), commit)
-    current = [tag for tag, (_, rev) in releases.items() if rev == pinned]
+            releases[label] = (prefix, version_tuple, commit)
+    current = [tag for tag, (_, _, rev) in releases.items() if rev == pinned]
     if not current:
-        return {"message": "no numeric release tag for the pinned revision"}
-    tag = max(current, key=lambda t: releases[t][0])
-    matching = [t for t in releases if t.startswith("v") == tag.startswith("v")]
-    latest = max(matching, key=lambda t: releases[t][0])
-    if releases[latest][0] > releases[tag][0]:
-        return {"message": f"{tag} → {latest}", "rev": releases[latest][1]}
-    return {"message": f"{tag} (no newer matching tag)"}
+        if releases:
+            latest_any = max(releases, key=lambda t: releases[t][1])
+            return {
+                "state": "untagged",
+                "latest_tag": latest_any,
+                "message": f"no numeric release tag for the pinned revision (latest {latest_any})",
+            }
+        return {
+            "state": "untagged",
+            "message": "no numeric release tag for the pinned revision",
+        }
+    tag = max(current, key=lambda t: releases[t][1])
+    tag_prefix = releases[tag][0]
+    matching = [t for t in releases if releases[t][0] == tag_prefix]
+    latest = max(matching, key=lambda t: releases[t][1])
+    if releases[latest][1] > releases[tag][1]:
+        return {
+            "state": "update",
+            "current_tag": tag,
+            "latest_tag": latest,
+            "message": f"{tag} → {latest}",
+            "rev": releases[latest][2],
+        }
+    return {
+        "state": "current",
+        "current_tag": tag,
+        "latest_tag": latest,
+        "message": f"{tag} (no newer matching tag)",
+    }
+
+
+def format_subprocess_error(error):
+    if isinstance(error, subprocess.CalledProcessError):
+        lines = [line.strip() for line in (error.stderr or "").splitlines() if line.strip()]
+        if lines:
+            return lines[-1][:160]
+    return str(error)
+
+
+def check_batch(targets):
+    def one(item):
+        name, current_rev = item
+        try:
+            return name, release_info(name, current_rev)
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            return name, {"state": "error", "message": f"Check failed: {format_subprocess_error(error)}"}
+
+    if not targets:
+        return {}
+    workers = min(8, len(targets))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        return dict(pool.map(one, targets.items()))
 
 
 def release_status(name, pin):
@@ -148,10 +206,28 @@ def read_snapshot(directory):
     return pair
 
 
-def inspect_pins(directory, check, current=None, prepare=None):
+def inspect_pins(directory, check, current=None, prepare=None, check_batch_snapshot=None, targets_json=None):
     pair = read_snapshot(directory)
     pins = validated_pins(pair)
     snapshot = hashlib.sha256(json.dumps(pair).encode()).hexdigest()
+    if check_batch_snapshot is not None:
+        if check_batch_snapshot != snapshot:
+            raise ValueError("Reload the pin list")
+        try:
+            raw_targets = json.loads(targets_json or "{}")
+        except json.JSONDecodeError as error:
+            raise ValueError(f"Invalid batch targets: {error}") from error
+        if not isinstance(raw_targets, dict) or not raw_targets:
+            raise ValueError("Batch targets must be a non-empty JSON object")
+        validated_targets = {}
+        for name, rev in raw_targets.items():
+            if name not in pins or not isinstance(rev, str) or not re.fullmatch("[0-9a-f]{40}", rev):
+                raise ValueError(f"Invalid batch target '{name}'")
+            validated_targets[name] = rev
+        results = check_batch(validated_targets)
+        if read_snapshot(directory) != pair:
+            raise ValueError("Pins changed during check")
+        return {"results": results}
     if not check:
         return {"snapshot": snapshot, "pins": [
             {"name": name, "version": version_for(name, pin), "url": pin["url"],
@@ -383,10 +459,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     actions = parser.add_subparsers(dest="action", required=True)
     actions.add_parser("recover")
-    actions.add_parser("look").add_argument("names", nargs="+", metavar="PIN")
+    list_cmd = actions.add_parser("list", help="List validated catalog pins")
+    list_cmd.add_argument("--json", action="store_true", dest="as_json")
+    look = actions.add_parser("look")
+    look.add_argument("names", nargs="*", metavar="PIN")
+    look.add_argument("--all", action="store_true", help="Check every reviewed pin in parallel")
+    look.add_argument("--json", action="store_true", dest="as_json")
     inspect = actions.add_parser("inspect", help="Read validated pins for Control Center")
     inspect.add_argument("directory", type=Path)
     inspect.add_argument("--check", nargs=2, metavar=("PIN", "SNAPSHOT"))
+    inspect.add_argument("--check-batch", metavar="SNAPSHOT")
+    inspect.add_argument("--targets", metavar="JSON")
     inspect.add_argument("--current")
     inspect.add_argument("--prepare")
     for action in ("preview", "test", "apply"):
@@ -398,18 +481,53 @@ def main():
         else:
             command.add_argument("--all", action="store_true", help="Include unchanged packages")
     args = parser.parse_args()
-    if args.action == "inspect":
-        if (args.current is not None and not args.check) or (args.prepare is not None and not args.current):
-            parser.error("--prepare needs --current and --check")
-        print(json.dumps(inspect_pins(args.directory, args.check, args.current, args.prepare)))
-        return
-    if args.action == "look":
-        if not set(args.names) <= SOURCES.keys():
-            parser.error("Unknown pin name")
+    if args.action == "list":
         with locked():
             current = validated_pins(read(LIVE))
-        for name in dict.fromkeys(args.names):
-            print(f"{name}: {release_status(name, current[name])}")
+        entries = [
+            {"name": name, "version": version_for(name, pin), "url": pin["url"], "rev": pin["rev"]}
+            for name, pin in sorted(current.items())
+        ]
+        if args.as_json:
+            print(json.dumps(entries, indent=2))
+        else:
+            for item in entries:
+                print(f"{item['name']}\t{item['version']}\t{item['rev'][:10]}\t{item['url']}")
+        return
+    if args.action == "inspect":
+        if args.check_batch is not None:
+            if args.check or args.current is not None or args.prepare is not None or args.targets is None:
+                parser.error("--check-batch requires --targets and cannot combine with --check")
+        elif (args.current is not None and not args.check) or (args.prepare is not None and not args.current):
+            parser.error("--prepare needs --current and --check")
+        print(json.dumps(inspect_pins(
+            args.directory, args.check, args.current, args.prepare,
+            args.check_batch, args.targets,
+        )))
+        return
+    if args.action == "look":
+        if args.all:
+            selected = sorted(SOURCES)
+        elif args.names:
+            if not set(args.names) <= SOURCES.keys():
+                parser.error("Unknown pin name")
+            selected = list(dict.fromkeys(args.names))
+        else:
+            parser.error("Provide one or more PIN names or --all")
+        with locked():
+            current = validated_pins(read(LIVE))
+        if len(selected) == 1 and not args.all:
+            only = selected[0]
+            results = {only: release_info(only, current[only]["rev"])}
+        else:
+            results = check_batch({name: current[name]["rev"] for name in selected})
+        if args.as_json:
+            print(json.dumps(results, indent=2))
+        else:
+            for name in selected:
+                info = results[name]
+                line = (info["message"] + " " + info.get("rev", "")).rstrip()
+                print(f"{name}: {line}")
         return
     with locked():
         run(args, parser)
@@ -472,4 +590,4 @@ if __name__ == "__main__":
     try:
         main()
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
-        raise SystemExit(f"Pin operation stopped: {error}") from error
+        raise SystemExit(f"Pin operation stopped: {format_subprocess_error(error)}") from error

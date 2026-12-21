@@ -1273,7 +1273,7 @@ impl StrataApp {
             );
         }
 
-        sections.child(self.tack_browser(cx)).into_any_element()
+        sections.child(self.tack_browser(&doc, cx)).into_any_element()
     }
 
     pub(super) fn trigger_async_devenv_scan(&mut self, cx: &mut Context<Self>) {

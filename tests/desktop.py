@@ -130,10 +130,12 @@ exit 1
                 x("mousemove", "--window", window, "345", "441", "click", "1")
                 x("type", "ripgrep")
                 capture(window, "tack-search", "ripgrep", absent="bash-preexec")
-                x("mousemove", "--window", window, "1110", "497", "click", "1")
+                x("mousemove", "--window", window, "1110", "549", "click", "1")
                 capture(window, "tack-offline", "check failed")
                 x("mousemove", "--window", window, "1120", "385", "click", "1")
                 capture(window, "tack-reload", "check tags", absent="check failed")
+                x("mousemove", "--window", window, "385", "494", "click", "1")
+                capture(window, "tack-filter-installed", "ripgrep", absent="ripgrep-all")
             x("mousemove", "--window", window, "525", "170", "click", "1")
             capture(window, mode + "-projects", "sample")
             if mode == "simulate":
@@ -222,8 +224,11 @@ esac
         capture(window, "tack-manage-off", "check tags")
         x("mousemove", "--window", window, "909", "388", "click", "1")
         capture(window, "tack-manage-enabled", "0 tracked")
-        x("mousemove", "--window", window, "1129", "497", "click", "1")
+        x("mousemove", "--window", window, "1129", "549", "click", "1")
         capture(window, "tack-manage-tracked", "1 tracked")
+        capture(window, "tack-manage-check-btn", "check tracked", crop="150x48+795+364")
+        x("mousemove", "--window", window, "868", "388", "click", "1")
+        capture(window, "tack-manage-batch", "checked 1 tracked pin")
         saved = json.loads(tack_manifest.read_text())
         assert saved["tack"]["enabled"] is True
         assert list(saved["tack"]["pins"]) == ["bash-git-prompt"]
@@ -256,14 +261,19 @@ esac
         capture(window, "tack-manage-reload", "installed apps")
         x("mousemove", "--window", window, "443", "170", "click", "1")
         capture(window, "tack-manage-rollback-start", "roll back")
-        x("mousemove", "--window", window, "1029", "497", "click", "1")
+        x("mousemove", "--window", window, "1029", "549", "click", "1")
         capture(window, "tack-manage-rollback-confirm", "roll back bash-git-prompt",
-                crop="400x60+400+240")
-        x("mousemove", "--window", window, "716", "494", "click", "1")
+                crop="400x60+400+230")
+        x("mousemove", "--window", window, "716", "504", "click", "1")
         capture(window, "tack-manage-rollback-done", "generations")
         saved = json.loads(tack_manifest.read_text())
         assert saved["tack"]["pins"]["bash-git-prompt"]["current"]["rev"] == tack_previous
         assert saved["tack"]["pins"]["bash-git-prompt"]["previous"] is None
+        x("mousemove", "--window", window, "85", "308", "click", "1")
+        capture(window, "tack-catalog-differs", "use catalog")
+        x("mousemove", "--window", window, "1016", "549", "click", "1")
+        capture(window, "tack-use-catalog-confirm", "update bash-git-prompt",
+                crop="400x60+400+230")
 
     with launch(XDG_CURRENT_DESKTOP="GNOME", STRATA_THEMES_DIR=str(themes)) as window:
         capture(window, "overview", "first build")
