@@ -1,8 +1,9 @@
 { pkgs, ui, desktop }:
 let
-  # Only the two read-only fixtures needed by the existing Bubblewrap harness.
   fixture = pkgs.runCommandLocal "strata-ui-fixture" { } ''
-    mkdir -p "$out/tests"
+    mkdir -p "$out/tests" "$out/.tack"
+    cp ${../.tack/pins.toml} "$out/.tack/pins.toml"
+    cp ${../.tack/pins.lock.json} "$out/.tack/pins.lock.json"
     cp ${./desktop.py} "$out/tests/desktop.py"
     cp ${../manifest.example.json} "$out/manifest.example.json"
   '';
