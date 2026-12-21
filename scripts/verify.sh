@@ -27,7 +27,7 @@ verify() {
     check-fast)
       git diff --check
       git diff --cached --check
-      shellcheck install.sh tests/*.sh scripts/*.sh .codex/hooks/*.sh .claude/hooks/*.sh .githooks/pre-push
+      shellcheck install.sh tests/*.sh scripts/*.sh .codex/hooks/*.sh .claude/hooks/*.sh .githooks/pre-commit .githooks/pre-push
       bash tests/verification.sh
       cargo metadata --format-version 1 --no-deps --locked --offline >/dev/null
       local vendor

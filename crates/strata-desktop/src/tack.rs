@@ -70,6 +70,58 @@ pub enum InstallPresence {
     NotInstalled,
 }
 
+pub fn apply_tack_edit(
+    current: &TackSettings,
+    edit: &TackEdit,
+) -> Result<TackSettings, &'static str> {
+    let mut settings = current.clone();
+    if !settings.enabled && !matches!(edit, TackEdit::Toggle) {
+        return Err("Tack settings changed. Reload pins.");
+    }
+    match edit {
+        TackEdit::Toggle => settings.enabled = !settings.enabled,
+        TackEdit::Track(name, rev) => {
+            if settings.pins.contains_key(name) {
+                return Err("Tack settings changed. Reload pins.");
+            }
+            settings.pins.insert(
+                name.clone(),
+                TackSelection {
+                    current: rev.clone(),
+                    previous: None,
+                },
+            );
+        }
+        TackEdit::Remove(name) => {
+            settings
+                .pins
+                .remove(name)
+                .ok_or("Tack settings changed. Reload pins.")?;
+        }
+        TackEdit::Update(name, next) => {
+            let pin = settings
+                .pins
+                .get_mut(name)
+                .ok_or("Tack settings changed. Reload pins.")?;
+            if pin.current.rev == next.rev {
+                return Err("Tack settings changed. Reload pins.");
+            }
+            pin.previous = Some(std::mem::replace(&mut pin.current, next.clone()));
+        }
+        TackEdit::Rollback(name) => {
+            let pin = settings
+                .pins
+                .get_mut(name)
+                .ok_or("Tack settings changed. Reload pins.")?;
+            pin.current = pin
+                .previous
+                .take()
+                .ok_or("Tack settings changed. Reload pins.")?;
+        }
+    }
+    Ok(settings)
+}
+
 impl TackPlan {
     pub(crate) fn validate_catalog(&self, catalog: &TackCatalog) -> Result<(), String> {
         if catalog.snapshot != self.snapshot
@@ -105,44 +157,15 @@ impl TackPlan {
             cfg,
             "Tack settings saved. Review the rebuild to apply.",
             |doc| {
-                let mut settings =
+                let settings =
                     TackSettings::from_manifest(doc).map_err(StateError::InvalidInput)?;
-                let stale =
-                    || StateError::InvalidInput("Tack settings changed. Reload pins.".into());
-                if settings != self.expected
-                    || (!settings.enabled && !matches!(self.edit, TackEdit::Toggle))
-                {
-                    return Err(stale());
+                if settings != self.expected {
+                    return Err(StateError::InvalidInput(
+                        "Tack settings changed. Reload pins.".into(),
+                    ));
                 }
-                match self.edit {
-                    TackEdit::Toggle => settings.enabled = !settings.enabled,
-                    TackEdit::Track(name, current) => {
-                        if settings.pins.contains_key(&name) {
-                            return Err(stale());
-                        }
-                        settings.pins.insert(
-                            name,
-                            TackSelection {
-                                current,
-                                previous: None,
-                            },
-                        );
-                    }
-                    TackEdit::Remove(name) => {
-                        settings.pins.remove(&name).ok_or_else(stale)?;
-                    }
-                    TackEdit::Update(name, next) => {
-                        let pin = settings.pins.get_mut(&name).ok_or_else(stale)?;
-                        if pin.current.rev == next.rev {
-                            return Err(stale());
-                        }
-                        pin.previous = Some(std::mem::replace(&mut pin.current, next));
-                    }
-                    TackEdit::Rollback(name) => {
-                        let pin = settings.pins.get_mut(&name).ok_or_else(stale)?;
-                        pin.current = pin.previous.take().ok_or_else(stale)?;
-                    }
-                }
+                let settings = apply_tack_edit(&settings, &self.edit)
+                    .map_err(|msg| StateError::InvalidInput(msg.into()))?;
                 let json = serde_json::to_string(&settings)
                     .map_err(|e| StateError::InvalidInput(e.to_string()))?;
                 doc.set(
@@ -490,5 +513,111 @@ mod tests {
             tack_section_title(false, 0, 0),
             "Tack pins · Off · 0 tracked"
         );
+    }
+
+    #[test]
+    fn exhaustive_tack_state_machine_invariants() {
+        use std::collections::{BTreeSet, VecDeque};
+
+        let rev = |c: &str| TackRevision {
+            rev: c.repeat(40),
+            nar_hash: format!("sha256-{}=", "A".repeat(43)),
+        };
+        let names = ["btop", "fd"];
+        let revs = [rev("a"), rev("b"), rev("c")];
+        let mut actions = vec![TackEdit::Toggle];
+        for name in names {
+            actions.push(TackEdit::Remove(name.into()));
+            actions.push(TackEdit::Rollback(name.into()));
+            for r in &revs {
+                actions.push(TackEdit::Track(name.into(), r.clone()));
+                actions.push(TackEdit::Update(name.into(), r.clone()));
+            }
+        }
+
+        let initial = TackSettings::default();
+        let key = |s: &TackSettings| serde_json::to_string(s).unwrap();
+        let mut visited = BTreeSet::new();
+        let mut queue = VecDeque::new();
+        visited.insert(key(&initial));
+        queue.push_back(initial);
+        let mut transitions = 0usize;
+
+        while let Some(state) = queue.pop_front() {
+            let encoded = key(&state);
+            let mut doc = JsonValue::parse("{}").unwrap();
+            doc.set("tack", JsonValue::parse(&encoded).unwrap());
+            assert_eq!(TackSettings::from_manifest(&doc).unwrap(), state);
+
+            for pin in state.pins.values() {
+                assert_ne!(pin.previous.as_ref(), Some(&pin.current));
+            }
+
+            for action in &actions {
+                transitions += 1;
+                let outcome = apply_tack_edit(&state, action);
+                if !state.enabled && !matches!(action, TackEdit::Toggle) {
+                    assert!(outcome.is_err());
+                    continue;
+                }
+                let Ok(next) = outcome else {
+                    continue;
+                };
+                match action {
+                    TackEdit::Toggle => {
+                        assert_eq!(next.enabled, !state.enabled);
+                        assert_eq!(next.pins, state.pins);
+                    }
+                    TackEdit::Track(target, r) => {
+                        assert_eq!(next.pins[target].current, *r);
+                        assert!(next.pins[target].previous.is_none());
+                        for other in names.iter().filter(|n| **n != *target) {
+                            assert_eq!(next.pins.get(*other), state.pins.get(*other));
+                        }
+                        let removed =
+                            apply_tack_edit(&next, &TackEdit::Remove(target.clone())).unwrap();
+                        assert_eq!(removed.pins, state.pins);
+                    }
+                    TackEdit::Update(target, r) => {
+                        assert_eq!(next.pins[target].current, *r);
+                        assert_eq!(
+                            next.pins[target].previous.as_ref(),
+                            Some(&state.pins[target].current)
+                        );
+                        for other in names.iter().filter(|n| **n != *target) {
+                            assert_eq!(next.pins.get(*other), state.pins.get(*other));
+                        }
+                        let rolled =
+                            apply_tack_edit(&next, &TackEdit::Rollback(target.clone())).unwrap();
+                        assert_eq!(rolled.pins[target].current, state.pins[target].current);
+                        assert!(rolled.pins[target].previous.is_none());
+                        assert!(
+                            apply_tack_edit(&rolled, &TackEdit::Rollback(target.clone())).is_err()
+                        );
+                    }
+                    TackEdit::Rollback(target) => {
+                        assert!(next.pins[target].previous.is_none());
+                        assert!(
+                            apply_tack_edit(&next, &TackEdit::Rollback(target.clone())).is_err()
+                        );
+                        for other in names.iter().filter(|n| **n != *target) {
+                            assert_eq!(next.pins.get(*other), state.pins.get(*other));
+                        }
+                    }
+                    TackEdit::Remove(target) => {
+                        assert!(!next.pins.contains_key(target));
+                        for other in names.iter().filter(|n| **n != *target) {
+                            assert_eq!(next.pins.get(*other), state.pins.get(*other));
+                        }
+                    }
+                }
+                let next_key = key(&next);
+                if visited.insert(next_key) {
+                    queue.push_back(next);
+                }
+            }
+        }
+        assert_eq!(visited.len(), 200);
+        assert_eq!(transitions, 200 * actions.len());
     }
 }

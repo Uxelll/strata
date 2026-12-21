@@ -481,6 +481,32 @@ class Recovery(unittest.TestCase):
         ]
         self.assertTrue(proposed, "competing proposed pins.lock.json was not preserved")
 
+    def test_exhaustive_crash_recovery_states(self):
+        old = self.base
+        new = self.candidate("e" * 40)
+        pins.BACKUP.write_text(json.dumps([old, new]))
+        for toml_idx in (0, 1):
+            for lock_idx in (0, 1):
+                state = [old[0] if toml_idx == 0 else new[0],
+                         old[1] if lock_idx == 0 else new[1]]
+                with self.subTest(state=(toml_idx, lock_idx)):
+                    for name, text in zip(pins.FILES, state, strict=True):
+                        (pins.LIVE / name).write_text(text)
+                    pins.recover()
+                    self.assertEqual(pins.read(pins.LIVE), old)
+                    pins.validated_pins(pins.read(pins.LIVE))
+        for corrupt_idx in (0, 1):
+            with self.subTest(corrupt=pins.FILES[corrupt_idx]):
+                for name, text in zip(pins.FILES, old, strict=True):
+                    (pins.LIVE / name).write_text(text)
+                (pins.LIVE / pins.FILES[corrupt_idx]).write_text("untracked manual edit")
+                with self.assertRaisesRegex(ValueError, "Local edits detected"):
+                    pins.recover()
+                self.assertEqual(
+                    (pins.LIVE / pins.FILES[corrupt_idx]).read_text(),
+                    "untracked manual edit",
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

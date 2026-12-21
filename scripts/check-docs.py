@@ -21,6 +21,34 @@ SECRET_CONTENT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 SECRET_SCAN_EXEMPT = {"scripts/check-docs.py", "tests/verification.sh"}
 URL_RE = re.compile(r"https?://")
 STRING_LIT_RE = re.compile(r'"(?:\\.|[^"\\])*"')
+ALLOWED_MARKDOWN_FILES = {
+    "AGENTS.md",
+    "CLAUDE.md",
+    "README.md",
+    "docs/11-strataos-origin.md",
+    "docs/tack-pins.md",
+    "tests/README.md",
+}
+SKILL_MD_RE = re.compile(r"^\.(?:agents|claude)/skills/[^/]+/SKILL\.md$")
+AGENTS_MD_MAX_BYTES = 600
+ZERO_GUI_CARGO_TOMLS = (
+    "crates/strata-core/Cargo.toml",
+    "crates/strata-priv-helper/Cargo.toml",
+)
+FORBIDDEN_GUI_DEPS = (
+    "gpui",
+    "strata-desktop",
+    "gtk",
+    "gdk",
+    "webkit",
+    "ashpd",
+    "x11",
+    "wayland",
+)
+PY_SCRIPT_FORBIDDEN: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("subprocess shell=True in script", re.compile(r"\bshell\s*=\s*True\b")),
+    ("bare except: clause in script", re.compile(r"^\s*except\s*:", re.MULTILINE)),
+)
 RETIRED_TOKENS = ("strata-watch", "selfHeal", "runtimeAudit")
 RETIRED_EXEMPT = {
     "README.md",
@@ -42,15 +70,15 @@ ALLOWED_ESCAPES = {
 }
 DEFAULT_RUST_PROD_BUDGET = 650
 RUST_PROD_LINE_BUDGETS: dict[str, int] = {
-    "crates/strata-core/src/installer/disks.rs": 668,
+    "crates/strata-core/src/installer/disks.rs": 666,
     "crates/strata-core/src/installer/mod.rs": 698,
     "crates/strata-core/src/installer/pipeline.rs": 1996,
     "crates/strata-core/src/lock.rs": 711,
-    "crates/strata-core/src/schema.rs": 1240,
+    "crates/strata-core/src/schema.rs": 1239,
     "crates/strata-core/src/state.rs": 2906,
     "crates/strata-desktop/src/doctor.rs": 1295,
     "crates/strata-desktop/src/lifecycle.rs": 2218,
-    "crates/strata-desktop/src/packages.rs": 1494,
+    "crates/strata-desktop/src/packages.rs": 1397,
     "crates/strata-desktop/src/theme.rs": 738,
     "crates/strata-desktop/src/ui/design_system.rs": 939,
     "crates/strata-desktop/src/ui/mod.rs": 1004,
@@ -66,12 +94,103 @@ RUST_PROD_LINE_BUDGETS: dict[str, int] = {
 }
 
 
+def skip_rust_braced_block(lines: list[str], start: int) -> int:
+    text = "\n".join(lines[start:])
+    depth = 0
+    saw_open = False
+    i = 0
+    n = len(text)
+    line_offset = 0
+    while i < n:
+        ch = text[i]
+        if ch == "\n":
+            line_offset += 1
+            i += 1
+            continue
+        if ch == "/" and i + 1 < n and text[i + 1] == "/":
+            nl = text.find("\n", i)
+            if nl == -1:
+                return len(lines)
+            i = nl
+            continue
+        if ch == "/" and i + 1 < n and text[i + 1] == "*":
+            end = text.find("*/", i + 2)
+            if end == -1:
+                return len(lines)
+            line_offset += text.count("\n", i, end + 2)
+            i = end + 2
+            continue
+        if (
+            ch == "r"
+            and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] == "_"))
+            and i + 1 < n
+            and text[i + 1] in ('"', "#")
+        ):
+            j = i + 1
+            while j < n and text[j] == "#":
+                j += 1
+            if j < n and text[j] == '"':
+                hashes = j - (i + 1)
+                close = '"' + ("#" * hashes)
+                end = text.find(close, j + 1)
+                if end == -1:
+                    return len(lines)
+                line_offset += text.count("\n", i, end + len(close))
+                i = end + len(close)
+                continue
+        if ch == '"':
+            j = i + 1
+            while j < n:
+                if text[j] == "\\":
+                    if j + 1 < n and text[j + 1] == "\n":
+                        line_offset += 1
+                    j += 2
+                    continue
+                if text[j] == "\n":
+                    line_offset += 1
+                if text[j] == '"':
+                    j += 1
+                    break
+                j += 1
+            i = j
+            continue
+        if ch == "'":
+            if i + 2 < n and text[i + 1] == "\\":
+                end = text.find("'", i + 3)
+                if end != -1 and end - i <= 8:
+                    i = end + 1
+                    continue
+            elif i + 2 < n and text[i + 2] == "'":
+                i += 3
+                continue
+        if ch == "{":
+            depth += 1
+            saw_open = True
+        elif ch == "}" and saw_open:
+            depth -= 1
+            if depth == 0:
+                return start + line_offset + 1
+        i += 1
+    return len(lines)
+
+
 def rust_prod_lines(text: str) -> list[str]:
     lines = text.splitlines()
-    for idx, line in enumerate(lines):
-        if line.strip() == "#[cfg(test)]":
-            return lines[:idx]
-    return lines
+    prod: list[str] = []
+    i = 0
+    while i < len(lines):
+        if lines[i].strip() == "#[cfg(test)]":
+            j = i + 1
+            while j < len(lines) and (not lines[j].strip() or lines[j].strip().startswith("#[")):
+                j += 1
+            if j < len(lines) and re.match(
+                r"^(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{", lines[j].strip()
+            ):
+                i = skip_rust_braced_block(lines, j)
+                continue
+        prod.append(lines[i])
+        i += 1
+    return prod
 
 
 def extract_rs_comment(line: str) -> str | None:
@@ -228,6 +347,29 @@ def check_skill_duplication(root: pathlib.Path, errors: list[str]) -> None:
         errors.append(".agents/skills and .claude/skills have diverged")
 
 
+def check_zero_gui_crates(root: pathlib.Path, errors: list[str]) -> None:
+    for rel in ZERO_GUI_CARGO_TOMLS:
+        path = root / rel
+        if not path.is_file():
+            continue
+        text = path.read_text(encoding="utf-8", errors="replace")
+        for dep in FORBIDDEN_GUI_DEPS:
+            if re.search(rf"^\s*{re.escape(dep)}[A-Za-z0-9_-]*\s*=", text, re.MULTILINE):
+                errors.append(f"{rel}: zero-GUI crate cannot depend on '{dep}'")
+
+
+def check_python_script_safety(root: pathlib.Path, rel: str, errors: list[str]) -> None:
+    if not rel.startswith("scripts/") or not rel.endswith(".py") or rel in SECRET_SCAN_EXEMPT:
+        return
+    path = root / rel
+    if not path.is_file():
+        return
+    text = path.read_text(encoding="utf-8", errors="replace")
+    for label, pattern in PY_SCRIPT_FORBIDDEN:
+        if pattern.search(text):
+            errors.append(f"{rel}: {label}")
+
+
 def check_agent_hooks(root: pathlib.Path, errors: list[str]) -> None:
     codex_dir = root / ".codex" / "hooks"
     claude_dir = root / ".claude" / "hooks"
@@ -249,6 +391,11 @@ def check_agent_hooks(root: pathlib.Path, errors: list[str]) -> None:
             content = hook.read_text(encoding="utf-8", errors="replace")
             if "scripts/verify.sh" not in content:
                 errors.append(f"{rel}: stop hook must invoke scripts/verify.sh")
+    claude_settings = root / ".claude" / "settings.json"
+    if claude_settings.is_file():
+        settings_text = claude_settings.read_text(encoding="utf-8", errors="replace")
+        if "guard-bash.sh" not in settings_text:
+            errors.append(".claude/settings.json: must wire PreToolUse guard-bash.sh hook")
 
 
 def check_root(root: pathlib.Path, pr: list[str] | None = None) -> list[str]:
@@ -260,7 +407,12 @@ def check_root(root: pathlib.Path, pr: list[str] | None = None) -> list[str]:
             errors.append(f"{rel}: tracked secret or env filename is forbidden")
         check_secret_contents(root, rel, errors)
         check_retired_tokens(root, rel, errors)
+        check_python_script_safety(root, rel, errors)
         if rel.endswith(".md"):
+            if rel not in ALLOWED_MARKDOWN_FILES and not SKILL_MD_RE.match(rel):
+                errors.append(
+                    f"{rel}: unsolicited markdown file (encode rules in code/checks or allowlist in scripts/check-docs.py)"
+                )
             check_links(root, rel, errors)
         elif rel.endswith(".rs"):
             check_rust_invariants(root, rel, errors)
@@ -269,6 +421,12 @@ def check_root(root: pathlib.Path, pr: list[str] | None = None) -> list[str]:
     if claude_md.is_file() and claude_md.stat().st_size > 200:
         errors.append(
             f"CLAUDE.md: {claude_md.stat().st_size} B exceeds 200 B pointer limit"
+        )
+
+    agents_md = root / "AGENTS.md"
+    if agents_md.is_file() and agents_md.stat().st_size > AGENTS_MD_MAX_BYTES:
+        errors.append(
+            f"AGENTS.md: {agents_md.stat().st_size} B exceeds {AGENTS_MD_MAX_BYTES} B prose limit"
         )
 
     for name in ("AGENTS.md", "RELIABILITY.md"):
@@ -280,6 +438,7 @@ def check_root(root: pathlib.Path, pr: list[str] | None = None) -> list[str]:
             if token in content and f"{name}: references retired token '{token}'" not in errors:
                 errors.append(f"{name}: references retired token '{token}'")
 
+    check_zero_gui_crates(root, errors)
     check_skill_duplication(root, errors)
     check_agent_hooks(root, errors)
     check_diff_rules(root, errors, pr)

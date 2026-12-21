@@ -5,8 +5,16 @@ set -euo pipefail
 guard=.codex/hooks/guard-bash.sh
 allow=$(printf '%s' '{"tool_input":{"command":"git status"}}' | "$guard")
 [[ -z $allow ]]
-deny=$(printf '%s' '{"tool_input":{"command":"git reset --hard"}}' | "$guard")
-jq -e '.hookSpecificOutput.permissionDecision == "deny"' <<<"$deny" >/dev/null
+for blocked in \
+  'git reset --hard' \
+  'git commit --no-verify -m x' \
+  'mkfs.ext4 /dev/sda1' \
+  'dd if=/dev/zero of=/dev/nvme0n1 bs=1M' \
+  'nixos-rebuild switch --flake .#strata-origin-gnome' \
+  'cryptsetup luksFormat /dev/sda2'; do
+  deny=$(printf '{"tool_input":{"command":"%s"}}' "$blocked" | "$guard")
+  jq -e '.hookSpecificOutput.permissionDecision == "deny"' <<<"$deny" >/dev/null
+done
 
 root=$PWD
 fixture=$(mktemp -d)
@@ -34,18 +42,29 @@ expect_failure 2 "$root/.codex/hooks/stop-verify.sh" <<<'{}'
 docfix=$(mktemp -d)
 trap 'rm -rf -- "$fixture" "$docfix"' EXIT
 git init -q "$docfix"
-printf '# ok\n[good](ok.md)\n' > "$docfix/README.md"
-printf 'ok\n' > "$docfix/ok.md"
+mkdir -p "$docfix/docs"
+printf '# ok\n[good](docs/tack-pins.md)\n' > "$docfix/README.md"
+printf 'ok\n' > "$docfix/docs/tack-pins.md"
 printf 'Read AGENTS.md.\n' > "$docfix/CLAUDE.md"
-git -C "$docfix" add README.md ok.md CLAUDE.md
+git -C "$docfix" add README.md docs/tack-pins.md CLAUDE.md
 python3 "$root/scripts/check-docs.py" "$docfix"
+
+printf '# slop\n' > "$docfix/NOTES.md"
+git -C "$docfix" add NOTES.md
+if python3 "$root/scripts/check-docs.py" "$docfix" >output 2>&1; then
+  echo "check-docs.py failed to catch unsolicited markdown file" >&2
+  exit 1
+fi
+grep -q 'unsolicited markdown file' output
+git -C "$docfix" rm -q --cached NOTES.md
+rm -f "$docfix/NOTES.md"
 
 printf '# bad\n[missing](nope.md)\n' > "$docfix/README.md"
 if python3 "$root/scripts/check-docs.py" "$docfix" >/dev/null 2>&1; then
   echo "check-docs.py failed to catch broken link" >&2
   exit 1
 fi
-printf '# ok\n[good](ok.md)\n' > "$docfix/README.md"
+printf '# ok\n[good](docs/tack-pins.md)\n' > "$docfix/README.md"
 
 mkdir -p "$docfix/.agents/skills/s"
 printf 'a\n' > "$docfix/.agents/skills/s/SKILL.md"
@@ -79,6 +98,13 @@ if python3 "$root/scripts/check-docs.py" "$docfix" >/dev/null 2>&1; then
 fi
 git -C "$docfix" rm -q --cached .env
 rm -f "$docfix/.env"
+
+printf '%0.s#' {1..605} > "$docfix/AGENTS.md"
+if python3 "$root/scripts/check-docs.py" "$docfix" >output 2>&1; then
+  echo "check-docs.py failed to catch bloated AGENTS.md" >&2
+  exit 1
+fi
+grep -q 'prose limit' output
 
 printf 'do not mention strata-watch\n' > "$docfix/AGENTS.md"
 if python3 "$root/scripts/check-docs.py" "$docfix" >/dev/null 2>&1; then
@@ -151,6 +177,13 @@ if python3 "$root/scripts/check-docs.py" "$docfix" >output 2>&1; then
 fi
 grep -q 'bare block div().child' output
 
+printf '#[cfg(test)]\nuse std::fmt;\npub fn f() { let _ = std::process::Command::new("sh"); }\n' > "$docfix/crates/strata-desktop/src/ui/bad.rs"
+if python3 "$root/scripts/check-docs.py" "$docfix" >output 2>&1; then
+  echo "check-docs.py allowed early #[cfg(test)] use to bypass UI boundary check" >&2
+  exit 1
+fi
+grep -q 'direct subprocess call in UI layer' output
+
 printf 'pub fn ok() {}\n#[cfg(test)]\nmod tests {\n  fn t() { let _ = std::process::Command::new("sh"); }\n}\n' > "$docfix/crates/strata-desktop/src/ui/bad.rs"
 python3 "$root/scripts/check-docs.py" "$docfix"
 
@@ -161,4 +194,23 @@ if python3 "$root/scripts/check-docs.py" "$docfix" >output 2>&1; then
 fi
 grep -q 'ratchet budget' output
 git -C "$docfix" rm -qf --cached crates/strata-desktop/src/ui/bad.rs
-rm -rf "$docfix/crates"
+
+mkdir -p "$docfix/crates/strata-core" "$docfix/scripts"
+printf '[dependencies]\ngpui = "0.2"\n' > "$docfix/crates/strata-core/Cargo.toml"
+git -C "$docfix" add crates/strata-core/Cargo.toml
+if python3 "$root/scripts/check-docs.py" "$docfix" >output 2>&1; then
+  echo "check-docs.py missed GUI dependency in zero-GUI crate" >&2
+  exit 1
+fi
+grep -q 'zero-GUI crate cannot depend' output
+git -C "$docfix" rm -qf --cached crates/strata-core/Cargo.toml
+
+printf 'import subprocess\nsubprocess.run("ls", shell=True)\n' > "$docfix/scripts/unsafe.py"
+git -C "$docfix" add scripts/unsafe.py
+if python3 "$root/scripts/check-docs.py" "$docfix" >output 2>&1; then
+  echo "check-docs.py missed shell=True in script" >&2
+  exit 1
+fi
+grep -q 'shell=True' output
+git -C "$docfix" rm -qf --cached scripts/unsafe.py
+rm -rf "$docfix/crates" "$docfix/scripts"
