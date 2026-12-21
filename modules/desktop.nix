@@ -4,6 +4,7 @@
 
 let
   cfg = config.strata;
+  perUserFlatpak = cfg.persistence.preset == "minimal";
   plasma = cfg.desktop.environment == "plasma";
 
   monitorCmds = lib.concatMapStringsSep "\n" (m:
@@ -22,6 +23,19 @@ let
   ) cfg.desktop.monitors;
 in
 {
+  options.programs.strataSuite = {
+    extras = lib.mkOption {
+      type = lib.types.bool;
+      default = cfg.edition != "origin";
+      description = "Install media players, image viewer and desktop utility extras.";
+    };
+    projectTools = lib.mkEnableOption "devenv and direnv for project-local development shells";
+    appImages = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = "Register AppImage execution support.";
+    };
+  };
   config = lib.mkIf cfg.desktop.enable {
     # ── Upstream KDE GTK Config Segfault Mitigation Overlay ─────────────────
     # Post-processes the binary-cached package without recompiling C++/Qt6/KF6 from source.
@@ -57,8 +71,10 @@ in
     };
 
     programs.kde-pim.enable = lib.mkIf (plasma && cfg.edition == "origin") false;
+    services.speechd.enable = lib.mkIf (cfg.edition == "origin") (lib.mkForce false);
     environment.plasma6.excludePackages = with pkgs.kdePackages; lib.optionals plasma ([
       plasma-browser-integration
+      plasma-workspace-wallpapers
       konsole
       oxygen
       elisa
@@ -78,6 +94,42 @@ in
       [Basic Settings]
       Indexing-Enabled=false
     ''; };
+
+    # ── GNOME Debloat (Mirror Plasma Exclusions & Disable Unused Daemons) ───
+    services.gnome = lib.mkIf (!plasma) {
+      games.enable = false;
+      gnome-initial-setup.enable = false;
+      localsearch.enable = false;
+      tinysparql.enable = false;
+      rygel.enable = false;
+      gnome-user-share.enable = false;
+      gnome-remote-desktop.enable = false;
+      gnome-software.enable = false;
+      gnome-browser-connector.enable = false;
+      evolution-data-server.enable = lib.mkIf (cfg.edition == "origin") (lib.mkForce false);
+    };
+
+    environment.gnome.excludePackages = with pkgs; lib.optionals (!plasma) ([
+      gnome-tour
+      gnome-user-docs
+      yelp
+      epiphany
+      gnome-console
+      gnome-maps
+      gnome-weather
+      gnome-contacts
+      gnome-calendar
+      gnome-clocks
+      gnome-music
+      gnome-characters
+      gnome-connections
+      gnome-font-viewer
+      gnome-logs
+      gnome-backgrounds
+      decibels
+      showtime
+      snapshot
+    ] ++ lib.optional (!cfg.features.scanning) simple-scan);
 
     # ── PipeWire Low-Latency Audio & Multimedia ─────────────────────────────
     services.pulseaudio.enable = false;
@@ -161,22 +213,29 @@ in
 
     services.flatpak.enable = cfg.features.flatpak;
 
-    # ── Curated Everyday Desktop Suite ──────────────────────────────────────
-    environment.systemPackages = with pkgs; [
-      kitty
-      firefox
-      pipewire.jack
-      wl-clipboard
-    ] ++ lib.optionals plasma [
-      kdePackages.dolphin
-      kdePackages.ark
-      kdePackages.spectacle
-    ] ++ lib.optionals (cfg.edition != "origin") [
-      mpv
-      imv
-      fzf
-      playerctl
-    ];
+    # The desktop retries registration in the same scope on demand.
+    systemd.services.strata-flatpak-flathub = lib.mkIf cfg.features.flatpak {
+      description = "Ensure Flathub remote is registered for Flatpak";
+      environment.HOME = lib.mkIf perUserFlatpak config.users.users.${cfg.username}.home;
+      after = [ "network-online.target" ];
+      wants = [ "network-online.target" ];
+      wantedBy = [ "multi-user.target" ];
+      serviceConfig = {
+        Type = "oneshot";
+        User = lib.mkIf perUserFlatpak cfg.username;
+        TimeoutStartSec = "30s";
+        RemainAfterExit = true;
+      };
+      script = ''
+        ${pkgs.flatpak}/bin/flatpak remote-add ${if perUserFlatpak then "--user" else "--system"} --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+      '';
+    };
+
+    programs.direnv.enable = lib.mkIf config.programs.strataSuite.projectTools true;
+    programs.appimage = lib.mkIf config.programs.strataSuite.appImages {
+      enable = true;
+      binfmt = true;
+    };
 
     # ── Declarative Monitor Topology & Capability-Checked VRR Service ───────
     systemd.user.services.strata-display-apply = lib.mkIf plasma {

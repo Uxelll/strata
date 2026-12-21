@@ -39,6 +39,55 @@ impl StrataApp {
     pub(super) fn execute_confirm_action(&mut self, action: ConfirmAction, cx: &mut Context<Self>) {
         let cfg = self.cfg.clone();
         match action {
+            ConfirmAction::Project(plan) => {
+                let dry_run = cfg.dry_run.value;
+                self.run_bg(
+                    move || {
+                        let result = plan.apply(dry_run);
+                        let projects = crate::devenv::default_projects_dir()
+                            .map(|dir| crate::devenv::scan_projects_dir(&dir))
+                            .unwrap_or_default();
+                        (result, projects)
+                    },
+                    move |this, (result, projects), cx| {
+                        this.packages.devenv_loading = false;
+                        this.packages.devenv_projects = Some(projects);
+                        this.set_status(result.is_ok(), result.unwrap_or_else(|e| e), cx);
+                    },
+                    cx,
+                );
+            }
+            ConfirmAction::Flatpak(id, user, expected) => {
+                self.run_with_progress(
+                    "Installing from Flathub",
+                    move |progress| {
+                        if crate::state::load_manifest(&cfg.manifest_path.value)? != *expected {
+                            return Err("Configuration changed. Preview again.".into());
+                        }
+                        let scope = crate::packages::flatpak_install_scope(&cfg, &expected)?;
+                        if scope.is_user() != user {
+                            return Err(
+                                "Active persistence scope changed. Preview the installation again."
+                                    .into(),
+                            );
+                        }
+                        crate::packages::install_flatpak_app(
+                            &id,
+                            scope.is_user(),
+                            cfg.dry_run.value,
+                            progress,
+                        )
+                    },
+                    cx,
+                );
+            }
+            ConfirmAction::SavePackages(items, store, expected) => {
+                self.run_save(
+                    None,
+                    move || crate::ui::software::apply_packages(&cfg, &items, store, &expected),
+                    cx,
+                );
+            }
             ConfirmAction::RestoreManifestBackup => {
                 self.run_save(None, move || restore_manifest_from_backup(&cfg), cx);
             }
@@ -159,8 +208,11 @@ impl StrataApp {
         let q = query.trim().to_ascii_lowercase();
         let mut rows: Vec<(String, String, String, String)> = Vec::new();
         for item in NAV_ITEMS {
-            let hay =
-                format!("{} {} {} {}", item.id, item.title, item.group, item.keywords).to_ascii_lowercase();
+            let hay = format!(
+                "{} {} {} {}",
+                item.id, item.title, item.group, item.keywords
+            )
+            .to_ascii_lowercase();
             if q.is_empty() || hay.contains(&q) {
                 rows.push((
                     item.title.to_string(),
@@ -187,7 +239,11 @@ impl StrataApp {
                 "act:theme_origin_linen",
             ),
             ("Run diagnostics", "Diagnostics & drift", "act:health"),
-            ("Review pending updates", "Updates and rollback", "act:rebuild"),
+            (
+                "Review pending updates",
+                "Updates and rollback",
+                "act:rebuild",
+            ),
         ] {
             if q.is_empty()
                 || title.to_ascii_lowercase().contains(&q)
@@ -270,8 +326,7 @@ impl StrataApp {
             return;
         }
         let t = self.tokens;
-        let query =
-            cx.new(|cx| TextInput::new(cx, "Search pages and actions…", t));
+        let query = cx.new(|cx| TextInput::new(cx, "Search pages and actions…", t));
         cx.subscribe(&query, |this, _, ev: &TextInputEvent, cx| match ev {
             TextInputEvent::Changed(_) => cx.notify(),
             TextInputEvent::Submit(raw) => {

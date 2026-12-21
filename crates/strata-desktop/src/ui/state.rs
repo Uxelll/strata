@@ -107,6 +107,7 @@ pub const NAV_ITEMS: &[NavItem] = &[
     },
 ];
 
+#[allow(dead_code)]
 pub const NAV_GROUPS: &[&str] = &["Device", "Software", "Data & access", "Advanced"];
 
 /// Legacy page id kept as an alias for callers that used the old "lifecycle" name.
@@ -139,6 +140,9 @@ pub struct ShellSnapshot {
 
 #[derive(Clone, Debug)]
 pub enum ConfirmAction {
+    Project(crate::devenv::ProjectPlan),
+    Flatpak(String, bool, Box<JsonValue>),
+    SavePackages(Vec<String>, bool, Box<JsonValue>),
     RestoreManifestBackup,
     DirectRebuild {
         boot_only: bool,
@@ -250,10 +254,12 @@ impl Default for DiagnosticsState {
 }
 
 pub struct PackagesState {
+    pub inventory: std::collections::HashMap<String, String>,
     pub tab: usize,
     pub add_input: Entity<TextInput>,
     pub nix_search_input: Entity<TextInput>,
     pub filter_input: Entity<TextInput>,
+    pub flatpak_input: Entity<TextInput>,
     pub sort_asc: bool,
     pub selected: HashSet<String>,
     pub verify_cache: HashMap<String, PackageVerifyInfo>,
@@ -268,6 +274,9 @@ pub struct PackagesState {
     pub last_search_query: String,
     pub(super) last_search_hits: Vec<super::software::StoreApp>,
     pub last_search_error: Option<String>,
+    pub devenv_projects: Option<Vec<crate::devenv::ProjectEntry>>,
+    pub devenv_loading: bool,
+    pub devenv_scan_seq: u64,
 }
 
 pub struct PersistenceState {
@@ -425,6 +434,7 @@ pub struct InstallerState {
     pub gpus_cache: Vec<String>,
     pub prime_cache: Option<JsonValue>,
     pub preseed_imported: bool,
+    pub selected_disk: Option<crate::installer::DiskIdentity>,
     pub mounts_cache: String,
 }
 

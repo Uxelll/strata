@@ -1,36 +1,23 @@
 ---
 name: reliability-hardening
-description: Convert recurring defects or high-risk invariant breaches into one durable, scoped executable constraint following RELIABILITY.md. Use on the 2nd+ occurrence of a bug class or authorized reliability work; skip during active incidents.
+description: Convert recurring agent or codebase failure modes (2nd+ occurrence) into one durable, scoped executable constraint following RELIABILITY.md—preferring foot-gun API refactors, path-encoded boundary lints, and comment-banning lints over prompt bloat.
 ---
 
 # Reliability Hardening Workflow
 
-Apply this workflow alongside `RELIABILITY.md` when fixing a recurring defect (2nd+ occurrence in the same class/area) or performing authorized reliability hardening. **Skip during active production incidents**—ship minimal mitigation first and log deferred debt.
+Use alongside `RELIABILITY.md` on the 2nd+ occurrence of a bug class or authorized reliability work. **Skip during active production incidents.**
 
 ## Step 1: Classify the Root Failure Class
-Open `RELIABILITY.md` and map the defect to its root failure class (not its surface symptom):
-* Invalid representation -> Type, validated constructor, schema
-* Invalid transition -> Transition guard, stateful test
-* Concurrent duplicate operation -> Atomic uniqueness, idempotency, concurrent integration test
-* Invalid dependency direction -> Module visibility, architecture check
-* Incorrect transformation -> Example or property-based regression test
-* Cross-system contract mismatch -> Contract or integration test
-* Missing delivery or persistence -> Authoritative postcondition check
-* Repeated mechanical mistake -> Existing formatter, linter, codemod, or script
-* Residual contextual judgment -> Concise conditional guidance (last resort)
+Map the defect to its root cause in `RELIABILITY.md`:
+* **Foot-gun API / recurring misuse:** Refactor the API signature or make invalid states unrepresentable.
+* **Invalid dependency or runtime boundary:** Encode the boundary in file paths/extensions (`.server.*`, `.client.*`, `.hot.*`) + a path-targeted lint rule.
+* **Stale context / workaround comments:** Enforce a comment-restricting lint rule (allowing external-issue URLs only).
+* **Representation, transition, concurrency, or persistence flaws:** Add types, schemas, transition guards, atomic uniqueness, or authoritative postcondition tests.
 
-## Step 2: Apply the Admission Rule & Stop Conditions
-Proceed **only** if all three hold:
-1. A significant invariant is at risk or a failure class recurred.
-2. A stable contract supports the constraint.
-3. Reliability gain justifies ongoing maintenance and runtime cost.
+## Step 2: Check Admission Rule & Stop Conditions
+* Proceed only if a significant invariant is at risk or recurred, the contract is stable (do not pour concrete on unstable prototypes), and benefit justifies maintenance cost.
+* Stop if existing coverage is adequate, the failure is speculative, or enforcement requires inventing new infrastructure.
 
-**Stop immediately** if existing coverage is adequate, the failure mode is speculative, the contract is unstable, cost exceeds benefit, or enforcement requires inventing new infrastructure.
-
-## Step 3: Implement One Scoped Native Guard
-* Add the simplest mechanism native to the repository inside touched modules.
-* Prove both **rejection of invalid cases** and **acceptance of valid cases**.
-* Run `./scripts/verify.sh` to confirm zero regressions.
-
-## Step 4: Pitch Out-of-Scope Hardening Separately
-If the right guard belongs outside task scope (e.g., new lint rule, schema migration, cross-module check), do not implement it unprompted. Include a 2–3 line pitch under **Optional next step** covering: failure class & risk, proposed native mechanism, and files/cost affected.
+## Step 3: Implement & Prove
+* Add one scoped native guard inside touched modules, prove rejection of invalid cases and acceptance of valid cases, and run `./scripts/verify.sh`.
+* Pitch out-of-scope repo-wide guards concisely under **Optional next step** in your completion report.

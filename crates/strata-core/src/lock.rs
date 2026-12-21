@@ -529,6 +529,24 @@ pub fn ensure_subtree_has_no_symlinks(root: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Returns a collision-free snapshot path under `snap_dir` for `label` and Unix timestamp `ts`.
+pub fn unique_snapshot_path(snap_dir: &Path, label: &str, ts: u64) -> Result<PathBuf, String> {
+    let dest = snap_dir.join(format!("{label}-{ts}"));
+    if fs::symlink_metadata(&dest).is_err() {
+        return Ok(dest);
+    }
+    for suffix in 1..=99u32 {
+        let cand = snap_dir.join(format!("{label}-{ts}-{suffix}"));
+        if fs::symlink_metadata(&cand).is_err() {
+            return Ok(cand);
+        }
+    }
+    Err(format!(
+        "snapshot name collision at {} (wait 1s or choose a different label)",
+        dest.display()
+    ))
+}
+
 /// Formats a Unix epoch timestamp (seconds) as `YYYY-MM-DD HH:MM UTC` using Howard Hinnant's
 /// civil-from-days algorithm with zero external dependencies.
 pub fn format_unix_timestamp_utc(secs: u64) -> String {

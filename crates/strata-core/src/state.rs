@@ -58,11 +58,13 @@ impl fmt::Display for StateError {
 }
 
 pub fn load_manifest(path: &Path) -> Result<JsonValue, String> {
-    if !path.exists() {
-        return Err(format!("manifest file not found at {}", path.display()));
-    }
-    let raw = fs::read_to_string(path)
-        .map_err(|e| format!("failed to read {}: {}", path.display(), e))?;
+    let raw = fs::read_to_string(path).map_err(|e| {
+        if e.kind() == io::ErrorKind::NotFound {
+            format!("manifest file not found at {}", path.display())
+        } else {
+            format!("failed to read {}: {}", path.display(), e)
+        }
+    })?;
     JsonValue::parse(&raw).map_err(|e| format!("invalid JSON in {}: {}", path.display(), e))
 }
 
@@ -551,6 +553,14 @@ pub fn format_package_list_export(pkgs: &[String], as_json: bool) -> String {
 }
 
 pub fn add_packages(cfg: &AppConfig, pkgs: &[String]) -> Result<SaveOutcome, StateError> {
+    add_packages_after_preview(cfg, pkgs, None)
+}
+
+pub fn add_packages_after_preview(
+    cfg: &AppConfig,
+    pkgs: &[String],
+    expected: Option<&JsonValue>,
+) -> Result<SaveOutcome, StateError> {
     if pkgs.is_empty() {
         return Err(StateError::InvalidInput(
             "Enter at least one Nix package attribute name to add.".into(),
@@ -584,6 +594,11 @@ pub fn add_packages(cfg: &AppConfig, pkgs: &[String]) -> Result<SaveOutcome, Sta
         cfg,
         &format!("Added package(s): {}", cleaned.join(", ")),
         |doc| {
+            if expected.is_some_and(|before| before != doc) {
+                return Err(StateError::InvalidInput(
+                    "Manifest changed since preview. Reload before saving.".into(),
+                ));
+            }
             let mut list = list_packages(doc);
             for pkg in &cleaned {
                 if !list.contains(pkg) {

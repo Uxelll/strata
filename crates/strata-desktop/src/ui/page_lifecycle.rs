@@ -7,7 +7,9 @@ use super::design_system::{
 use super::state::{ConfirmAction, WorkerMsg};
 use super::StrataApp;
 use crate::hardware::read_mount_usage;
-use crate::lifecycle::{build_and_preview_closure, diff_system_generations, list_generations};
+use crate::lifecycle::{
+    build_and_preview_closure, diff_system_generations, list_generations, update_flake_inputs,
+};
 use gpui::{div, prelude::*, px, AnyElement, Context, Div, FontWeight, Window};
 use std::path::Path;
 
@@ -101,19 +103,19 @@ impl StrataApp {
             ),
             Some((crate::lifecycle::PendingState::RebootRequired, _)) => (
                 "Restart to finish applying changes".into(),
-                "A new system version is staged for the next boot.".into(),
+                "A new system version is staged for the next boot.",
                 BadgeTone::Warn,
                 "power",
             ),
             Some((crate::lifecycle::PendingState::Synced, _)) => (
                 "System is up to date".into(),
-                "Your running system matches your saved configuration.".into(),
+                "Your running system matches your saved configuration.",
                 BadgeTone::Ok,
                 "check-circle",
             ),
             _ => (
                 "Build a preview before switching".into(),
-                "Review the closure diff so you know what will change. A preview does not modify the running system.".into(),
+                "Review the closure diff so you know what will change. A preview does not modify the running system.",
                 BadgeTone::Info,
                 "updates",
             ),
@@ -140,23 +142,47 @@ impl StrataApp {
             ))
             .child(rows_card(
                 &t,
-                vec![row(&t)
-                    .child(row_icon("power", BadgeTone::Muted, &t))
-                    .child(row_text(
-                        "Stage for next boot only",
-                        "Use --boot instead of switching the running session",
-                        &t,
-                    ))
-                    .child(checkbox_row(
-                        "lc-boot-chk",
-                        self.lifecycle.boot_only,
-                        "",
-                        &t,
-                        cx.listener(|this, _, _, cx| {
-                            this.lifecycle.boot_only = !this.lifecycle.boot_only;
-                            cx.notify();
-                        }),
-                    ))],
+                vec![
+                    row(&t)
+                        .child(row_icon("power", BadgeTone::Muted, &t))
+                        .child(row_text(
+                            "Stage for next boot only",
+                            "Use --boot instead of switching the running session",
+                            &t,
+                        ))
+                        .child(checkbox_row(
+                            "lc-boot-chk",
+                            self.lifecycle.boot_only,
+                            "",
+                            &t,
+                            cx.listener(|this, _, _, cx| {
+                                this.lifecycle.boot_only = !this.lifecycle.boot_only;
+                                cx.notify();
+                            }),
+                        )),
+                    row(&t)
+                        .child(row_icon("updates", BadgeTone::Info, &t))
+                        .child(row_text(
+                            "Update flake.lock inputs",
+                            "Refresh all unlocked inputs (nixpkgs, disko) in a writable development checkout",
+                            &t,
+                        ))
+                        .child(btn_click(
+                            "lc-update-flake",
+                            "Update flake.lock",
+                            BtnVariant::Regular,
+                            self.worker_busy,
+                            &t,
+                            cx.listener(|this, _, _, cx| {
+                                let cfg = this.cfg.clone();
+                                this.run_with_progress(
+                                    "Updating flake.lock inputs",
+                                    move |on_progress| update_flake_inputs(&cfg, on_progress),
+                                    cx,
+                                );
+                            }),
+                        )),
+                ],
             ));
 
         let active_gen = self

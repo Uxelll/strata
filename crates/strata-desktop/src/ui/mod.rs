@@ -26,17 +26,20 @@ mod software;
 mod state;
 mod text_input;
 mod workers;
+mod workspace;
 
 use crate::config::AppConfig;
-use crate::lifecycle::{get_manifest_diff, get_system_status};
+use crate::lifecycle::{get_manifest_diff, get_system_status_with_doc};
 use crate::packages::compute_package_sync_for_config;
-use crate::state::load_or_default_manifest;
+use crate::state::{
+    default_manifest_template, load_manifest, load_or_default_manifest, origin_manifest_template,
+};
 use crate::theme::{current_theme_id, get_theme, tokens_for_theme, DesignTokens};
 
 use design_system::{icon, notice, BadgeTone};
 use gpui::{
-    actions, div, prelude::*, px, size, AnyElement, App, Application, Bounds, Context, FocusHandle,
-    Focusable, KeyBinding, Window, WindowBounds, WindowOptions,
+    actions, div, prelude::*, px, size, AnyElement, App, Application, Bounds, Context, Entity,
+    FocusHandle, Focusable, KeyBinding, Window, WindowBounds, WindowOptions,
 };
 use state::*;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -62,6 +65,10 @@ pub struct StrataApp {
     pub installer_mode: bool,
     pub sidebar_open: bool,
     pub menu_open: bool,
+    pub tasks_open: bool,
+    pub cart_open: bool,
+    pub task_query: Entity<TextInput>,
+    pub completion_summary: Option<workspace::CompletionSummary>,
     expanded_sections: HashSet<&'static str>,
     pub console_visible: bool,
     pub console_expanded: bool,
@@ -234,6 +241,10 @@ impl StrataApp {
             installer_mode,
             sidebar_open: false,
             menu_open: false,
+            tasks_open: false,
+            cart_open: false,
+            task_query: mk_input("Describe a task or search features…", "", cx),
+            completion_summary: None,
             expanded_sections: HashSet::new(),
             console_visible: false,
             console_expanded: false,
@@ -260,6 +271,7 @@ impl StrataApp {
             },
             diag: DiagnosticsState::default(),
             packages: PackagesState {
+                inventory: Default::default(),
                 tab: 0,
                 add_input: {
                     let ent = mk_input(
@@ -290,6 +302,7 @@ impl StrataApp {
                     ent
                 },
                 filter_input: mk_input("Filter declared packages...", "", cx),
+                flatpak_input: mk_input("Flathub app ID, e.g. com.discordapp.Discord", "", cx),
                 sort_asc: true,
                 selected: HashSet::new(),
                 verify_cache: HashMap::new(),
@@ -304,6 +317,9 @@ impl StrataApp {
                 last_search_query: String::new(),
                 last_search_hits: Vec::new(),
                 last_search_error: None,
+                devenv_projects: None,
+                devenv_loading: false,
+                devenv_scan_seq: 0,
             },
             persist: PersistenceState {
                 preset: "workstation".into(),
@@ -468,6 +484,7 @@ impl StrataApp {
                 gpus_cache: Vec::new(),
                 prime_cache: None,
                 preseed_imported: false,
+                selected_disk: None,
                 mounts_cache: String::new(),
             },
         };
@@ -485,9 +502,11 @@ impl StrataApp {
 
         let inputs = [
             &self.lifecycle.clean_since,
+            &self.task_query,
             &self.packages.add_input,
             &self.packages.nix_search_input,
             &self.packages.filter_input,
+            &self.packages.flatpak_input,
             &self.persist.path_input,
             &self.persist.search_input,
             &self.profiles.feature_search,
@@ -551,8 +570,20 @@ impl StrataApp {
     }
 
     pub fn refresh_shell_snapshot(&mut self, cx: &mut Context<Self>) {
-        let doc = load_or_default_manifest(&self.cfg);
-        let status = get_system_status(&self.cfg);
+        let doc_res = load_manifest(&self.cfg.manifest_path.value);
+        let manifest_exists = doc_res.is_ok() || self.cfg.manifest_path.value.exists();
+        let status = get_system_status_with_doc(
+            &self.cfg,
+            manifest_exists,
+            doc_res.as_ref().map_err(|e| e.as_str()),
+        );
+        let doc = doc_res.unwrap_or_else(|_| {
+            if std::env::var("STRATA_EDITION").as_deref() == Ok("standard") {
+                default_manifest_template()
+            } else {
+                origin_manifest_template()
+            }
+        });
         let diff = get_manifest_diff(&self.cfg);
         let pkg_sync = compute_package_sync_for_config(&self.cfg, &doc);
         self.cached_shell = Some(ShellSnapshot {
@@ -584,9 +615,15 @@ impl StrataApp {
         if target == "packages" {
             self.packages.detail = None;
         }
+        if target == "overview" {
+            self.completion_summary = None;
+        }
         self.active_page = target.clone();
         self.sidebar_open = false;
         self.menu_open = false;
+        self.tasks_open = false;
+        self.cart_open = false;
+        self.task_query.update(cx, |input, cx| input.clear(cx));
         self.refresh_page_if_dirty(&target, cx);
         cx.notify();
     }
@@ -750,22 +787,45 @@ impl StrataApp {
     fn close_overlays(&mut self, cx: &mut Context<Self>) {
         self.menu_open = false;
         self.sidebar_open = false;
-        cx.notify();
-        if self.console_visible {
-            self.console_visible = false;
+        if self.active_modal.is_some() {
+            self.close_active_modal(cx);
             return;
         }
-        self.close_active_modal(cx);
+        if self.console_visible {
+            self.console_visible = false;
+            cx.notify();
+            return;
+        }
+        if self.tasks_open {
+            self.tasks_open = false;
+            self.task_query.update(cx, |i, cx| i.clear(cx));
+            cx.notify();
+            return;
+        }
+        if self.cart_open {
+            self.cart_open = false;
+            cx.notify();
+            return;
+        }
+        if !self.installer_mode && self.active_page != "overview" {
+            self.switch_to_page("overview", cx);
+            return;
+        }
+        if !self.installer_mode && self.completion_summary.is_some() {
+            self.completion_summary = None;
+        }
+        cx.notify();
     }
-}
 
-impl Render for StrataApp {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_installer_root(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let t = self.tokens;
         let compact = window.viewport_size().width < px(920.0);
         let header = self.render_headerbar(compact, cx);
         let page_body = self.render_active_page(window, cx);
-
         let error_banner = self.status_banner.as_ref().filter(|(ok, _)| !*ok).map(|(_, msg)| {
             notice(
                 BadgeTone::Err,
@@ -792,16 +852,10 @@ impl Render for StrataApp {
                 &t,
             )
         });
-
-        let content_max = if self.installer_mode { 728.0 } else { 1000.0 };
-        let scroll_id = if self.installer_mode {
-            format!("installer-step-{}", self.installer.current_step)
-        } else {
-            format!("page-{}", self.active_page)
-        };
+        let scroll_id = format!("installer-step-{}", self.installer.current_step);
         let page_content = div()
             .w_full()
-            .max_w(px(content_max))
+            .max_w(px(728.0))
             .mx_auto()
             .px(px(if compact { 20.0 } else { 32.0 }))
             .py(px(if compact { 18.0 } else { 26.0 }))
@@ -810,8 +864,7 @@ impl Render for StrataApp {
             .gap(px(18.0))
             .when_some(error_banner, |d, banner| d.child(banner))
             .child(page_body);
-
-        let main_column = div()
+        div()
             .flex_1()
             .min_w(px(0.0))
             .min_h_0()
@@ -829,8 +882,14 @@ impl Render for StrataApp {
                     .w_full()
                     .overflow_y_scroll()
                     .child(page_content),
-            );
+            )
+            .into_any_element()
+    }
+}
 
+impl Render for StrataApp {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = self.tokens;
         let mut root = div()
             .id("strata-root")
             .track_focus(&self.focus_handle)
@@ -862,52 +921,61 @@ impl Render for StrataApp {
             .flex_row()
             .overflow_hidden();
 
-        if !self.installer_mode && !compact {
-            root = root.child(self.render_sidebar(cx));
-        }
-        root = root.child(main_column);
+        if self.installer_mode {
+            root = root.child(self.render_installer_root(window, cx));
+        } else {
+            let topbar = self.render_workspace_topbar(cx);
+            let body = self.render_workspace_overview(window, cx);
+            let main_column = div()
+                .flex_1()
+                .min_w(px(0.0))
+                .min_h_0()
+                .h_full()
+                .flex()
+                .flex_col()
+                .bg(t.window_bg)
+                .child(topbar)
+                .child(
+                    div()
+                        .id("workspace-scroll")
+                        .flex_1()
+                        .min_h_0()
+                        .min_w_0()
+                        .w_full()
+                        .flex()
+                        .justify_center()
+                        .overflow_y_scroll()
+                        .child(body),
+                );
+            root = root.child(main_column);
 
-        if !self.installer_mode && compact && self.sidebar_open {
-            let sidebar = self.render_sidebar(cx);
-            root = root.child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .flex()
-                    .flex_row()
-                    .child(sidebar)
-                    .child(
-                        div()
-                            .id("sidebar-backdrop")
-                            .flex_1()
-                            .h_full()
-                            .bg(gpui::hsla(0.0, 0.0, 0.0, if t.is_light { 0.32 } else { 0.5 }))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.sidebar_open = false;
-                                cx.notify();
-                            })),
-                    ),
-            );
-        }
+            if self.tasks_open {
+                root = root.child(self.render_task_catalog_overlay(cx));
+            } else if self.cart_open {
+                root = root.child(self.render_cart_overlay(cx));
+            } else if self.active_page != "overview" && self.active_page != "installer" {
+                root = root.child(self.render_active_tool_layer(window, cx));
+            }
 
-        if self.menu_open && !self.installer_mode {
-            let menu = self.render_menu(cx);
-            root = root.child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .child(
-                        div()
-                            .id("menu-backdrop")
-                            .absolute()
-                            .inset_0()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.menu_open = false;
-                                cx.notify();
-                            })),
-                    )
-                    .child(menu),
-            );
+            if self.menu_open && !self.tasks_open && !self.cart_open && self.active_page == "overview" {
+                let menu = self.render_menu(cx);
+                root = root.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .child(
+                            div()
+                                .id("menu-backdrop")
+                                .absolute()
+                                .inset_0()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.menu_open = false;
+                                    cx.notify();
+                                })),
+                        )
+                        .child(menu),
+                );
+            }
         }
 
         root = root.children(self.render_modal_overlay(cx));

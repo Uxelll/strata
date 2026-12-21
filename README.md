@@ -38,7 +38,13 @@ StrataOS combines a guided installer and native control center with a reproducib
 
 Older v2 manifests are accepted. The installer and system builder ignore retired watcher settings, including `selfHeal` and `resilience`. Remove those settings from any direct NixOS module overrides. Rebuild to apply the service changes. Use Diagnostics for on-demand checks. Background remediation, predictive maintenance deferral and post-activation verification are no longer available.
 
-Use Packages for declarative software changes. Existing user profiles remain on disk and can be managed with `nix profile`. Update flake inputs from the flake directory with `nix flake update` and review the lockfile before rebuilding. Use KDE for session display changes or the manifest for reproducible monitor settings.
+**Software** shows saved Nix declarations and whether they are active. Review and apply a rebuild to activate pending changes. Built-in package reasons come from the evaluated system inventory in `/etc/strata/builtins.json`. An edited or offline profile can show estimated defaults until activation.
+
+- **Sources** installs Flatpaks immediately after confirmation. The minimal persistence preset uses the user installation. Other presets use the system installation.
+- **Dev Envs** previews files under `~/Projects`. Enable `programs.strataSuite.projectTools` in a NixOS module for devenv and direnv. Review each project before running `direnv allow`. Rescan after an interrupted setup. Recovery requires an unchanged generated `devenv.nix`.
+- NixOS modules can set `programs.strataSuite.extras` and `programs.strataSuite.appImages` independently. See [Tack pins](docs/tack-pins.md) for opt-in MangoHud updates and recovery.
+
+Existing user profiles remain on disk and can be managed with `nix profile`. Update flake inputs from the flake directory with `nix flake update` and review the lockfile before rebuilding. Use KDE for session display changes or the manifest for reproducible monitor settings.
 
 ## Repository Structure
 
@@ -97,6 +103,28 @@ Use Packages for declarative software changes. Existing user profiles remain on 
 
 ## Quick Start
 
+### Developing the installer without a USB
+
+From a local Wayland or X11 session, enter the development shell once.
+
+```bash
+nix develop
+just installer
+```
+
+Edit the Rust code, close the window with **Ctrl+Q**, then rerun `just installer`.
+The first run compiles the desktop with Cargo using the pinned Nix sources.
+Subsequent runs reuse `target/`. The preview starts in simulation with a
+synthetic 64 GiB drive and a temporary home. Host disks, network and privilege
+services stay unavailable even if you exit simulation. Use dummy data.
+
+For boot and packaging changes, run `nix build .#origin-iso` once, then
+`just vm-iso` to boot `result/iso/*.iso` in a UEFI VM. For a different Nix
+output link use `just vm-iso result-iso`. Each launch uses 6 GiB RAM and a
+fresh 40 GiB sparse disk that is discarded when QEMU exits. Reopening the VM
+reuses the image. Rebuild to include source changes. Use `just test-ui` for
+automated window checks on a virtual display.
+
 ### 1. Installing StrataOS
 
 **Fast path: prepare an Origin USB once.** On an x86-64 Linux build machine,
@@ -113,7 +141,15 @@ menu. The GUI is already built. The larger image includes the pinned Nix inputs
 and the packages used by `manifest.origin.json`. Nix reuses matching store
 paths while building your actual configuration. Keep networking available for
 hardware-specific packages, custom selections and missing build dependencies.
-Writing the system to disk and installing the bootloader still take time.
+For a smaller network-dependent image, build `.#origin-iso-lite`. It launches
+the installer directly in Cage. The seeded image realizes the selected system
+in the live environment before partitioning. The Lite image checks live-store
+capacity, evaluates the selected configuration before partitioning, and
+realizes it into the target store after partitioning so the default
+installation fits the documented 6 GiB VM. If evaluation fails, check the
+network and selected profile, then retry with the disk unchanged. Run
+`just vm-lite` to complete an installation acceptance test from the Lite ISO
+in that 6 GiB configuration.
 
 **Alternative: stock NixOS LiveCD** (builds the installer on first use).
 

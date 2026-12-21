@@ -19,7 +19,9 @@ verify() {
     return 1
   fi
   local nix_cmd=(nix --extra-experimental-features 'nix-command flakes')
-  local build=("${nix_cmd[@]}" build --no-link --no-update-lock-file --cores 5 --max-jobs 1 -L)
+  local cores=${STRATA_VERIFY_CORES:-$(nproc 2>/dev/null || echo 4)}
+  local jobs=${STRATA_VERIFY_JOBS:-2}
+  local build=("${nix_cmd[@]}" build --no-link --no-update-lock-file --cores "$cores" --max-jobs "$jobs" -L)
   local system desktop
   case "$mode" in
     check-fast)
@@ -40,15 +42,39 @@ verify() {
       system=$("${nix_cmd[@]}" eval --impure --raw --expr builtins.currentSystem)
       local checks=(app)
       if [[ $mode == check ]]; then
-        checks+=(origin stateless storage performance network security desktop design-system orchestration matrix)
+        checks+=(origin stateless storage performance network security desktop design-system orchestration matrix tack-pins)
       fi
-      echo "Running ${#checks[@]} Strata checks for $system, including Rust tests..."
-      # Release each NixOS evaluation before loading the next profile set.
-      local target
+      echo "Running ${#checks[@]} Strata checks for $system (cores=$cores, max-jobs=$jobs)..."
+      local target targets=()
       for target in "${checks[@]}"; do
-        echo "==> $target"
-        "${build[@]}" ".#checks.$system.$target"
+        targets+=(".#checks.$system.$target")
       done
+      if [[ ${STRATA_VERIFY_SERIAL:-0} == 1 ]]; then
+        # Release each NixOS evaluation before loading the next profile set.
+        for target in "${targets[@]}"; do
+          echo "==> $target"
+          "${build[@]}" "$target"
+        done
+      elif [[ $mode == check && $jobs -ge 2 ]]; then
+        # Split the heaviest NixOS evaluations across parallel Nix processes
+        # so multi-core hosts aren't bottlenecked on one single-threaded evaluator.
+        local pids=() fail=0
+        local g1=(".#checks.$system.matrix")
+        local g2=(".#checks.$system.performance" ".#checks.$system.app" ".#checks.$system.orchestration" ".#checks.$system.stateless")
+        local g3=(".#checks.$system.desktop" ".#checks.$system.origin" ".#checks.$system.storage" ".#checks.$system.network" ".#checks.$system.security" ".#checks.$system.design-system" ".#checks.$system.tack-pins")
+        local per_group_cores=$(( (cores + 2) / 3 ))
+        (( per_group_cores < 1 )) && per_group_cores=1
+        local gbuild=("${nix_cmd[@]}" build --no-link --no-update-lock-file --cores "$per_group_cores" --max-jobs 1 -L)
+        "${gbuild[@]}" "${g1[@]}" & pids+=($!)
+        "${gbuild[@]}" "${g2[@]}" & pids+=($!)
+        "${gbuild[@]}" "${g3[@]}" & pids+=($!)
+        for pid in "${pids[@]}"; do
+          wait "$pid" || fail=1
+        done
+        return "$fail"
+      else
+        "${build[@]}" "${targets[@]}"
+      fi
       ;;
   esac
 }

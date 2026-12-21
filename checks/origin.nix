@@ -12,7 +12,16 @@ let
     };
   }).config;
 
+  originGnomeCfg = (strataLib.mkStrataSystem {
+    strata = {
+      edition = "origin";
+      desktop.environment = "gnome";
+      storage.disk = "/dev/vda";
+    };
+  }).config;
+
   originOverrideCfg = (strataLib.mkStrataSystem {
+    modules = [ { programs.strataSuite = { projectTools = true; appImages = false; }; } ];
     strata = {
       edition = "origin";
       hostname = "origin-custom";
@@ -62,6 +71,9 @@ let
     (!(originOverrideCfg.systemd.services ? strata-post-activation-verify))
     # 0. All Origin evaluation targets pass all contract assertions cleanly
     (failedAssertions originDesktopCfg == [ ])
+    (failedAssertions originGnomeCfg == [ ])
+    (originGnomeCfg.services.desktopManager.gnome.enable)
+    (!originGnomeCfg.services.gnome.evolution-data-server.enable)
     (failedAssertions originOverrideCfg == [ ])
     (failedAssertions originServerCfg == [ ])
     (failedAssertions originManifestCfg == [ ])
@@ -78,8 +90,11 @@ let
     (originDesktopCfg.strata.theme.palette == "origin-stone")
     (originDesktopCfg.strata.persistence.preset == "minimal")
     (!(builtins.elem "/var/lib/flatpak" (mountWants originDesktopCfg)))
+    (!((builtins.fromJSON originDesktopCfg.environment.etc."strata/builtins.json".text) ? ripgrep))
+    (!((builtins.fromJSON originDesktopCfg.environment.etc."strata/builtins.json".text) ? mpv))
     (originDesktopCfg.strata.features.flatpak == false)
     (originDesktopCfg.services.flatpak.enable == false)
+    (!(originDesktopCfg.systemd.services ? strata-flatpak-flathub))
     (originDesktopCfg.strata.desktop.kdeConnect == false)
     (!originDesktopCfg.programs.kde-pim.enable)
     (lib.intersectLists [
@@ -123,6 +138,12 @@ let
     (originOverrideCfg.services.chrony.enableNTS == true)
     (originOverrideCfg.strata.features.flatpak == true)
     (originOverrideCfg.services.flatpak.enable == true)
+    (originOverrideCfg.systemd.services ? strata-flatpak-flathub)
+    (originOverrideCfg.systemd.services.strata-flatpak-flathub.serviceConfig.User == originOverrideCfg.strata.username)
+    (lib.hasInfix "remote-add --user" originOverrideCfg.systemd.services.strata-flatpak-flathub.script)
+    (!originOverrideCfg.programs.appimage.enable)
+    (originOverrideCfg.programs.direnv.enable)
+    ((builtins.fromJSON originOverrideCfg.environment.etc."strata/builtins.json".text).devenv == "Project environments")
 
     # 7. Headless Origin server purity (no GUI or browser policies)
     (originServerCfg.strata.desktop.enable == false)

@@ -6,7 +6,7 @@
 
 use crate::config::AppConfig;
 use crate::json::JsonValue;
-use crate::lifecycle::load_active_baseline_manifest;
+use crate::lifecycle::{load_active_baseline_manifest, DiffSource};
 use crate::lock::write_private_file_atomic;
 use crate::schema::is_valid_pkg_attr;
 use crate::state::list_packages;
@@ -15,7 +15,7 @@ use std::env;
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BuiltinPackage {
@@ -229,7 +229,18 @@ pub const DESKTOP_BUILTIN_PACKAGES: &[BuiltinPackage] = &[
 pub fn builtin_packages_for_manifest(doc: &JsonValue) -> Vec<BuiltinPackage> {
     let mut out =
         Vec::with_capacity(CORE_BUILTIN_PACKAGES.len() + DESKTOP_BUILTIN_PACKAGES.len() + 8);
-    out.extend_from_slice(CORE_BUILTIN_PACKAGES);
+    let origin = doc.get("edition").and_then(JsonValue::as_str) == Some("origin");
+    let plasma = doc
+        .get_path(&["desktop", "environment"])
+        .and_then(JsonValue::as_str)
+        != Some("gnome");
+    out.extend(CORE_BUILTIN_PACKAGES.iter().copied().filter(|b| {
+        !origin
+            || !matches!(
+                b.attr,
+                "wget" | "btop" | "fastfetch" | "ripgrep" | "fd" | "tree" | "neovim"
+            )
+    }));
 
     let profile = doc
         .get("profile")
@@ -241,7 +252,10 @@ pub fn builtin_packages_for_manifest(doc: &JsonValue) -> Vec<BuiltinPackage> {
         .unwrap_or(profile != "server");
 
     if desktop_enabled {
-        out.extend_from_slice(DESKTOP_BUILTIN_PACKAGES);
+        out.extend(DESKTOP_BUILTIN_PACKAGES.iter().copied().filter(|b| {
+            (plasma || !b.attr.starts_with("kdePackages."))
+                && (!origin || !matches!(b.attr, "mpv" | "imv" | "fzf" | "playerctl"))
+        }));
     }
 
     let feat = |name: &str, default: bool| -> bool {
@@ -263,6 +277,11 @@ pub fn builtin_packages_for_manifest(doc: &JsonValue) -> Vec<BuiltinPackage> {
         });
     }
     if feat("containers", false) {
+        out.push(BuiltinPackage {
+            attr: "distrobox",
+            group: "Feature: Containers",
+            description: "Container integration",
+        });
         out.push(BuiltinPackage {
             attr: "podman",
             group: "Feature: Containers",
@@ -290,7 +309,7 @@ pub fn builtin_packages_for_manifest(doc: &JsonValue) -> Vec<BuiltinPackage> {
             description: "KDE multi-page document scanner",
         });
     }
-    if feat("flatpak", true) && desktop_enabled {
+    if feat("flatpak", !origin) && desktop_enabled {
         out.push(BuiltinPackage {
             attr: "flatpak",
             group: "Feature: Flatpak",
@@ -299,6 +318,43 @@ pub fn builtin_packages_for_manifest(doc: &JsonValue) -> Vec<BuiltinPackage> {
     }
 
     out
+}
+
+pub fn profile_inventory(cfg: &AppConfig, doc: &JsonValue) -> HashMap<String, String> {
+    if let Some(path) = crate::lifecycle::activated_manifest_path(cfg) {
+        if let Ok(active) = crate::state::load_manifest(&path) {
+            if ["profile", "edition"]
+                .iter()
+                .all(|k| doc.get(k) == active.get(k))
+                && ["environment", "enable"].iter().all(|k| {
+                    doc.get_path(&["desktop", k])
+                        .is_none_or(|v| Some(v) == active.get_path(&["desktop", k]))
+                })
+                && [
+                    "containers",
+                    "gaming",
+                    "scanning",
+                    "flatpak",
+                    "virtualization",
+                ]
+                .iter()
+                .all(|k| {
+                    doc.get_path(&["features", k])
+                        .is_none_or(|v| Some(v) == active.get_path(&["features", k]))
+                })
+            {
+                if let Ok(raw) = fs::read(path.with_file_name("builtins.json")) {
+                    if let Ok(map) = serde_json::from_slice(&raw) {
+                        return map;
+                    }
+                }
+            }
+        }
+    }
+    builtin_packages_for_manifest(doc)
+        .into_iter()
+        .map(|b| (b.attr.into(), b.group.into()))
+        .collect()
 }
 
 pub fn builtin_package_group(doc: &JsonValue, attr: &str) -> Option<&'static str> {
@@ -735,7 +791,7 @@ pub fn verify_declared_packages(
     parse_verify_json(&stdout)
 }
 
-type AttrIndexCache = Mutex<Option<(String, Vec<String>)>>;
+type AttrIndexCache = Mutex<Option<(String, Arc<Vec<String>>)>>;
 static ATTR_INDEX_CACHE: OnceLock<AttrIndexCache> = OnceLock::new();
 static HIT_META_CACHE: OnceLock<Mutex<HashMap<String, PackageSearchHit>>> = OnceLock::new();
 
@@ -763,6 +819,26 @@ fn attr_index_cache_path(rev: &str) -> Option<PathBuf> {
         .map(|h| PathBuf::from(h).join(format!(".cache/strata/nixpkgs-index-{}.json", rev)))
 }
 
+#[inline]
+fn contains_ascii_ci(haystack: &str, needle_lower: &str) -> bool {
+    let h = haystack.as_bytes();
+    let n = needle_lower.as_bytes();
+    if n.is_empty() {
+        return true;
+    }
+    if n.len() > h.len() {
+        return false;
+    }
+    h.windows(n.len()).any(|w| w.eq_ignore_ascii_case(n))
+}
+
+#[inline]
+fn starts_with_ascii_ci(haystack: &str, prefix_lower: &str) -> bool {
+    let h = haystack.as_bytes();
+    let p = prefix_lower.as_bytes();
+    h.len() >= p.len() && h[..p.len()].eq_ignore_ascii_case(p)
+}
+
 /// Filters and ranks a cached nixpkgs attribute index in pure Rust (<5 ms across 100k+ entries).
 pub fn filter_and_rank_attr_index(index: &[String], query: &str, limit: usize) -> Vec<String> {
     let trimmed = query.trim();
@@ -784,14 +860,16 @@ pub fn filter_and_rank_attr_index(index: &[String], query: &str, limit: usize) -
     let mut infix = Vec::new();
 
     for attr in index {
-        let lower = attr.to_ascii_lowercase();
-        if !tokens.iter().all(|t| lower.contains(t.as_str())) {
+        if !tokens
+            .iter()
+            .all(|t| contains_ascii_ci(attr.as_str(), t.as_str()))
+        {
             continue;
         }
-        let leaf = lower.rsplit('.').next().unwrap_or(&lower);
-        if leaf == first_tok {
+        let leaf = attr.rsplit('.').next().unwrap_or(attr.as_str());
+        if leaf.eq_ignore_ascii_case(first_tok.as_str()) {
             exact.push(attr.clone());
-        } else if leaf.starts_with(first_tok.as_str()) {
+        } else if starts_with_ascii_ci(leaf, first_tok.as_str()) {
             prefix.push(attr.clone());
         } else if exact.len() + prefix.len() + infix.len() < capped * 4 {
             infix.push(attr.clone());
@@ -810,13 +888,13 @@ pub fn filter_and_rank_attr_index(index: &[String], query: &str, limit: usize) -
         .collect()
 }
 
-fn load_or_build_attr_index(cfg: &AppConfig) -> Option<(String, Vec<String>)> {
+fn load_or_build_attr_index(cfg: &AppConfig) -> Option<(String, Arc<Vec<String>>)> {
     let rev = locked_nixpkgs_rev(cfg)?;
     let mem = ATTR_INDEX_CACHE.get_or_init(|| Mutex::new(None));
     if let Ok(guard) = mem.lock() {
         if let Some((cached_rev, attrs)) = guard.as_ref() {
             if cached_rev == &rev && !attrs.is_empty() {
-                return Some((rev, attrs.clone()));
+                return Some((rev, Arc::clone(attrs)));
             }
         }
     }
@@ -826,10 +904,11 @@ fn load_or_build_attr_index(cfg: &AppConfig) -> Option<(String, Vec<String>)> {
         if let Ok(raw) = fs::read_to_string(p) {
             if let Ok(attrs) = serde_json::from_str::<Vec<String>>(&raw) {
                 if !attrs.is_empty() {
+                    let shared = Arc::new(attrs);
                     if let Ok(mut guard) = mem.lock() {
-                        *guard = Some((rev.clone(), attrs.clone()));
+                        *guard = Some((rev.clone(), Arc::clone(&shared)));
                     }
-                    return Some((rev, attrs));
+                    return Some((rev, shared));
                 }
             }
         }
@@ -847,10 +926,11 @@ fn load_or_build_attr_index(cfg: &AppConfig) -> Option<(String, Vec<String>)> {
             let _ = write_private_file_atomic(p, &bytes);
         }
     }
+    let shared = Arc::new(attrs);
     if let Ok(mut guard) = mem.lock() {
-        *guard = Some((rev.clone(), attrs.clone()));
+        *guard = Some((rev.clone(), Arc::clone(&shared)));
     }
-    Some((rev, attrs))
+    Some((rev, shared))
 }
 
 pub fn search_nixpkgs(
@@ -932,10 +1012,448 @@ pub fn search_nixpkgs(
     parse_search_json(&stdout)
 }
 
+/// Validates a Flathub/Flatpak reverse-DNS app ID (rejects flags, spaces, and unsafe chars).
+pub fn is_valid_flatpak_id(app_id: &str) -> bool {
+    let s = app_id.trim();
+    !s.is_empty()
+        && s.len() <= 128
+        && !s.starts_with('-')
+        && s.split('.').count() >= 3
+        && s.split('.').all(|part| !part.is_empty())
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FlatpakScope {
+    User,
+    System,
+}
+
+impl FlatpakScope {
+    pub fn is_user(self) -> bool {
+        matches!(self, FlatpakScope::User)
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            FlatpakScope::User => "this user",
+            FlatpakScope::System => "all users",
+        }
+    }
+}
+
+fn effective_preset(doc: &JsonValue) -> String {
+    let origin = doc.get("edition").and_then(JsonValue::as_str) == Some("origin");
+    doc.get_path(&["persistence", "preset"])
+        .and_then(JsonValue::as_str)
+        .unwrap_or(if origin { "minimal" } else { "workstation" })
+        .to_string()
+}
+
+fn effective_flatpak_enabled(doc: &JsonValue) -> bool {
+    let origin = doc.get("edition").and_then(JsonValue::as_str) == Some("origin");
+    doc.get_path(&["features", "flatpak"])
+        .and_then(JsonValue::as_bool)
+        .unwrap_or(!origin)
+}
+
+fn effective_username(doc: &JsonValue) -> String {
+    doc.get("username")
+        .and_then(JsonValue::as_str)
+        .unwrap_or("user")
+        .to_string()
+}
+
+fn unescape_mount_path(raw: &str) -> String {
+    let unescaped = raw
+        .replace("\\040", " ")
+        .replace("\\011", "\t")
+        .replace("\\012", "\n")
+        .replace("\\134", "\\");
+    if unescaped.len() > 1 {
+        unescaped.trim_end_matches('/').to_string()
+    } else {
+        unescaped
+    }
+}
+
+fn path_persistently_mounted(path: &str, mountinfo: &str) -> bool {
+    let path = path.trim_end_matches('/');
+    let path = if path.is_empty() { "/" } else { path };
+    let mut best: Option<(usize, &str)> = None;
+    for line in mountinfo.lines() {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        if fields.len() < 6 {
+            continue;
+        }
+        let Some(sep) = fields.iter().position(|f| *f == "-") else {
+            continue;
+        };
+        let Some(fstype) = fields.get(sep + 1) else {
+            continue;
+        };
+        let mp = unescape_mount_path(fields[4]);
+        let covers = if mp == "/" {
+            path.starts_with('/')
+        } else {
+            path == mp || path.starts_with(&format!("{}/", mp))
+        };
+        if covers && best.map(|(len, _)| mp.len() > len).unwrap_or(true) {
+            best = Some((mp.len(), fstype));
+        }
+    }
+    let Some((_, fstype)) = best else {
+        return false;
+    };
+    !matches!(
+        fstype,
+        "tmpfs" | "ramfs" | "overlay" | "squashfs" | "iso9660"
+    )
+}
+
+fn ledger_lists_persistent_dir(ledger: &JsonValue, target: &str, home: &str) -> bool {
+    let (key, expected) = match std::path::Path::new(target).strip_prefix(home) {
+        Ok(relative) => ("userDirectories", relative),
+        Err(_) => ("systemDirectories", std::path::Path::new(target)),
+    };
+    let Some(entries) = ledger.get(key).and_then(JsonValue::as_array) else {
+        return false;
+    };
+    entries.iter().filter_map(JsonValue::as_str).any(|entry| {
+        let entry = entry.trim_end_matches('/');
+        !entry.is_empty() && expected.starts_with(entry)
+    })
+}
+
+pub fn resolve_flatpak_scope_from_state(
+    desired: &JsonValue,
+    active: Option<&JsonValue>,
+    ledger: Option<&JsonValue>,
+    mountinfo: &str,
+    home: &str,
+    target_path: &str,
+    require_active: bool,
+) -> Result<FlatpakScope, String> {
+    if require_active && active.is_none() {
+        return Err(
+            "Active generation manifest is unavailable; cannot verify which Flatpak storage scope is persistent. Reboot into the active generation and retry."
+                .into(),
+        );
+    }
+    if let Some(active) = active {
+        let pending = effective_preset(desired) != effective_preset(active)
+            || effective_flatpak_enabled(desired) != effective_flatpak_enabled(active)
+            || effective_username(desired) != effective_username(active);
+        if pending {
+            return Err(
+                "Saved configuration has pending persistence or Flatpak changes that are not active yet. Rebuild and switch to apply them before installing Flatpak apps so the installation scope matches persistent storage."
+                    .into(),
+            );
+        }
+    }
+    let state = active.unwrap_or(desired);
+    if !effective_flatpak_enabled(state) {
+        return Err(
+            "Flatpak is not enabled in the active generation. Enable it and rebuild/switch first."
+                .into(),
+        );
+    }
+    let scope = if effective_preset(state) == "minimal" {
+        FlatpakScope::User
+    } else {
+        FlatpakScope::System
+    };
+    if !path_persistently_mounted(target_path, mountinfo) {
+        return Err(format!(
+            "Flatpak scope for {} ({}) requires persistent storage at {}, but the active mount table does not show it as persistent. Rebuild/switch or fix persistence before installing.",
+            scope.label(),
+            effective_username(state),
+            target_path
+        ));
+    }
+    if let Some(ledger) = ledger {
+        if !ledger_lists_persistent_dir(ledger, target_path, home) {
+            return Err(format!(
+                "Active generation persistence ledger does not declare persistent Flatpak storage for scope '{}' at {}.",
+                scope.label(),
+                target_path
+            ));
+        }
+    }
+    Ok(scope)
+}
+
+fn is_installed_system_config(cfg: &AppConfig) -> bool {
+    if matches!(
+        cfg.manifest_path.value.to_str(),
+        Some(
+            "/persist/etc/nixos/manifest.json"
+                | "/etc/nixos/manifest.json"
+                | "/etc/strata/flake/manifest.json"
+        )
+    ) {
+        return true;
+    }
+    if cfg
+        .flake_dir
+        .value
+        .to_str()
+        .is_some_and(|p| p == "/etc/strata/flake" || p.starts_with("/etc/strata/"))
+    {
+        return true;
+    }
+    let canon =
+        fs::canonicalize(&cfg.flake_dir.value).unwrap_or_else(|_| cfg.flake_dir.value.clone());
+    canon == PathBuf::from("/persist/etc/nixos") || canon == PathBuf::from("/etc/nixos")
+}
+
+pub fn flatpak_install_scope(cfg: &AppConfig, desired: &JsonValue) -> Result<FlatpakScope, String> {
+    let require_active = is_installed_system_config(cfg) && !cfg.dry_run.value;
+    let active = match load_active_baseline_manifest(cfg) {
+        Some((doc, DiffSource::ActivatedGeneration)) => Some(doc),
+        Some((doc, _)) if !require_active => Some(doc),
+        _ => None,
+    };
+    let ledger_path = env::var("STRATA_PERSISTENCE_JSON")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/etc/strata/persistence.json"));
+    let ledger = fs::read_to_string(&ledger_path)
+        .ok()
+        .and_then(|raw| JsonValue::parse(&raw).ok());
+    let mountinfo_path = env::var("STRATA_MOUNTINFO")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/proc/self/mountinfo"));
+    let mountinfo = fs::read_to_string(&mountinfo_path).unwrap_or_default();
+    let state = active.as_ref().unwrap_or(desired);
+    let home = env::var("HOME").map_err(|_| "Cannot determine Flatpak home directory")?;
+    let variable = |key| {
+        env::var_os(key)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    };
+    let installation = if effective_preset(state) == "minimal" {
+        variable("FLATPAK_USER_DIR").unwrap_or_else(|| {
+            variable("XDG_DATA_HOME")
+                .unwrap_or_else(|| PathBuf::from(&home).join(".local/share"))
+                .join("flatpak")
+        })
+    } else {
+        variable("FLATPAK_SYSTEM_DIR").unwrap_or_else(|| PathBuf::from("/var/lib/flatpak"))
+    };
+    let installation = resolve_installation_path(&installation)?;
+    resolve_flatpak_scope_from_state(
+        desired,
+        active.as_ref(),
+        ledger.as_ref(),
+        &mountinfo,
+        &home,
+        installation
+            .to_str()
+            .ok_or("Invalid Flatpak installation path")?,
+        require_active,
+    )
+}
+
+fn resolve_installation_path(path: &std::path::Path) -> Result<PathBuf, String> {
+    if !path.is_absolute()
+        || path
+            .components()
+            .any(|c| c == std::path::Component::ParentDir)
+    {
+        return Err("Flatpak installation directory must be absolute without '..'".into());
+    }
+    for parent in path.ancestors() {
+        match fs::symlink_metadata(parent) {
+            Ok(_) => {
+                let base = fs::canonicalize(parent).map_err(|e| e.to_string())?;
+                return Ok(base.join(path.strip_prefix(parent).map_err(|e| e.to_string())?));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    Err("Cannot resolve Flatpak installation directory".into())
+}
+
+/// Installs an app from Flathub directly via `flatpak install --noninteractive -y`.
+pub fn install_flatpak_app(
+    app_id: &str,
+    user_scope: bool,
+    dry_run: bool,
+    on_progress: &mut dyn FnMut(crate::ProgressEvent),
+) -> Result<String, String> {
+    let id = app_id.trim();
+    if !is_valid_flatpak_id(id) {
+        return Err(format!(
+            "Invalid Flatpak app ID '{}' (expected reverse-DNS ID like com.discordapp.Discord).",
+            id
+        ));
+    }
+    if dry_run {
+        on_progress(crate::ProgressEvent {
+            percent: 100,
+            phase: "Simulation Complete".into(),
+            detail: format!("Would install {} from Flathub", id),
+            log_line: None,
+        });
+        return Ok(format!(
+            "[Simulation Mode] Would install {} from Flathub ({}).",
+            id,
+            if user_scope { "user" } else { "system" }
+        ));
+    }
+    install_scoped(
+        id,
+        user_scope,
+        "https://dl.flathub.org/repo/flathub.flatpakrepo",
+        || Command::new("flatpak"),
+        on_progress,
+    )
+}
+
+fn install_scoped(
+    id: &str,
+    user_scope: bool,
+    repo: &str,
+    flatpak: impl Fn() -> Command,
+    on_progress: &mut dyn FnMut(crate::ProgressEvent),
+) -> Result<String, String> {
+    let scope = if user_scope { "--user" } else { "--system" };
+    let mut remote = flatpak();
+    remote.args(["remote-add", scope, "--if-not-exists", "flathub", repo]);
+    #[cfg(test)]
+    if repo.starts_with("file://") {
+        remote.arg("--no-gpg-verify");
+    }
+    crate::lifecycle::run_streaming_command(&mut remote, "Preparing Flathub", 5, 15, on_progress)
+        .map_err(|(err, _)| err)?;
+    let remotes = flatpak()
+        .args(["remotes", scope, "--columns=name,url"])
+        .output()
+        .map_err(|e| e.to_string())?;
+    let expected = repo.strip_suffix("/flathub.flatpakrepo").unwrap_or(repo);
+    if !remotes.status.success()
+        || !String::from_utf8_lossy(&remotes.stdout)
+            .lines()
+            .any(|line| {
+                line.split_once('\t').is_some_and(|(name, url)| {
+                    name == "flathub" && url.trim_end_matches('/') == expected
+                })
+            })
+    {
+        return Err(format!(
+            "Flathub URL mismatch in {scope}. Check flatpak remotes before installing."
+        ));
+    }
+    let mut cmd = flatpak();
+    cmd.args([
+        "install",
+        scope,
+        "--app",
+        "--noninteractive",
+        "-y",
+        "flathub",
+        id,
+    ]);
+    crate::lifecycle::run_streaming_command(
+        &mut cmd,
+        "Installing from Flathub",
+        15,
+        95,
+        on_progress,
+    )
+    .map_err(|(err, _)| err)?;
+    let info = flatpak()
+        .args(["info", scope, "--show-origin", id])
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !info.status.success() || String::from_utf8_lossy(&info.stdout).trim() != "flathub" {
+        return Err(format!(
+            "Could not verify {id} from Flathub in {scope}. Check flatpak info before retrying."
+        ));
+    }
+    Ok(format!("Verified {id} from Flathub ({scope})."))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[test]
+    fn fresh_user_local_flatpak() {
+        // The Nix app check supplies the real CLI and an isolated offline repository.
+        let Some(bin) = std::env::var_os("STRATA_TEST_FLATPAK") else {
+            return;
+        };
+        let dir = std::env::temp_dir().join(format!("strata-flatpak-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let flatpak = || {
+            let mut cmd = Command::new(&bin);
+            cmd.current_dir(&dir)
+                .env_clear()
+                .env("HOME", &dir)
+                .env("XDG_RUNTIME_DIR", &dir);
+            cmd
+        };
+        for sub in [
+            "runtime/files",
+            "runtime/export",
+            "runtime/usr/bin",
+            "app/files/bin",
+            "app/export",
+        ] {
+            fs::create_dir_all(dir.join(sub)).unwrap();
+        }
+        fs::write(
+            dir.join("runtime/metadata"),
+            "[Runtime]\nname=org.example.Platform\n",
+        )
+        .unwrap();
+        fs::write(dir.join("app/metadata"),format!("[Application]\nname=org.example.Fixture\nruntime=org.example.Platform/{}/stable\ncommand=fixture\n",std::env::consts::ARCH)).unwrap();
+        for path in ["app/files/bin/fixture", "runtime/usr/bin/fixture"] {
+            fs::write(dir.join(path), "fixture").unwrap();
+        }
+        assert!(flatpak()
+            .args(["build-export", "--runtime", "repo", "runtime", "stable"])
+            .status()
+            .unwrap()
+            .success());
+        assert!(flatpak()
+            .args(["build-export", "repo", "app", "stable"])
+            .status()
+            .unwrap()
+            .success());
+        let repo = format!("file://{}/repo", dir.display());
+        let id = "org.example.Fixture";
+        assert!(!flatpak()
+            .args(["info", "--user", id])
+            .output()
+            .unwrap()
+            .status
+            .success());
+        install_scoped(id, true, &repo, flatpak, &mut |_| {}).unwrap();
+        let wrong = format!("{repo}/other");
+        assert!(install_scoped(id, true, &wrong, flatpak, &mut |_| {}).is_err());
+        let installed = flatpak()
+            .args(["info", "--user", "--show-ref", id])
+            .output()
+            .unwrap();
+        assert!(installed.status.success());
+        assert_eq!(
+            String::from_utf8_lossy(&installed.stdout).trim(),
+            format!("app/{id}/{}/stable", std::env::consts::ARCH)
+        );
+        assert!(dir
+            .join(".local/share/flatpak/app")
+            .join(id)
+            .join("current/active/files/bin/fixture")
+            .is_file());
+        fs::remove_dir_all(dir).unwrap();
+    }
     #[test]
     fn test_builtin_packages_by_profile_and_features() {
         let desktop_doc = JsonValue::parse(
@@ -1079,5 +1597,205 @@ mod tests {
             "indexed attribute filtering took {}ms (expected <100ms)",
             elapsed_ms
         );
+
+        // Edge cases for zero-allocation ASCII case-insensitive matching
+        let mut edge_index = vec![
+            "kdePackages.okular".into(),
+            "okular-extra".into(),
+            "a".into(),
+            "café-pkg".into(),
+            "RipGrep".into(),
+        ];
+        assert_eq!(
+            filter_and_rank_attr_index(&edge_index, "RIPGREP", 10),
+            vec!["RipGrep"]
+        );
+        assert_eq!(
+            filter_and_rank_attr_index(&edge_index, "OKULAR", 10),
+            vec!["kdePackages.okular", "okular-extra"]
+        );
+        assert_eq!(
+            filter_and_rank_attr_index(&edge_index, "kde okular", 10),
+            vec!["kdePackages.okular"]
+        );
+        assert!(filter_and_rank_attr_index(&edge_index, "   ", 10).is_empty());
+        assert!(
+            filter_and_rank_attr_index(&edge_index, "needle-much-longer-than-a", 10).is_empty()
+        );
+        edge_index.push("café-tool".into());
+        assert_eq!(filter_and_rank_attr_index(&edge_index, "cafe", 10).len(), 0);
+    }
+
+    #[test]
+    fn test_flatpak_scope_pending_preset_install_and_reboot() {
+        let minimal = JsonValue::parse(
+            r#"{
+              "edition": "standard",
+              "username": "user",
+              "features": { "flatpak": true },
+              "persistence": { "preset": "minimal" }
+            }"#,
+        )
+        .unwrap();
+        let workstation = JsonValue::parse(
+            r#"{
+              "edition": "standard",
+              "username": "user",
+              "features": { "flatpak": true },
+              "persistence": { "preset": "workstation" }
+            }"#,
+        )
+        .unwrap();
+        let ledger_minimal =
+            JsonValue::parse(r#"{ "userDirectories": [".local/share"], "systemDirectories": [] }"#)
+                .unwrap();
+        let ledger_workstation = JsonValue::parse(
+            r#"{ "userDirectories": [".local/share"], "systemDirectories": ["/var/lib/flatpak"] }"#,
+        )
+        .unwrap();
+        let mount_minimal = "10 1 0:1 / / rw - tmpfs tmpfs rw\n20 1 0:2 / /home/user/.local/share rw - btrfs /dev/vda2 rw\n";
+        let mount_workstation =
+            format!("{mount_minimal}30 1 0:2 / /var/lib/flatpak rw - btrfs /dev/vda2 rw\n");
+
+        let scope = resolve_flatpak_scope_from_state(
+            &minimal,
+            Some(&minimal),
+            Some(&ledger_minimal),
+            mount_minimal,
+            "/home/user",
+            "/home/user/.local/share/flatpak",
+            true,
+        )
+        .unwrap();
+        assert_eq!(scope, FlatpakScope::User);
+        let nested = format!(
+            "{mount_minimal}31 1 0:3 / /home/user/.local/share/flatpak rw - tmpfs tmpfs rw\n"
+        );
+        for path in ["/tmp/data/flatpak", "/home/user/.local/share/flatpak"] {
+            assert!(resolve_flatpak_scope_from_state(
+                &minimal,
+                Some(&minimal),
+                Some(&ledger_minimal),
+                &nested,
+                "/home/user",
+                path,
+                true
+            )
+            .is_err());
+        }
+        let custom = format!("{mount_minimal}32 1 0:2 / /home/user/data rw - btrfs /dev/vda2 rw\n");
+        let ledger = JsonValue::parse(r#"{"userDirectories":["data"]}"#).unwrap();
+        assert_eq!(
+            resolve_flatpak_scope_from_state(
+                &minimal,
+                Some(&minimal),
+                Some(&ledger),
+                &custom,
+                "/home/user",
+                "/home/user/data/flatpak",
+                true
+            )
+            .unwrap(),
+            FlatpakScope::User
+        );
+
+        let pending = resolve_flatpak_scope_from_state(
+            &workstation,
+            Some(&minimal),
+            Some(&ledger_minimal),
+            mount_minimal,
+            "/home/user",
+            "/home/user/.local/share/flatpak",
+            true,
+        )
+        .unwrap_err();
+        assert!(pending.contains("pending persistence"), "got {pending}");
+
+        let root =
+            std::env::temp_dir().join(format!("strata-flatpak-scope-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let user_store = root.join("persist/homes/user/.local/share");
+        let system_store = root.join("persist/var/lib/flatpak");
+        fs::create_dir_all(&user_store).unwrap();
+        fs::create_dir_all(&system_store).unwrap();
+        let app = "org.example.Fixture";
+        match scope {
+            FlatpakScope::User => {
+                fs::create_dir_all(user_store.join("flatpak/app").join(app)).unwrap();
+                fs::write(
+                    user_store.join("flatpak/app").join(app).join("marker"),
+                    "user",
+                )
+                .unwrap();
+            }
+            FlatpakScope::System => unreachable!(),
+        }
+        let rebooted_root = root.join("ephemeral-root");
+        fs::create_dir_all(&rebooted_root).unwrap();
+        let restored_user_app = root
+            .join("persist/homes/user/.local/share/flatpak/app")
+            .join(app);
+        assert_eq!(
+            fs::read_to_string(restored_user_app.join("marker")).unwrap(),
+            "user"
+        );
+        let _ = fs::remove_dir_all(&rebooted_root);
+
+        let system_scope = resolve_flatpak_scope_from_state(
+            &workstation,
+            Some(&workstation),
+            Some(&ledger_workstation),
+            &mount_workstation,
+            "/home/user",
+            "/var/lib/flatpak",
+            true,
+        )
+        .unwrap();
+        assert_eq!(system_scope, FlatpakScope::System);
+        fs::create_dir_all(system_store.join("app").join(app)).unwrap();
+        fs::write(system_store.join("app").join(app).join("marker"), "system").unwrap();
+        let still_system_after_reboot = resolve_flatpak_scope_from_state(
+            &workstation,
+            Some(&workstation),
+            Some(&ledger_workstation),
+            &mount_workstation,
+            "/home/user",
+            "/var/lib/flatpak",
+            true,
+        )
+        .unwrap();
+        assert_eq!(still_system_after_reboot, FlatpakScope::System);
+        assert_eq!(
+            fs::read_to_string(system_store.join("app").join(app).join("marker")).unwrap(),
+            "system"
+        );
+        let _ = fs::remove_dir_all(&root);
+
+        let nonpersistent = resolve_flatpak_scope_from_state(
+            &workstation,
+            Some(&workstation),
+            Some(&ledger_workstation),
+            mount_minimal,
+            "/home/user",
+            "/var/lib/flatpak",
+            true,
+        )
+        .unwrap_err();
+        assert!(
+            nonpersistent.contains("does not show it as persistent"),
+            "got {nonpersistent}"
+        );
+    }
+
+    #[test]
+    fn test_flatpak_id_validation() {
+        assert!(is_valid_flatpak_id("com.discordapp.Discord"));
+        assert!(is_valid_flatpak_id("org.mozilla.firefox"));
+        assert!(is_valid_flatpak_id("io.github.flattool.Warehouse"));
+        assert!(!is_valid_flatpak_id(""));
+        assert!(!is_valid_flatpak_id("firefox"));
+        assert!(!is_valid_flatpak_id("--user"));
+        assert!(!is_valid_flatpak_id("com.evil;rm -rf /"));
+        assert!(!is_valid_flatpak_id("com.app with spaces"));
     }
 }

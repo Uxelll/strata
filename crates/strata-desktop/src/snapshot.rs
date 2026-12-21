@@ -5,6 +5,7 @@ use crate::config::AppConfig;
 use crate::lock::{
     ensure_dir_exists, ensure_no_symlink_components, ensure_subtree_has_no_symlinks,
     format_unix_timestamp_utc, is_root, is_writable_path, privileged_command, run_priv_op,
+    unique_snapshot_path,
 };
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -79,7 +80,7 @@ pub fn create_snapshot(cfg: &AppConfig, label: &str) -> Result<String, String> {
         .map(|d| d.as_secs())
         .unwrap_or(0);
     let name = format!("{}-{}", clean_label, ts);
-    let mut dest = snapshot_dir(cfg).join(&name);
+    let dest = snapshot_dir(cfg).join(&name);
 
     if cfg.dry_run.value {
         return Ok(format!(
@@ -98,24 +99,9 @@ pub fn create_snapshot(cfg: &AppConfig, label: &str) -> Result<String, String> {
         });
     }
 
-    ensure_dir_exists(&snapshot_dir(cfg))?;
-    if fs::symlink_metadata(&dest).is_ok() {
-        let snap_dir = snapshot_dir(cfg);
-        let mut chosen = None;
-        for suffix in 1..=99u32 {
-            let cand = snap_dir.join(format!("{}-{}-{}", clean_label, ts, suffix));
-            if fs::symlink_metadata(&cand).is_err() {
-                chosen = Some(cand);
-                break;
-            }
-        }
-        dest = chosen.ok_or_else(|| {
-            format!(
-                "snapshot name collision at {} (wait 1s or choose a different label)",
-                dest.display()
-            )
-        })?;
-    }
+    let snap_dir = snapshot_dir(cfg);
+    ensure_dir_exists(&snap_dir)?;
+    let dest = unique_snapshot_path(&snap_dir, clean_label, ts)?;
     let mut cmd = privileged_command("btrfs");
     cmd.args(["subvolume", "snapshot", "-r", "--"])
         .arg(&cfg.persist_root.value)

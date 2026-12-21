@@ -10,7 +10,6 @@ let
     set -eu
     cd ${fixture}
     export PATH=${pkgs.lib.makeBinPath (ui.packages ++ [ pkgs.bash pkgs.coreutils ])}
-    export STRATA_TEST_FONTS=${ui.STRATA_TEST_FONTS}
     export STRATA_TEST_ICD=${ui.STRATA_TEST_ICD}
     exec bash ${../scripts/test-ui.sh} /home/test ${desktop}
   '';

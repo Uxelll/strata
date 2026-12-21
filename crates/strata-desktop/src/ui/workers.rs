@@ -433,6 +433,8 @@ impl StrataApp {
                                 stop = true;
                             }
                             WorkerMsg::Finished { ok, summary } => {
+                                let finished_title = app.worker_title.clone();
+                                let applied_changes = app.pending_diff_changes();
                                 app.worker_busy = false;
                                 app.worker_progress = None;
                                 app.worker_title = "Idle".into();
@@ -443,6 +445,17 @@ impl StrataApp {
                                 app.refresh_shell_snapshot(cx);
                                 let p = app.active_page.clone();
                                 app.refresh_page_state(&p, true, cx);
+                                if ok
+                                    && !app.cfg.dry_run.value
+                                    && super::workspace::is_completion_worker(&finished_title)
+                                {
+                                    super::workspace::record_completion(
+                                        app,
+                                        &finished_title,
+                                        applied_changes,
+                                        cx,
+                                    );
+                                }
                                 app.set_status(ok, summary, cx);
                                 saw_terminal = true;
                                 stop = true;

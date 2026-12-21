@@ -1,30 +1,20 @@
 ---
 name: fresh-eyes-review
-description: Perform an independent, read-only second-session audit of a git diff, branch, or PR for contract preservation, weakened test assertions, security boundaries, and scope containment. Use before merging autonomous agent changes.
+description: Perform an independent, read-only second-session audit of a git diff, branch, or PR checking for workaround shortcuts, weakened assertions, unsolicited Markdown/comments, security hygiene, and contract drift.
 ---
 
 # Fresh-Eyes PR Review (Read-Only Audit)
 
-Run this skill in a **clean second session** before merging autonomous agent changes. Do not edit files during this audit.
+Run in a **clean second session** before merging autonomous agent changes. Do not modify files during this audit.
 
-## Review Checklist
-1. **Check Integrity:**
-   * Were any existing assertions weakened, tests deleted, snapshots blindly updated, diagnostics suppressed, or CI/hook/CODEOWNERS rules relaxed?
-   * Do new tests verify authoritative postconditions rather than mocked proxies?
-2. **Contract & Invariant Preservation:**
-   * Are public APIs, schemas, migrations, and domain invariants preserved (or explicitly authorized)?
-   * Are failure paths, timeouts, retries, and partial failures handled cleanly?
-3. **Security & Secret Hygiene:**
-   * Are untrusted inputs validated at boundaries? Do security checks fail closed?
-   * Are secrets, credentials, or debug artifacts absent from the diff?
-4. **Scope Containment:**
-   * Are all edits strictly scoped to the stated task with unrelated user changes preserved?
-5. **Unverified Boundaries:**
-   * What was *not* tested or verified, and is the residual risk acceptable?
+## Audit Checklist
+1. **No Workaround Shortcuts:** Did the author take a "small diff" hack instead of a principled fix?
+2. **Check Integrity:** Were any assertions weakened, tests deleted, snapshots blindly updated, diagnostics suppressed, or CI/hook/CODEOWNERS rules relaxed?
+3. **Context Hygiene:** Were any unsolicited Markdown files or explanatory/workaround code comments added (only external-issue URL comments are permitted)?
+4. **Contract & Invariant Preservation:** Are public APIs, schemas, path/extension boundaries, and failure paths preserved?
+5. **Security & Scope:** Are inputs validated at boundaries, secrets absent, and edits strictly task-scoped?
 
-## Required Output Format
-Emit a concise verdict:
+## Required Output
 * **Verdict:** `SHIP` or `CHANGES REQUIRED`
 * **Blocking Findings:** File, line, concrete risk, and required fix (or "None").
-* **Non-Blocking Suggestions:** Optional improvements (max 3).
-* **Unverified Boundaries:** Any checks or environments not exercised by the diff.
+* **Unverified Boundaries:** Checks or environments not exercised by the diff.

@@ -19,6 +19,7 @@
         config.allowUnfree = true;
       };
       strataLib = import ./nix/lib.nix { inherit nixpkgs disko; };
+      tackPins = import ./nix/tack-pins.nix { lib = nixpkgs.lib; };
       strataModule = strataLib.strataModule;
       strataPackagesFor = system:
         let
@@ -45,7 +46,13 @@
         else ./manifest.origin.json;
     in
     {
-      lib = strataLib;
+      lib = strataLib // {
+        inherit tackPins;
+      };
+
+      overlays = {
+        tack-pins = tackPins.overlay;
+      };
 
       nixosModules = {
         default = strataModule;
@@ -64,6 +71,17 @@
             if builtins.pathExists ./hardware-configuration.nix
             then [ ./hardware-configuration.nix ]
             else [ ];
+        };
+
+        strata-origin-gnome = strataLib.mkStrataSystem {
+          system = defaultSystem;
+          manifestFile = ./manifest.origin.json;
+          strata = {
+            edition = "origin";
+            desktop.environment = "gnome";
+            storage.disk = "/dev/vda";
+            storage.encryption = false;
+          };
         };
 
         strata-origin-laptop = strataLib.mkStrataSystem {
@@ -129,26 +147,35 @@
           };
         };
 
+        strata-origin-iso-lite = nixpkgs.lib.nixosSystem {
+          system = defaultSystem;
+          modules = [
+            (import ./modules/iso.nix {
+              inherit nixpkgs disko self;
+              edition = "origin";
+              session = "cage";
+            })
+            {
+              # Fast dev/test ISO: minimal cage Wayland kiosk, no offline store seed,
+              # and fast zstd compression for quick rebuilds and VM iteration.
+              isoImage.squashfsCompression = "zstd -Xcompression-level 1";
+            }
+          ];
+        };
+
         strata-origin-iso = nixpkgs.lib.nixosSystem {
           system = defaultSystem;
           modules = [
             (import ./modules/iso.nix {
               inherit nixpkgs disko self;
               edition = "origin";
+              session = "plasma";
+              offlineSeed = (strataLib.mkStrataSystem {
+                system = defaultSystem;
+                manifestFile = ./manifest.origin.json;
+                strata.edition = "origin";
+              }).config.system.build.toplevel;
             })
-            {
-              # Seed the live store, never activate this example on the target.
-              # Avoid host-specific manifest.json and hardware-configuration.nix.
-              isoImage.storeContents = [
-                (strataLib.mkStrataSystem {
-                  system = defaultSystem;
-                  manifestFile = ./manifest.origin.json;
-                  strata.edition = "origin";
-                }).config.system.build.toplevel
-                nixpkgs.outPath
-                disko.outPath
-              ];
-            }
           ];
         };
 
@@ -280,6 +307,7 @@
         } // nixpkgs.lib.optionalAttrs (system == defaultSystem) {
           iso = self.nixosConfigurations.strata-iso.config.system.build.isoImage;
           origin-iso = self.nixosConfigurations.strata-origin-iso.config.system.build.isoImage;
+          origin-iso-lite = self.nixosConfigurations.strata-origin-iso-lite.config.system.build.isoImage;
         }
       );
 

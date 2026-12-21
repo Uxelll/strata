@@ -5,6 +5,7 @@ let
   deskCfg = (strataLib.mkStrataSystem {
     strata = {
       profile = "desktop";
+      extraPackages = [ "firefox" "firefox" ];
       storage.disk = "/dev/vda";
       theme.palette = "alabaster-ink";
       desktop = {
@@ -162,6 +163,32 @@ let
     (deskCfg.systemd.services ? strata-shader-cache-prune)
     (!(deskCfg.systemd.timers ? strata-shader-cache-prune))
     (!deskCfg.nix.gc.automatic)
+
+    ((builtins.fromJSON deskCfg.environment.etc."strata/builtins.json".text)."kdePackages.dolphin" == "Plasma")
+    (!((builtins.fromJSON gnomeCfg.environment.etc."strata/builtins.json".text) ? "kdePackages.dolphin"))
+    (!((builtins.fromJSON serverCfg.environment.etc."strata/builtins.json".text) ? firefox))
+    (builtins.length (builtins.filter (name: name == "firefox") (pkgNames deskCfg)) == 1)
+    # 4a. Multi-source software support & GNOME debloat contracts
+    (deskCfg.programs.appimage.enable == true)
+    (deskCfg.programs.appimage.binfmt == true)
+    (!serverCfg.programs.appimage.enable)
+    (deskCfg.systemd.services ? strata-flatpak-flathub)
+    (lib.hasInfix "remote-add --system" deskCfg.systemd.services.strata-flatpak-flathub.script)
+    (gnomeCfg.services.gnome.games.enable == false)
+    (gnomeCfg.services.gnome.localsearch.enable == false)
+    (gnomeCfg.services.gnome.tinysparql.enable == false)
+    (gnomeCfg.services.gnome.gnome-remote-desktop.enable == false)
+    (gnomeCfg.services.gnome.gnome-software.enable == false)
+    (gnomeCfg.services.gnome.rygel.enable == false)
+    (gnomeCfg.services.gnome.gnome-user-share.enable == false)
+    (gnomeCfg.services.gnome.gnome-initial-setup.enable == false)
+    (gnomeCfg.services.gnome.gnome-browser-connector.enable == false)
+    (lib.intersectLists [
+      "gnome-tour" "gnome-user-docs" "yelp" "epiphany" "gnome-console"
+      "gnome-maps" "gnome-weather" "gnome-contacts" "gnome-calendar"
+      "gnome-clocks" "gnome-music" "gnome-characters" "gnome-connections"
+      "gnome-font-viewer" "gnome-logs" "decibels" "showtime" "snapshot"
+    ] (pkgNames gnomeCfg) == [ ])
 
     # 5. Activated generation manifest snapshot exported without internal/derived fields
     (activatedText != null)

@@ -8,6 +8,7 @@ pub use strata_core::{
     config, contract, hardware, installer, json, lock, schema, state, ProgressEvent, VERSION,
 };
 
+pub mod devenv;
 pub mod doctor;
 pub mod lifecycle;
 pub mod packages;

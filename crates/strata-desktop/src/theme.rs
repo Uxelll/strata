@@ -244,7 +244,7 @@ pub fn tokens_for_theme(meta: &ThemeMeta) -> DesignTokens {
     );
     let accent_soft = hex_alpha(meta.primary, if is_light { 0.12 } else { 0.17 });
     let accent_softer = hex_alpha(meta.primary, if is_light { 0.06 } else { 0.08 });
-    let accent_border = hex_alpha(meta.primary, if is_light { 0.42 } else { 0.42 });
+    let accent_border = hex_alpha(meta.primary, 0.42);
     let accent_fg: Hsla = if contrast_ratio(relative_luminance(meta.primary), 1.0)
         >= contrast_ratio(relative_luminance(meta.primary), relative_luminance("#08181f"))
     {

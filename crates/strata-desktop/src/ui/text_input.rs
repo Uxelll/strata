@@ -1268,7 +1268,7 @@ impl Render for TextInput {
         let focused = self.focus_handle.is_focused(window);
         let t = self.tokens;
         let border = if focused { t.accent } else { t.border_strong };
-        let bg = if focused { t.view_bg } else { t.view_bg };
+        let bg = t.view_bg;
 
         let mut outer = div()
             .key_context("TextInput")

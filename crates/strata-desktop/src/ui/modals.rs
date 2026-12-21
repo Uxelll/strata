@@ -528,7 +528,7 @@ impl StrataApp {
                         ))
                         .into_any_element()
                 };
-                let dialog = div()
+                div()
                     .w(px(580.0))
                     .max_w_full()
                     .overflow_hidden()
@@ -559,8 +559,7 @@ impl StrataApp {
                             .child("↑ ↓  Select")
                             .child("Enter  Open")
                             .child("Esc  Close"),
-                    );
-                dialog
+                    )
             }
             ModalState::PathPrompt {
                 title,

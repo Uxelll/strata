@@ -270,8 +270,10 @@ SVG
 SVG
     '';
 
+    # Minimal live images disable system Fontconfig. GPUI needs a resolvable fallback.
     postFixup = ''
       wrapProgram "$out/bin/strata-desktop" \
+        --run 'if [[ ! -r /etc/fonts/fonts.conf && -z "$FONTCONFIG_FILE" ]]; then export FONTCONFIG_FILE=${pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; }}; fi' \
         --prefix LD_LIBRARY_PATH : "${lib.makeLibraryPath gpuiRuntimeLibs}" \
         --prefix XDG_DATA_DIRS : "$out/share" \
         --prefix PATH : "${strata-priv-helper}/bin"

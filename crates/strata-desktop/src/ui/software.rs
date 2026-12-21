@@ -8,7 +8,7 @@ use crate::config::AppConfig;
 use crate::packages::{
     verify_declared_packages, PackageSearchHit, PackageSyncState, PackageVerifyInfo, VerifyStatus,
 };
-use crate::state::{add_packages, SaveOutcome, StateError};
+use crate::state::{add_packages_after_preview, SaveOutcome, StateError};
 use gpui::{
     div, img, prelude::*, px, AnyElement, Context, Image, ImageFormat, ObjectFit, StyledImage,
 };
@@ -150,14 +150,53 @@ impl Featured {
     }
 }
 
+pub(super) fn apply_packages(
+    cfg: &AppConfig,
+    items: &[String],
+    store: bool,
+    expected: &crate::json::JsonValue,
+) -> Result<SaveOutcome, StateError> {
+    if crate::state::load_manifest(&cfg.manifest_path.value).map_err(StateError::Io)? != *expected {
+        return Err(StateError::InvalidInput(
+            "Configuration changed. Preview again.".into(),
+        ));
+    }
+    let inventory = crate::packages::profile_inventory(cfg, expected);
+    for name in items {
+        if let Some(reason) = inventory.get(name.trim()) {
+            return Err(StateError::InvalidInput(format!(
+                "{name} supplied by {reason}"
+            )));
+        }
+    }
+    let out = if store && items.len() == 1 && !cfg.dry_run.value {
+        let info = verify_declared_packages(cfg, items).map_err(StateError::InvalidInput)?;
+        save_verified(cfg, &items[0], &info, Some(expected))?
+    } else {
+        add_packages_after_preview(cfg, items, Some(expected))?
+    };
+    if !out.dry_run {
+        let saved = crate::state::list_packages(
+            &crate::state::load_manifest(&cfg.manifest_path.value).map_err(StateError::Io)?,
+        );
+        if !items.iter().all(|i| saved.contains(i)) {
+            return Err(StateError::Io(
+                "Saved packages differ from preview. Reload configuration.".into(),
+            ));
+        }
+    }
+    Ok(out)
+}
+
 fn save_verified(
     cfg: &AppConfig,
     attr: &str,
     results: &[PackageVerifyInfo],
+    expected: Option<&crate::json::JsonValue>,
 ) -> Result<SaveOutcome, StateError> {
     match results {
         [info] if info.attr == attr && info.status == VerifyStatus::Verified && !info.unfree => {
-            add_packages(cfg, &[attr.to_owned()])
+            add_packages_after_preview(cfg, &[attr.to_owned()], expected)
         }
         _ => Err(StateError::InvalidInput(format!(
             "Cannot install {attr}. Check availability and license in the pinned catalog."
@@ -195,26 +234,50 @@ impl StrataApp {
         cx.notify();
     }
 
-    fn install_store_app(&mut self, attr: String, cx: &mut Context<Self>) {
-        if self.packages.installing.is_some() {
+    pub(super) fn preview_packages(
+        &mut self,
+        items: Vec<String>,
+        store: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let doc = self.cached_doc();
+        if let Some((pkg, reason)) = items
+            .iter()
+            .find_map(|p| self.packages.inventory.get(p).map(|r| (p, r)))
+        {
+            self.set_status(false, format!("{pkg} already supplied by {reason}"), cx);
             return;
         }
-        self.packages.installing = Some(attr.clone());
-        cx.notify();
-        let cfg = self.cfg.clone();
-        self.run_bg(
-            move || {
-                let info = verify_declared_packages(&cfg, std::slice::from_ref(&attr))
-                    .map_err(StateError::InvalidInput)?;
-                save_verified(&cfg, &attr, &info)
-            },
-            |this, result, cx| {
-                this.packages.installing = None;
-                this.finish_save(None, result, cx);
-                cx.notify();
-            },
+        self.review_software(
+            format!("Save {} to manifest.json",items.join(", ")),
+            "Nix packages become active after Review & Apply. This step only saves the declaration.",
+            "Save",
+            super::state::ConfirmAction::SavePackages(items,store,Box::new(doc)),
             cx,
-        );
+        )
+    }
+
+    pub(super) fn review_software(
+        &mut self,
+        message: String,
+        detail: &str,
+        label: &str,
+        action: super::state::ConfirmAction,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_confirm(
+            "Review software change",
+            message,
+            Some(detail.into()),
+            if self.cfg.dry_run.value {
+                "Simulate"
+            } else {
+                label
+            },
+            false,
+            action,
+            cx,
+        )
     }
 
     pub(super) fn store_details(
@@ -257,14 +320,18 @@ impl StrataApp {
                 BtnVariant::Suggested,
                 builtin || restricted || declared.is_some() || self.packages.installing.is_some(),
                 &t,
-                cx.listener(move |this, _, _, cx| this.install_store_app(attr.clone(), cx)),
+                cx.listener(move |this, _, _, cx| {
+                    this.preview_packages(vec![attr.clone()], true, cx)
+                }),
             )
         };
         let mut subtitle = app.hit.attr.clone();
         if !app.hit.version.is_empty() {
             subtitle.push_str(&format!(" · v{}", app.hit.version));
         }
-        let hint = if builtin || declared == Some(PackageSyncState::Active) {
+        let hint = if let Some(reason) = self.packages.inventory.get(&app.hit.attr) {
+            Some(format!("Included by {reason}"))
+        } else if declared == Some(PackageSyncState::Active) {
             None
         } else if declared.is_some() {
             Some(format!(
@@ -334,17 +401,14 @@ impl StrataApp {
                             .items_center()
                             .gap(px(8.0))
                             .child(action)
-                            .when(
-                                builtin || declared == Some(PackageSyncState::Active),
-                                |d| {
-                                    d.child(status_text(
-                                        "check-circle",
-                                        if builtin { "Built in" } else { "Declared" },
-                                        BadgeTone::Ok,
-                                        &t,
-                                    ))
-                                },
-                            ),
+                            .when(builtin || declared == Some(PackageSyncState::Active), |d| {
+                                d.child(status_text(
+                                    "check-circle",
+                                    if builtin { "Built in" } else { "Declared" },
+                                    BadgeTone::Ok,
+                                    &t,
+                                ))
+                            }),
                     ),
             );
 
@@ -408,15 +472,11 @@ impl StrataApp {
                     ),
             );
         } else if app.loading {
-            body = body.child(
-                card(&t).child(
-                    row_text(
-                        "Loading screenshots…",
-                        "Images are fetched from the application catalog.",
-                        &t,
-                    ),
-                ),
-            );
+            body = body.child(card(&t).child(row_text(
+                "Loading screenshots…",
+                "Images are fetched from the application catalog.",
+                &t,
+            )));
         }
 
         let info_rows = vec![
@@ -452,21 +512,14 @@ impl StrataApp {
                 .px(px(14.0))
                 .py(px(11.0))
                 .child(icon("info", 16.0, t.fg_muted))
-                .child(row_text(
-                    "Version",
-                    "Resolved from the pinned catalog",
-                    &t,
-                ))
-                .child(
-                    div()
-                        .text_size(px(12.0))
-                        .text_color(t.fg_secondary)
-                        .child(if app.hit.version.is_empty() {
-                            "Not resolved yet".to_string()
-                        } else {
-                            format!("v{}", app.hit.version)
-                        }),
-                ),
+                .child(row_text("Version", "Resolved from the pinned catalog", &t))
+                .child(div().text_size(px(12.0)).text_color(t.fg_secondary).child(
+                    if app.hit.version.is_empty() {
+                        "Not resolved yet".to_string()
+                    } else {
+                        format!("v{}", app.hit.version)
+                    },
+                )),
             div()
                 .w_full()
                 .min_w(px(0.0))
@@ -557,6 +610,7 @@ mod tests {
         .unwrap();
         initialize_manifest_from_template(&cfg).unwrap();
         let before = fs::read(&path).unwrap();
+        let stale = load_manifest(&path).unwrap();
         let attr = FEATURED.attr;
         let mut info = PackageVerifyInfo {
             attr: attr.into(),
@@ -565,19 +619,22 @@ mod tests {
             version: String::new(),
             description: String::new(),
         };
-        assert!(save_verified(&cfg, attr, &[]).is_err());
-        assert!(save_verified(&cfg, attr, std::slice::from_ref(&info)).is_err());
+        assert!(save_verified(&cfg, attr, &[], None).is_err());
+        assert!(save_verified(&cfg, attr, std::slice::from_ref(&info), None).is_err());
         info.status = VerifyStatus::Verified;
-        assert!(save_verified(&cfg, "krita", std::slice::from_ref(&info)).is_err());
+        assert!(save_verified(&cfg, "krita", std::slice::from_ref(&info), None).is_err());
         info.unfree = true;
-        assert!(save_verified(&cfg, attr, std::slice::from_ref(&info)).is_err());
+        assert!(save_verified(&cfg, attr, std::slice::from_ref(&info), None).is_err());
         assert_eq!(fs::read(&path).unwrap(), before);
         info.unfree = false;
         for _ in 0..2 {
-            save_verified(&cfg, attr, std::slice::from_ref(&info)).unwrap();
+            save_verified(&cfg, attr, std::slice::from_ref(&info), None).unwrap();
             let saved = list_packages(&load_manifest(&path).unwrap());
             assert_eq!(saved.iter().filter(|pkg| *pkg == attr).count(), 1);
         }
+        let saved = fs::read(&path).unwrap();
+        assert!(add_packages_after_preview(&cfg, &["hello".into()], Some(&stale)).is_err());
+        assert_eq!(fs::read(&path).unwrap(), saved);
         fs::remove_dir_all(dir).unwrap();
     }
 }

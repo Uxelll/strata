@@ -69,10 +69,12 @@ jobs:
               select((if . == "matrix" then "matrix"
                       elif . == "desktop" or . == "performance" then "desktop"
                       else "other" end) == $group)')
+          targets=()
           while read -r check; do
-            echo "Checking $check"
-            nix build --no-update-lock-file --no-link -L ".#checks.x86_64-linux.$check"
+            targets+=(".#checks.x86_64-linux.$check")
           done <<< "$profiles"
+          echo "Checking: ${targets[*]}"
+          nix build --no-update-lock-file --no-link -L "${targets[@]}"
 
   reboot:
     if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'

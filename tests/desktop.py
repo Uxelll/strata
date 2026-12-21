@@ -40,14 +40,19 @@ def capture(window, name, expected, *, light=False, size="1200x760", crop=None, 
     path = f"/shots/{name}.png"
     ocr_path = f"/shots/{name}-ocr.png" if crop else path
     deadline = time.monotonic() + 18
+    time.sleep(0.03)
     while True:
-        time.sleep(0.45)
         run("magick", "import", "-window", window, path)
-        geometry, brightness = run(
-            "magick", path, "-colorspace", "gray", "-format", "%wx%h %[fx:mean]", "info:"
-        ).split()
         if crop:
-            run("magick", path, "-crop", crop, "+repage", "-resize", "400%", ocr_path)
+            geometry, brightness = run(
+                "magick", path,
+                "(", "+clone", "-crop", crop, "+repage", "-resize", "400%", "-write", ocr_path, "+delete", ")",
+                "-colorspace", "gray", "-format", "%wx%h %[fx:mean]", "info:",
+            ).split()
+        else:
+            geometry, brightness = run(
+                "magick", path, "-colorspace", "gray", "-format", "%wx%h %[fx:mean]", "info:",
+            ).split()
         text = " ".join(run("tesseract", ocr_path, "stdout", "--psm", "11", "quiet").lower().split())
         brightness_ok = float(brightness) > 0.65 if light else float(brightness) < 0.4
         if expected in text and (not absent or absent not in text) and geometry == size and brightness_ok:
@@ -58,12 +63,13 @@ def capture(window, name, expected, *, light=False, size="1200x760", crop=None, 
                 f"{name}: expected {expected!r}, {size}, light={light}. "
                 f"Got {geometry}, mean {brightness}, text {text[:400]!r}"
             )
+        time.sleep(0.05)
 
 
 def search(query):
     x("key", "ctrl+k")
-    time.sleep(0.25)
-    x("type", "--delay", "45", query)
+    time.sleep(0.04)
+    x("type", "--delay", "1", query)
 
 
 def main():
@@ -75,6 +81,25 @@ def main():
     linen.mkdir(parents=True)
     (linen / "gtk.css").write_text("/* full palette */")
     (linen / "gnome-gtk.css").write_text("/* accent only */")
+    project = Path.home() / "Projects" / "sample"
+    project.mkdir(parents=True)
+    (project / "Cargo.toml").write_text("[package]\n")
+    for mode in ("simulate", "apply"):
+        with launch(STRATA_PAGE="packages", STRATA_DRY_RUN="1" if mode == "simulate" else "0") as window:
+            capture(window, mode + "-packages", "installed apps")
+            x("mousemove", "--window", window, "440", "121", "click", "1")
+            capture(window, mode + "-projects", "sample")
+            x("mousemove", "--window", window, "373", "284", "click", "1")
+            capture(window, mode + "-preview", "review project files", crop="400x60+397+211")
+            assert sorted(p.name for p in project.iterdir()) == ["Cargo.toml"]
+            x("mousemove", "--window", window, "741", "530", "click", "1")
+            capture(window, mode + "-result", "sample", absent="review project files")
+        if mode == "simulate":
+            assert sorted(p.name for p in project.iterdir()) == ["Cargo.toml"]
+        else:
+            assert "languages.rust.enable = true;" in (project / "devenv.nix").read_text()
+            assert (project / ".envrc").read_text() == 'eval "$(devenv direnvrc)"\nuse devenv\n'
+
     with launch(XDG_CURRENT_DESKTOP="GNOME", STRATA_THEMES_DIR=str(themes)) as window:
         capture(window, "overview", "first build")
         search("zzzzzz")
@@ -93,16 +118,15 @@ def main():
             x("key", "Return")
             capture(window, page, heading)
         # The second signature card selects Origin Linen and previews it live.
-        x("mousemove", "--window", window, "950", "390", "click", "1")
-        time.sleep(0.5)
+        x("mousemove", "--window", window, "820", "430", "click", "1")
         capture(window, "light", "origin linen", light=True)
         # Persist the preview from the page's action row.
-        x("mousemove", "--window", window, "1115", "196", "click", "1")
+        x("mousemove", "--window", window, "978", "220", "click", "1")
         theme = Path.home() / ".config/strata/current-theme"
-        for _ in range(50):
+        for _ in range(100):
             if theme.exists() and theme.read_text().strip() == "origin-linen":
                 break
-            time.sleep(0.1)
+            time.sleep(0.05)
         else:
             raise RuntimeError("Applying Linen did not save the local theme")
 

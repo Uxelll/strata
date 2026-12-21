@@ -316,7 +316,7 @@ impl StrataApp {
                 &t,
             ))
             .child(card(&t).child(add_form));
-        let _ = interactions_noop();
+        interactions_noop();
 
         // Rule groups.
         let mut rule_sections: Vec<Div> = Vec::new();

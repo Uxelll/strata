@@ -5,7 +5,10 @@ use crate::config::AppConfig;
 use crate::hardware::{
     compute_nix_resource_profile, detect_cpu_count, read_memory_telemetry, NixResourceProfile,
 };
-use crate::installer::disks::{is_live_or_backing_disk, is_whole_disk_path, is_whole_disk_target};
+use crate::installer::disks::{
+    capture_disk_identity, is_live_or_backing_disk, is_whole_disk_path, is_whole_disk_target,
+    verify_unchanged_disk, DiskIdentity,
+};
 use crate::json::JsonValue;
 use crate::lock::{is_root, write_secret_file_direct, O_NOFOLLOW_FLAG};
 use crate::schema::{normalize_to_v2, validate_manifest, validate_preseed};
@@ -20,6 +23,42 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const INSTALL_LOG_PATH: &str = "/tmp/strata-install.log";
+pub const LITE_MIN_LIVE_STORE_BYTES: u64 = 1024 * 1024 * 1024;
+
+pub fn install_media_is_network_text(raw: &str) -> bool {
+    raw.trim() == "network"
+}
+
+pub fn is_network_install_media(mounts_content: &str) -> bool {
+    if let Ok(v) = env::var("STRATA_INSTALL_MEDIA") {
+        return install_media_is_network_text(&v);
+    }
+    match fs::read_to_string("/etc/strata/install-media") {
+        Ok(raw) => install_media_is_network_text(&raw),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            crate::hardware::is_live_cd_mounts(mounts_content)
+        }
+        Err(_) => false,
+    }
+}
+
+fn live_store_available_bytes() -> Result<u64, String> {
+    let st = rustix::fs::statvfs("/nix/store")
+        .map_err(|e| format!("failed to inspect available /nix/store capacity: {}", e))?;
+    let block = if st.f_frsize > 0 { st.f_frsize } else { st.f_bsize };
+    Ok(st.f_bavail.saturating_mul(block))
+}
+
+pub fn ensure_live_store_capacity(available: u64, required: u64) -> Result<u64, String> {
+    if available < required {
+        return Err(format!(
+            "Insufficient live-store capacity for the lightweight installer: {} MiB available, {} MiB required. Disk unchanged. Use the seeded installer image or add live storage.",
+            available / (1024 * 1024),
+            required / (1024 * 1024)
+        ));
+    }
+    Ok(available)
+}
 
 struct LuksKeyGuard {
     path: PathBuf,
@@ -416,6 +455,7 @@ pub fn sanitize_manifest_for_target(preseed_or_v2: &JsonValue) -> JsonValue {
     clean.remove("passwordHash");
     clean.remove("luksPassword");
     clean.remove("confirmDisk");
+    clean.remove("diskIdentity");
     if let Some(storage) = clean.get_mut("storage") {
         storage.remove("luksKeyFile");
     }
@@ -594,6 +634,8 @@ fn run_logged_command_with_progress(
     }
     drop(tx);
 
+    let mut first_err: Vec<String> = Vec::new();
+    let mut saw_err = false;
     let mut recent_lines: VecDeque<String> = VecDeque::with_capacity(64);
     let mut line_count: usize = 0;
     let mut copied_count: usize = 0;
@@ -604,9 +646,12 @@ fn run_logged_command_with_progress(
     let mut last_emit = Instant::now();
     let mut exit_status: Option<std::process::ExitStatus> = None;
     let mut exited_at: Option<Instant> = None;
+    const PROGRESS_THROTTLE: Duration = Duration::from_millis(50);
 
-    let handle_line = |line: String,
+    let handle_line = |raw_line: String,
                        logger: &mut BufferedInstallLogger,
+                       first_err: &mut Vec<String>,
+                       saw_err: &mut bool,
                        recent_lines: &mut VecDeque<String>,
                        line_count: &mut usize,
                        copied_count: &mut usize,
@@ -615,14 +660,26 @@ fn run_logged_command_with_progress(
                        last_detail: &mut String,
                        last_emit: &mut Instant,
                        emit: &mut dyn FnMut(ProgressEvent)| {
+        let line = crate::nix_log::strip_ansi(&raw_line);
         *line_count += 1;
         logger.write_line(&line);
+        if !*saw_err {
+            let lower = line.to_ascii_lowercase();
+            if lower.contains("error:") || lower.contains("failed") || lower.contains("cannot build")
+            {
+                *saw_err = true;
+            }
+        }
+        if *saw_err && first_err.len() < 20 {
+            first_err.push(line.clone());
+        }
         if recent_lines.len() >= 60 {
             recent_lines.pop_front();
         }
         recent_lines.push_back(line.clone());
 
         let trimmed = line.trim();
+        let elapsed_secs = start.elapsed().as_secs();
         let milestone = parse_install_milestone(
             trimmed,
             copied_count,
@@ -630,10 +687,13 @@ fn run_logged_command_with_progress(
             stage_floor_pct,
             base_pct,
             max_pct,
-            start.elapsed().as_secs(),
+            elapsed_secs,
         );
-        if milestone.is_some() {
+        let is_milestone = milestone.is_some();
+        if is_milestone {
             logger.flush();
+        } else if last_emit.elapsed() < PROGRESS_THROTTLE {
+            return;
         }
 
         let span = max_pct.saturating_sub(base_pct);
@@ -647,16 +707,10 @@ fn run_logged_command_with_progress(
             if *copied_count > 0 || *built_count > 0 {
                 format!(
                     "{} copied · {} built · {}s elapsed",
-                    *copied_count,
-                    *built_count,
-                    start.elapsed().as_secs()
+                    *copied_count, *built_count, elapsed_secs
                 )
             } else {
-                format!(
-                    "{} log lines · {}s elapsed",
-                    *line_count,
-                    start.elapsed().as_secs()
-                )
+                format!("{} log lines · {}s elapsed", *line_count, elapsed_secs)
             }
         });
         *last_detail = detail.clone();
@@ -675,6 +729,8 @@ fn run_logged_command_with_progress(
                 handle_line(
                     line,
                     &mut logger,
+                    &mut first_err,
+                    &mut saw_err,
                     &mut recent_lines,
                     &mut line_count,
                     &mut copied_count,
@@ -700,6 +756,8 @@ fn run_logged_command_with_progress(
                             handle_line(
                                 line,
                                 &mut logger,
+                                &mut first_err,
+                                &mut saw_err,
                                 &mut recent_lines,
                                 &mut line_count,
                                 &mut copied_count,
@@ -751,10 +809,13 @@ fn run_logged_command_with_progress(
         });
         Ok(())
     } else {
-        Err((
-            status.code().unwrap_or(1),
-            recent_lines.into_iter().collect(),
-        ))
+        let mut combined = first_err;
+        for line in recent_lines {
+            if !combined.iter().any(|existing| existing == &line) {
+                combined.push(line);
+            }
+        }
+        Err((status.code().unwrap_or(1), combined))
     }
 }
 
@@ -804,6 +865,8 @@ fn run_capture_stdout_streaming_stderr(
     drop(tx);
 
     let mut stdout_lines: Vec<String> = Vec::new();
+    let mut first_err: Vec<String> = Vec::new();
+    let mut saw_err = false;
     let mut recent_err: VecDeque<String> = VecDeque::with_capacity(64);
     let mut line_count: usize = 0;
     let start = Instant::now();
@@ -811,22 +874,40 @@ fn run_capture_stdout_streaming_stderr(
     let mut exit_status: Option<std::process::ExitStatus> = None;
     let mut exited_at: Option<Instant> = None;
 
+    let mut record_err = |logger: &mut BufferedInstallLogger, line: &str| -> Option<String> {
+        let parsed = crate::nix_log::parse_nix_log_line(line)?;
+        let clean_line = crate::nix_log::format_nix_log_event(&parsed);
+        logger.write_line(&clean_line);
+        if !saw_err {
+            let lower = clean_line.to_ascii_lowercase();
+            if lower.contains("error:") || lower.contains("failed") || lower.contains("cannot build")
+            {
+                saw_err = true;
+            }
+        }
+        if saw_err && first_err.len() < 20 {
+            first_err.push(clean_line.clone());
+        }
+        if recent_err.len() >= 60 {
+            recent_err.pop_front();
+        }
+        recent_err.push_back(clean_line.clone());
+        Some(clean_line)
+    };
+
     loop {
         match rx.recv_timeout(Duration::from_millis(200)) {
             Ok((is_out, line)) => {
                 if is_out {
                     stdout_lines.push(line);
                 } else {
-                    let Some(parsed) = crate::nix_log::parse_nix_log_line(&line) else {
+                    let Some(clean_line) = record_err(&mut logger, &line) else {
                         continue;
                     };
-                    let clean_line = crate::nix_log::format_nix_log_event(&parsed);
                     line_count += 1;
-                    logger.write_line(&clean_line);
-                    if recent_err.len() >= 60 {
-                        recent_err.pop_front();
+                    if last_emit.elapsed() < Duration::from_millis(50) {
+                        continue;
                     }
-                    recent_err.push_back(clean_line.clone());
                     let span = max_pct.saturating_sub(base_pct);
                     let pct = base_pct + ((line_count * span) / (line_count + 80).max(1)).min(span);
                     let detail = if clean_line.trim().is_empty() {
@@ -860,11 +941,7 @@ fn run_capture_stdout_streaming_stderr(
                             if is_out {
                                 stdout_lines.push(line);
                             } else {
-                                logger.write_line(&line);
-                                if recent_err.len() >= 60 {
-                                    recent_err.pop_front();
-                                }
-                                recent_err.push_back(line);
+                                let _ = record_err(&mut logger, &line);
                             }
                         }
                         break;
@@ -900,7 +977,13 @@ fn run_capture_stdout_streaming_stderr(
     if status.success() {
         Ok(stdout_lines.join("\n").trim().to_string())
     } else {
-        Err((status.code().unwrap_or(1), recent_err.into_iter().collect()))
+        let mut combined = first_err;
+        for line in recent_err {
+            if !combined.iter().any(|existing| existing == &line) {
+                combined.push(line);
+            }
+        }
+        Err((status.code().unwrap_or(1), combined))
     }
 }
 
@@ -999,7 +1082,8 @@ fn format_install_diagnosis(stage: &str, recent_lines: &[String], target_root: &
             "\nStrict DNS over TLS requires a compatible DNS provider.\nWhile the target is mounted, set network.dns to 'quad9', 'cloudflare', or 'mullvad' in '{}', then use 'Repair Existing Target'.",
             target_root.join("persist/etc/nixos/manifest.json").display()
         ));
-    } else if joined.contains("machine-id") || joined.contains("IndexError: list index out of range")
+    } else if joined.contains("machine-id")
+        || joined.contains("IndexError: list index out of range")
     {
         msg.push_str(&format!(
             "\nCause: systemd-boot encountered an empty /etc/machine-id inside target root.\nFix: Use 'Repair Existing Target' against '{}' to regenerate machine-id and finish bootloader setup.",
@@ -1136,6 +1220,23 @@ pub fn execute_install_pipeline(
         ));
     }
 
+    let confirmed_identity = match raw_preseed.get("diskIdentity") {
+        Some(value) => DiskIdentity::from_json(value)
+            .map_err(|e| format!("Invalid disk identity in installation plan: {}", e))?,
+        None => capture_disk_identity(&disk)?,
+    };
+    verify_unchanged_disk(&confirmed_identity, &disk, &mounts_content)?;
+
+    let network_media = is_network_install_media(&mounts_content);
+    if network_media {
+        let available = live_store_available_bytes()?;
+        ensure_live_store_capacity(available, LITE_MIN_LIVE_STORE_BYTES)?;
+        append_install_log(&format!(
+            "=== Install media: network (Lite) | live /nix/store available {} MiB ===",
+            available / (1024 * 1024)
+        ));
+    }
+
     let phase1_start = Instant::now();
     on_progress(ProgressEvent {
         percent: 5,
@@ -1265,13 +1366,91 @@ pub fn execute_install_pipeline(
         mem_before.format_compact(),
         res_profile.summary
     ));
+    let prepared = TempDirGuard::create(env::temp_dir().join(format!(
+        "strata-prepared-{}-{run_nonce}",
+        std::process::id()
+    )))
+    .map_err(|e| e.to_string())?;
+    let source = prepared.path.join("flake");
+    stage_clean_flake_copy(&stage_flake_guard.path, &source, &clean_manifest)?;
+    let hw = Command::new("nixos-generate-config")
+        .args(["--no-filesystems", "--show-hardware-config"])
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !hw.status.success() || hw.stdout.is_empty() {
+        return Err("Hardware detection failed before partitioning".into());
+    }
+    fs::write(source.join("hardware-configuration.nix"), hw.stdout).map_err(|e| e.to_string())?;
+    let prebuilt_system: Option<PathBuf> = if network_media {
+        let mut preflight = Command::new("nix");
+        preflight.args([
+            "--extra-experimental-features",
+            "nix-command flakes",
+            "--log-format",
+            "internal-json",
+            "eval",
+            "--raw",
+            "--no-update-lock-file",
+        ]);
+        preflight.arg(format!(
+            "path:{}#nixosConfigurations.strata.config.system.build.toplevel.drvPath",
+            source.display()
+        ));
+        apply_nix_resource_args(&mut preflight, &res_profile, None);
+        let drv = run_capture_stdout_streaming_stderr(
+            &mut preflight,
+            "Checking target configuration before partitioning",
+            9,
+            15,
+            on_progress,
+        )
+        .map_err(|(_,lines)|format!("Target build failed. Disk unchanged. Check connectivity, available memory and the selected profile. Full log: {}.\n{}",INSTALL_LOG_PATH,lines.join("\n")))?;
+        let drv = drv.trim();
+        if !drv.starts_with("/nix/store/") || !drv.ends_with(".drv") {
+            return Err(
+                "Target build failed. Disk unchanged. Evaluation returned no valid derivation."
+                    .into(),
+            );
+        }
+        append_install_log(&format!(
+            "=== Lite network media: evaluated target {} before partitioning ===",
+            drv
+        ));
+        None
+    } else {
+        let system_link = prepared.path.join("system");
+        let mut preflight = Command::new("nix");
+        preflight
+            .args([
+                "--extra-experimental-features",
+                "nix-command flakes",
+                "--log-format",
+                "internal-json",
+                "build",
+                "--no-update-lock-file",
+                "--out-link",
+            ])
+            .arg(&system_link)
+            .arg(format!(
+                "path:{}#nixosConfigurations.strata.config.system.build.toplevel",
+                source.display()
+            ));
+        apply_nix_resource_args(&mut preflight, &res_profile, None);
+        run_capture_stdout_streaming_stderr(&mut preflight,"Checking target system before partitioning",9,15,on_progress)
+            .map_err(|(_,lines)|format!("Target build failed. Disk unchanged. Check connectivity, available memory and the selected profile. Full log: {}.\n{}",INSTALL_LOG_PATH,lines.join("\n")))?;
+        let system = fs::canonicalize(system_link)
+            .map_err(|e| format!("Missing preflight system: {e}"))?;
+        if !system.join("bin/switch-to-configuration").is_file() {
+            return Err("Target system is incomplete. Disk unchanged.".into());
+        }
+        Some(system)
+    };
     timings.push(StageTiming {
         stage: "Preflight".into(),
         elapsed_ms: phase1_start.elapsed().as_millis() as u64,
     });
 
-    // Phase 2: Build self-contained diskoScript directly using Nix eval/substitute optimization
-    // (avoiding disko wrapper re-evaluation overhead), falling back to `disko` CLI only if needed.
+    // Fail closed on a missing partition plan. Never retry a destructive command.
     let phase2_start = Instant::now();
     on_progress(ProgressEvent {
         percent: 15,
@@ -1308,59 +1487,32 @@ pub fn execute_install_pipeline(
     apply_nix_resource_args(&mut build_cmd, &res_profile, None);
     build_cmd.arg(&disko_attr);
 
-    let mut disko_done = false;
-    if let Ok(script_path) = run_capture_stdout_streaming_stderr(
+    let script = run_capture_stdout_streaming_stderr(
         &mut build_cmd,
-        "Phase 2/5: Preparing Partition Plan",
+        "Preparing partition plan",
         16,
         24,
         on_progress,
-    ) {
-        let first_path = script_path.lines().next().unwrap_or("").trim();
-        if !first_path.is_empty() && Path::new(first_path).exists() {
-            let mut script_cmd = Command::new(first_path);
-            if let Err((_, recent)) = run_logged_command_with_progress(
-                &mut script_cmd,
-                "Phase 2/5: Disko Partitioning",
-                25,
-                42,
-                on_progress,
-            ) {
-                return Err(format_install_diagnosis(
-                    "Disko script",
-                    &recent,
-                    target_root,
-                ));
-            }
-            disko_done = true;
-        }
+    )
+    .map_err(|(_, lines)| format_install_diagnosis("Disko build", &lines, target_root))?;
+    let script = Path::new(script.trim());
+    if !script.starts_with("/nix/store") || !script.is_file() {
+        return Err("Partition plan changed. Disk unchanged.".into());
     }
-
-    if !disko_done {
-        let stage_flake_uri = format!("path:{}#strata", stage_flake_guard.path.display());
-        let mut disko_cmd = Command::new("disko");
-        disko_cmd.args([
-            "--mode",
-            "destroy,format,mount",
-            "--yes-wipe-all-disks",
-            "--flake",
-            &stage_flake_uri,
-        ]);
-        apply_nix_resource_args(&mut disko_cmd, &res_profile, None);
-        if let Err((_, recent)) = run_logged_command_with_progress(
-            &mut disko_cmd,
-            "Phase 2/5: Disko Partitioning",
-            25,
-            42,
-            on_progress,
-        ) {
-            return Err(format_install_diagnosis(
-                "Disko partitioning",
-                &recent,
-                target_root,
-            ));
-        }
+    if network_media {
+        let available = live_store_available_bytes()?;
+        ensure_live_store_capacity(available, LITE_MIN_LIVE_STORE_BYTES)?;
     }
+    let mounts = fs::read_to_string("/proc/mounts").map_err(|e| e.to_string())?;
+    verify_unchanged_disk(&confirmed_identity, &disk, &mounts)?;
+    run_logged_command_with_progress(
+        &mut Command::new(script),
+        "Phase 2/5: Disko Partitioning",
+        25,
+        42,
+        on_progress,
+    )
+    .map_err(|(_, recent)| format_install_diagnosis("Disko script", &recent, target_root))?;
 
     // Immediately wipe and unlink the temporary LUKS2 keyfile now that Disko has finished.
     drop(luks_guard);
@@ -1369,8 +1521,8 @@ pub fn execute_install_pipeline(
         elapsed_ms: phase2_start.elapsed().as_millis() as u64,
     });
 
-    // Phase 3-4: Run 3 independent post-mount preparation tasks concurrently:
-    // (1) write 0600 secret + machine-id, (2) stage clean target flake, (3) nixos-generate-config.
+    // Phase 3-4: Run 2 independent post-mount preparation tasks concurrently:
+    // (1) write 0600 secret + machine-id, (2) copy the preflighted flake.
     let phase34_start = Instant::now();
     on_progress(ProgressEvent {
         percent: 45,
@@ -1386,7 +1538,7 @@ pub fn execute_install_pipeline(
     let pw_file = secrets_dir.join(format!("{}.passwd", username));
     let target_etc = target_root.join("persist/etc/nixos");
 
-    let (secrets_res, flake_res, hw_res) = std::thread::scope(|s| {
+    let (secrets_res, flake_res) = std::thread::scope(|s| {
         let h_sec = s.spawn(|| -> Result<String, String> {
             write_secret_file_direct(&pw_file, format!("{}\n", passwd_hash).as_bytes())
                 .map_err(|e| format!("failed to write {}: {}", pw_file.display(), e))?;
@@ -1394,36 +1546,17 @@ pub fn execute_install_pipeline(
             let _ = chown(&pw_file, Some(0), Some(0));
             ensure_target_machine_id(target_root)
         });
-        let h_flake =
-            s.spawn(|| stage_clean_flake_copy(&cfg.flake_dir.value, &target_etc, &clean_manifest));
-        let h_hw = s.spawn(|| {
-            Command::new("nixos-generate-config")
-                .args(["--no-filesystems", "--show-hardware-config", "--root"])
-                .arg(target_root)
-                .output()
-        });
-
+        let h_flake = s.spawn(|| stage_clean_flake_copy(&source, &target_etc, &clean_manifest));
         let r_sec = h_sec
             .join()
             .unwrap_or_else(|_| Err("secret worker panicked".into()));
         let r_flake = h_flake
             .join()
             .unwrap_or_else(|_| Err("flake worker panicked".into()));
-        let r_hw = h_hw.join().ok().and_then(|res| res.ok());
-        (r_sec, r_flake, r_hw)
+        (r_sec, r_flake)
     });
-
     let machine_id = secrets_res?;
     flake_res?;
-    if let Some(hw_out) = hw_res {
-        if hw_out.status.success() {
-            let hw_file = target_etc.join("hardware-configuration.nix");
-            let _ = fs::write(&hw_file, &hw_out.stdout);
-            let _ = fs::set_permissions(&hw_file, fs::Permissions::from_mode(0o644));
-            let _ = chown(&hw_file, Some(0), Some(0));
-        }
-    }
-
     timings.push(StageTiming {
         stage: "Target Prep".into(),
         elapsed_ms: phase34_start.elapsed().as_millis() as u64,
@@ -1452,15 +1585,19 @@ pub fn execute_install_pipeline(
         )),
     });
 
-    let flake_uri = format!("path:{}#strata", target_etc.display());
     let mut installed = false;
     let mut last_err_lines: Vec<String> = Vec::new();
     for attempt in 1..=3 {
         let _ = ensure_target_machine_id(target_root);
         let mut cmd = Command::new("nixos-install");
         cmd.args(["--no-root-passwd", "--no-channel-copy", "--root"])
-            .arg(target_root)
-            .args(["--flake", &flake_uri]);
+            .arg(target_root);
+        if let Some(system) = &prebuilt_system {
+            cmd.arg("--system").arg(system);
+        } else {
+            cmd.arg("--flake")
+                .arg(format!("path:{}#strata", source.display()));
+        }
         apply_nix_resource_args(&mut cmd, &res_profile, disk_build_dir.as_deref());
         let phase_lbl = if attempt == 1 {
             "Phase 4/5: Installing NixOS & Bootloader".to_string()
@@ -2014,5 +2151,78 @@ mod tests {
                 .as_deref()
                 .is_some_and(|l| l.contains("Created EFI boot entry"))
         }));
+    }
+
+    #[test]
+    fn test_capture_stdout_streaming_stderr_preserves_root_error_and_strips_ansi() {
+        let mut cmd = Command::new("sh");
+        cmd.args([
+            "-c",
+            r#"printf '@nix {"action":"msg","level":0,"msg":"\u001b[31;1merror:\u001b[0m root fetch failed: DNS timeout"}\n' >&2
+i=0
+while [ $i -lt 90 ]; do
+  printf '@nix {"action":"msg","level":0,"msg":"\u001b[31;1merror:\u001b[0m Cannot build drv-%d.drv (1 dependency failed)"}\n' "$i" >&2
+  i=$((i + 1))
+done
+exit 1"#,
+        ]);
+        let mut events = Vec::new();
+        let (_, lines) =
+            run_capture_stdout_streaming_stderr(&mut cmd, "Preflight", 9, 15, &mut |ev| {
+                events.push(ev)
+            })
+            .expect_err("command must fail");
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("root fetch failed: DNS timeout")),
+            "root error must not be evicted by 90 cascading lines: {:?}",
+            lines
+        );
+        assert!(
+            lines.iter().all(|l| !l.contains('\x1b')),
+            "ANSI escape codes must be stripped from error lines"
+        );
+        assert!(
+            events.iter().all(|e| {
+                e.log_line
+                    .as_deref()
+                    .is_none_or(|l| !l.contains('\x1b'))
+            }),
+            "ANSI escape codes must be stripped from streamed progress events"
+        );
+    }
+
+    #[test]
+    fn test_install_media_capacity_helpers() {
+        assert!(install_media_is_network_text("network\n"));
+        assert!(install_media_is_network_text(" network "));
+        assert!(!install_media_is_network_text("seeded\n"));
+        assert_eq!(ensure_live_store_capacity(1024, 512).unwrap(), 1024);
+        let err = ensure_live_store_capacity(LITE_MIN_LIVE_STORE_BYTES - 1, LITE_MIN_LIVE_STORE_BYTES)
+            .unwrap_err();
+        assert!(err.contains("Insufficient live-store capacity"));
+        assert!(err.contains("Disk unchanged"));
+    }
+
+    #[test]
+    fn test_logged_command_preserves_root_error_and_strips_ansi() {
+        let mut cmd = Command::new("sh");
+        cmd.args([
+            "-c",
+            r#"printf '\033[31;1merror:\033[0m root disk failure\n' >&2
+i=0
+while [ $i -lt 85 ]; do
+  printf 'cascade line %d\n' "$i" >&2
+  i=$((i + 1))
+done
+exit 1"#,
+        ]);
+        let mut events = Vec::new();
+        let (_, lines) =
+            run_logged_command_with_progress(&mut cmd, "Disko", 25, 42, &mut |ev| events.push(ev))
+                .expect_err("command must fail");
+        assert!(lines.iter().any(|l| l.contains("root disk failure")));
+        assert!(lines.iter().all(|l| !l.contains('\x1b')));
     }
 }

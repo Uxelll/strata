@@ -111,9 +111,8 @@ if [[ -z "$INSTALL_BIN" ]]; then
   # build artifacts into `/nix/store`; fall back to `path:` when dirty or non-Git.
   FLAKE_URI="path:${REPO_DIR}#strata-desktop"
   if [[ -d "$REPO_DIR/.git" ]] && command -v git >/dev/null 2>&1; then
-    if git -c "safe.directory=$REPO_DIR" -C "$REPO_DIR" status --porcelain --untracked-files=no 2>/dev/null | grep -q .; then
-      FLAKE_URI="path:${REPO_DIR}#strata-desktop"
-    elif [[ ! -d "$REPO_DIR/target" ]] || ! git -c "safe.directory=$REPO_DIR" -C "$REPO_DIR" status --porcelain 2>/dev/null | grep -q .; then
+    GIT_STATUS="$(git -c "safe.directory=$REPO_DIR" -C "$REPO_DIR" status --porcelain 2>/dev/null || true)"
+    if [[ -z "$GIT_STATUS" ]] || { [[ ! -d "$REPO_DIR/target" ]] && ! grep -qv '^?? ' <<< "$GIT_STATUS"; }; then
       FLAKE_URI="git+file://${REPO_DIR}#strata-desktop"
     fi
   fi

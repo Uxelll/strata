@@ -1,0 +1,516 @@
+//! Lightweight, zero-subprocess `devenv` project scanner & generator.
+//!
+//! Scans one level inside `~/Projects`, detects languages from standard marker
+//! files, and generates minimal, human-readable `devenv.nix` + `.envrc` files
+//! without overwriting existing configuration.
+
+use std::fs;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+pub const ENVRC_CONTENT: &str = "eval \"$(devenv direnvrc)\"\nuse devenv\n";
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DevStack {
+    pub rust: bool,
+    pub python: bool,
+    pub javascript: bool,
+    pub go: bool,
+    pub cpp: bool,
+    pub postgres: bool,
+    pub redis: bool,
+}
+
+impl DevStack {
+    pub fn is_empty(&self) -> bool {
+        !(self.rust
+            || self.python
+            || self.javascript
+            || self.go
+            || self.cpp
+            || self.postgres
+            || self.redis)
+    }
+
+    pub fn labels(&self) -> Vec<&'static str> {
+        let mut out = Vec::new();
+        if self.rust {
+            out.push("Rust");
+        }
+        if self.python {
+            out.push("Python");
+        }
+        if self.javascript {
+            out.push("JS/TS");
+        }
+        if self.go {
+            out.push("Go");
+        }
+        if self.cpp {
+            out.push("C/C++");
+        }
+        if self.postgres {
+            out.push("Postgres");
+        }
+        if self.redis {
+            out.push("Redis");
+        }
+        out
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProjectEntry {
+    pub name: String,
+    pub path: PathBuf,
+    pub detected: DevStack,
+    pub has_devenv: bool,
+    pub has_envrc: bool,
+}
+
+/// Resolves the default `~/Projects` directory for the current user.
+pub fn default_projects_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .filter(|h| !h.is_empty())
+        .map(|h| PathBuf::from(h).join("Projects"))
+}
+
+/// Detects languages present in a single project directory via marker files.
+pub fn detect_stack(dir: &Path) -> DevStack {
+    DevStack {
+        rust: dir.join("Cargo.toml").is_file(),
+        python: dir.join("pyproject.toml").is_file()
+            || dir.join("requirements.txt").is_file()
+            || dir.join("setup.py").is_file(),
+        javascript: dir.join("package.json").is_file(),
+        go: dir.join("go.mod").is_file(),
+        cpp: dir.join("CMakeLists.txt").is_file() || dir.join("meson.build").is_file(),
+        postgres: false,
+        redis: false,
+    }
+}
+
+/// Scans one directory level inside `root` for non-hidden, non-symlink project folders.
+pub fn scan_projects_dir(root: &Path) -> Vec<ProjectEntry> {
+    let Ok(entries) = fs::read_dir(root) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for entry in entries.flatten() {
+        let name = match entry.file_name().into_string() {
+            Ok(n) if !n.starts_with('.') => n,
+            _ => continue,
+        };
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if !ft.is_dir() || ft.is_symlink() {
+            continue;
+        }
+        let path = entry.path();
+        let detected = detect_stack(&path);
+        let has_devenv = path.join("devenv.nix").is_file();
+        let has_envrc = path.join(".envrc").is_file();
+        out.push(ProjectEntry {
+            name,
+            path,
+            detected,
+            has_devenv,
+            has_envrc,
+        });
+    }
+    out.sort_by_key(|a| a.name.to_ascii_lowercase());
+    out
+}
+
+/// Renders a minimal, deterministic, human-readable `devenv.nix` for `stack`.
+pub fn render_devenv_nix(stack: &DevStack) -> String {
+    let mut lines = vec![
+        "{ pkgs, ... }:".to_string(),
+        "{".to_string(),
+        "  packages = [ pkgs.git ];".to_string(),
+    ];
+
+    if stack.rust {
+        lines.push("  languages.rust.enable = true;".to_string());
+    }
+    if stack.python {
+        lines.push("  languages.python.enable = true;".to_string());
+    }
+    if stack.javascript {
+        lines.push("  languages.javascript.enable = true;".to_string());
+    }
+    if stack.go {
+        lines.push("  languages.go.enable = true;".to_string());
+    }
+    if stack.cpp {
+        lines.push("  languages.cplusplus.enable = true;".to_string());
+    }
+    if stack.postgres {
+        lines.push("  services.postgres.enable = true;".to_string());
+    }
+    if stack.redis {
+        lines.push("  services.redis.enable = true;".to_string());
+    }
+
+    lines.push("}".to_string());
+    lines.push(String::new());
+    lines.join("\n")
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProjectPlan {
+    path: PathBuf,
+    identity: (u64, u64),
+    stack: DevStack,
+    markers: DevStack,
+    resume: bool,
+    keep: bool,
+}
+fn present(path: &Path) -> Result<bool, String> {
+    match fs::symlink_metadata(path) {
+        Ok(m) if m.is_file() => Ok(true),
+        Ok(_) => Err(format!("Refusing non-regular file {}", path.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e.to_string()),
+    }
+}
+fn create(path: &Path, content: &str) -> Result<(), String> {
+    use std::io::Write;
+    let mut f =
+        fs::File::create_new(path).map_err(|e| format!("Cannot create {}: {e}", path.display()))?;
+    f.write_all(content.as_bytes())
+        .and_then(|_| f.sync_all())
+        .map_err(|e| format!("Inspect incomplete {}: {e}", path.display()))
+}
+fn verify(path: &Path, content: &str) -> Result<(), String> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let expected = content.as_bytes();
+    if !present(path)? {
+        return Err(format!(
+            "{} differs from preview. Inspect before retrying.",
+            path.display()
+        ));
+    }
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(crate::lock::O_NOFOLLOW_FLAG)
+        .open(path)
+        .map_err(|e| e.to_string())?;
+    let meta = file.metadata().map_err(|e| e.to_string())?;
+    if !meta.is_file() || meta.len() != expected.len() as u64 {
+        return Err(format!(
+            "{} differs from preview. Inspect before retrying.",
+            path.display()
+        ));
+    }
+    let mut buf = Vec::with_capacity(expected.len() + 1);
+    file.take(expected.len() as u64 + 1)
+        .read_to_end(&mut buf)
+        .map_err(|e| e.to_string())?;
+    if buf == expected {
+        Ok(())
+    } else {
+        Err(format!(
+            "{} differs from preview. Inspect before retrying.",
+            path.display()
+        ))
+    }
+}
+impl ProjectPlan {
+    pub fn inspect(dir: &Path, stack: DevStack) -> Result<Self, String> {
+        use std::os::unix::fs::MetadataExt;
+        let meta = fs::symlink_metadata(dir).map_err(|e| e.to_string())?;
+        if !meta.is_dir() {
+            return Err("Expected a real project directory".into());
+        }
+        let nix = dir.join("devenv.nix");
+        let resume = present(&nix)?;
+        let keep = present(&dir.join(".envrc"))?;
+        if resume {
+            if keep {
+                return Err("Project already configured".into());
+            }
+            verify(&nix, &render_devenv_nix(&stack))?;
+        }
+        Ok(Self {
+            path: dir.into(),
+            identity: (meta.dev(), meta.ino()),
+            stack,
+            markers: detect_stack(dir),
+            resume,
+            keep,
+        })
+    }
+    pub fn preview(&self) -> String {
+        format!(
+            "{} · {} devenv.nix · {}\n{}",
+            self.path.display(),
+            if self.resume {
+                "Keep matching"
+            } else {
+                "Create"
+            },
+            if self.keep {
+                "Keep .envrc".to_string()
+            } else {
+                format!("Create .envrc:\n{}", ENVRC_CONTENT.trim_end())
+            },
+            render_devenv_nix(&self.stack)
+        )
+    }
+    pub fn apply(&self, dry_run: bool) -> Result<String, String> {
+        use std::os::fd::AsRawFd;
+        use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+        if dry_run {
+            return Ok(self.preview());
+        }
+        let fd = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(crate::lock::O_NOFOLLOW_FLAG)
+            .open(&self.path)
+            .map_err(|e| e.to_string())?;
+        let meta = fd.metadata().map_err(|e| e.to_string())?;
+        if (meta.dev(), meta.ino()) != self.identity
+            || Self::inspect(&self.path, self.stack)? != *self
+        {
+            return Err("Project changed. Rescan.".into());
+        }
+        let root = PathBuf::from(format!("/proc/self/fd/{}", fd.as_raw_fd()));
+        let nix = root.join("devenv.nix");
+        let env = root.join(".envrc");
+        let content = render_devenv_nix(&self.stack);
+        if !self.resume {
+            create(&nix, &content)?;
+        }
+        verify(&nix, &content)?;
+        if !self.keep {
+            create(&env, ENVRC_CONTENT)
+                .map_err(|e| format!("devenv.nix retained. Rescan to retry .envrc: {e}"))?;
+            verify(&env, ENVRC_CONTENT)?;
+        } else if !present(&env)? {
+            return Err(".envrc disappeared. Rescan.".into());
+        }
+        Ok(format!(
+            "Configured {}{}",
+            self.path.display(),
+            if self.keep {
+                " (kept existing .envrc)."
+            } else {
+                "."
+            }
+        ))
+    }
+}
+
+pub fn write_devenv_files(dir: &Path, stack: &DevStack, dry_run: bool) -> Result<String, String> {
+    ProjectPlan::inspect(dir, *stack)?.apply(dry_run)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preview_race_and_partial_retry() {
+        let dir = std::env::temp_dir().join(format!("strata-plan-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let stack = DevStack::default();
+        let plan = ProjectPlan::inspect(&dir, stack).unwrap();
+        assert!(plan.apply(true).unwrap().contains("use devenv"));
+        assert!(plan.preview().contains(ENVRC_CONTENT));
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+        let gate = std::sync::Barrier::new(8);
+        std::thread::scope(|s| {
+            let workers: Vec<_> = (0..8)
+                .map(|_| {
+                    s.spawn(|| {
+                        gate.wait();
+                        plan.apply(false)
+                    })
+                })
+                .collect();
+            assert_eq!(
+                workers
+                    .into_iter()
+                    .map(|w| w.join().unwrap())
+                    .filter(Result::is_ok)
+                    .count(),
+                1
+            );
+        });
+        fs::remove_file(dir.join(".envrc")).unwrap();
+        let retry = ProjectPlan::inspect(&dir, stack).unwrap();
+        fs::write(dir.join("devenv.nix"), "user edit").unwrap();
+        assert!(retry.apply(false).is_err());
+        assert!(!dir.join(".envrc").exists());
+        assert_eq!(
+            fs::read_to_string(dir.join("devenv.nix")).unwrap(),
+            "user edit"
+        );
+        fs::write(dir.join("devenv.nix"), render_devenv_nix(&stack)).unwrap();
+        retry.apply(false).unwrap();
+        assert_eq!(
+            fs::read_to_string(dir.join(".envrc")).unwrap(),
+            ENVRC_CONTENT
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn inspection_rejects_oversized_files_without_full_read() {
+        let dir = std::env::temp_dir().join(format!("strata-plan-large-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let nix = dir.join("devenv.nix");
+        let stack = DevStack::default();
+        fs::write(&nix, render_devenv_nix(&stack)).unwrap();
+        let expected_len = render_devenv_nix(&stack).len() as u64;
+        let file = fs::OpenOptions::new().write(true).open(&nix).unwrap();
+        file.set_len(expected_len + 128 * 1024 * 1024).unwrap();
+        let started = std::time::Instant::now();
+        let err = ProjectPlan::inspect(&dir, stack).unwrap_err();
+        assert!(err.contains("differs from preview"));
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn generated_envrc_activates_through_direnv() {
+        let Some(direnv) = std::env::var_os("STRATA_TEST_DIRENV") else {
+            return;
+        };
+        let root = std::env::temp_dir().join(format!(
+            "strata-plan-direnv-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let project = root.join("project");
+        let bin = root.join("bin");
+        fs::create_dir_all(&project).unwrap();
+        fs::create_dir_all(&bin).unwrap();
+        let devenv = bin.join("devenv");
+        fs::write(
+            &devenv,
+            "#!/bin/sh\ncase \"$1\" in\n  direnvrc) printf '%s\\n' 'use_devenv() { export STRATA_GENERATED_TOOL=active; }' ;;\n  *) exit 2 ;;\nesac\n",
+        )
+        .unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&devenv, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let stack = DevStack {
+            rust: true,
+            ..Default::default()
+        };
+        write_devenv_files(&project, &stack, false).unwrap();
+        assert_eq!(
+            fs::read_to_string(project.join(".envrc")).unwrap(),
+            ENVRC_CONTENT
+        );
+        let path = format!(
+            "{}:{}",
+            bin.display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        let allow = std::process::Command::new(&direnv)
+            .args(["allow"])
+            .arg(&project)
+            .env("HOME", &root)
+            .env("XDG_CONFIG_HOME", root.join(".config"))
+            .env("XDG_DATA_HOME", root.join(".local/share"))
+            .env("XDG_CACHE_HOME", root.join(".cache"))
+            .env("PATH", &path)
+            .output()
+            .unwrap();
+        assert!(
+            allow.status.success(),
+            "direnv allow failed: {}",
+            String::from_utf8_lossy(&allow.stderr)
+        );
+        let exec = std::process::Command::new(&direnv)
+            .args(["exec", project.to_str().unwrap(), "sh", "-c"])
+            .arg("test \"$STRATA_GENERATED_TOOL\" = active")
+            .env("HOME", &root)
+            .env("XDG_CONFIG_HOME", root.join(".config"))
+            .env("XDG_DATA_HOME", root.join(".local/share"))
+            .env("XDG_CACHE_HOME", root.join(".cache"))
+            .env("PATH", &path)
+            .output()
+            .unwrap();
+        assert!(
+            exec.status.success(),
+            "generated .envrc failed to activate: {}",
+            String::from_utf8_lossy(&exec.stderr)
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+    #[test]
+    fn detects_markers_and_skips_hidden_and_symlinks() {
+        let root = std::env::temp_dir().join(format!("strata-devenv-scan-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let rs_dir = root.join("alpha-rust");
+        let py_dir = root.join("beta-py-js");
+        let hidden = root.join(".hidden");
+        fs::create_dir_all(&rs_dir).unwrap();
+        fs::create_dir_all(&py_dir).unwrap();
+        fs::create_dir_all(&hidden).unwrap();
+        fs::write(rs_dir.join("Cargo.toml"), "[package]\nname = \"a\"\n").unwrap();
+        fs::write(rs_dir.join("devenv.nix"), "{ }\n").unwrap();
+        fs::write(py_dir.join("pyproject.toml"), "").unwrap();
+        fs::write(py_dir.join("package.json"), "{}").unwrap();
+        fs::write(hidden.join("Cargo.toml"), "").unwrap();
+        std::os::unix::fs::symlink(&rs_dir, root.join("link-proj")).unwrap();
+
+        let projects = scan_projects_dir(&root);
+        assert_eq!(projects.len(), 2);
+        assert_eq!(projects[0].name, "alpha-rust");
+        assert!(projects[0].detected.rust);
+        assert!(projects[0].has_devenv);
+        assert_eq!(projects[1].name, "beta-py-js");
+        assert!(projects[1].detected.python);
+        assert!(projects[1].detected.javascript);
+        assert!(!projects[1].has_devenv);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn writes_devenv_without_overwriting_existing_files() {
+        let dir = std::env::temp_dir().join(format!("strata-devenv-write-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join(".envrc"), "# custom\n").unwrap();
+
+        let stack = DevStack {
+            rust: true,
+            go: true,
+            ..Default::default()
+        };
+        let msg = write_devenv_files(&dir, &stack, false).unwrap();
+        assert!(msg.contains("kept existing .envrc"));
+        let generated = fs::read_to_string(dir.join("devenv.nix")).unwrap();
+        assert!(generated.contains("languages.rust.enable = true;"));
+        assert!(generated.contains("languages.go.enable = true;"));
+        assert!(!generated.contains("languages.python.enable = true;"));
+        assert_eq!(
+            fs::read_to_string(dir.join(".envrc")).unwrap(),
+            "# custom\n"
+        );
+
+        // Existing files must survive retries.
+        assert!(write_devenv_files(&dir, &stack, false).is_err());
+
+        // Refuses symlinked directory
+        let link = std::env::temp_dir().join(format!("strata-devenv-link-{}", std::process::id()));
+        let _ = fs::remove_file(&link);
+        std::os::unix::fs::symlink(&dir, &link).unwrap();
+        assert!(write_devenv_files(&link, &stack, true).is_err());
+
+        let _ = fs::remove_file(&link);
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
