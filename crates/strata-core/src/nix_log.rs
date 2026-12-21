@@ -82,6 +82,11 @@ pub fn parse_nix_log_line(line: &str) -> Option<NixLogEvent> {
     };
 
     match raw.action {
+        "result" if matches!(raw.activity_type, Some(101 | 107)) => raw
+            .fields?
+            .first()?
+            .as_str()
+            .map(|line| NixLogEvent::Plain(strip_ansi(line))),
         "msg" => {
             let text = strip_ansi(raw.msg.unwrap_or_default().trim());
             if text.is_empty() {
@@ -165,6 +170,14 @@ mod tests {
 
     #[test]
     fn test_parse_nix_internal_json_events() {
+        assert_eq!(
+            parse_nix_log_line(r#"@nix {"action":"result","fields":["compiler output"],"type":101}"#),
+            Some(NixLogEvent::Plain("compiler output".into()))
+        );
+        assert_eq!(
+            parse_nix_log_line(r#"@nix {"action":"result","fields":[1,2],"type":105}"#),
+            None
+        );
         let build = r#"@nix {"action":"start","id":12,"level":0,"parent":0,"text":"building '/nix/store/abc-foo.drv'","type":105,"fields":["/nix/store/abc-foo.drv","",1,1]}"#;
         assert_eq!(
             parse_nix_log_line(build),

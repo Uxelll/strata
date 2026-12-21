@@ -776,6 +776,14 @@ impl StrataApp {
                         .text_color(t.fg)
                         .child(msg.clone()),
                 )
+                .when(self.build_log.failure.as_ref() == Some(msg), |d| {
+                    d.child(ws_btn("show-build-log", "View build log", WBtn::Regular, true, &t)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.toggle_console(cx);
+                            this.build_log.visible = true;
+                            this.build_log.copied = false;
+                        })))
+                })
                 .child(
                     div()
                         .id("dismiss-error")

@@ -31,7 +31,7 @@
       defaultSystem = "x86_64-linux";
       uiFor = pkgs: {
         packages = with pkgs; [
-          bubblewrap xvfb-run xdotool tesseract imagemagick mesa dejavu_fonts python3
+          bubblewrap xvfb-run xdotool xclip tesseract imagemagick mesa dejavu_fonts python3
         ];
         STRATA_TEST_FONTS = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; };
         STRATA_TEST_ICD = "${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.${pkgs.stdenv.hostPlatform.parsed.cpu.name}.json";

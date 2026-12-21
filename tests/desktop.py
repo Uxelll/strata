@@ -89,6 +89,38 @@ def main():
     custom.mkdir()
     (custom / "pyproject.toml").touch()
     (custom / "devenv.nix").write_text("{}")
+    fake = Path.home() / "nix"
+    fake.write_text("""#!/bin/sh
+case " $* " in
+  *" build "*)
+    echo '@nix {"action":"result","type":101,"fields":["Start of test build"]}'
+    for ((i=0;i<750;i++)); do echo "copying source $i"; done
+    echo 'error:'
+    echo '  … while calling derivationStrict'
+    echo '  error: missing test package'
+    echo '  at test.nix:10'
+    ;;
+esac
+exit 1
+""")
+    fake.chmod(0o700)
+    with launch(STRATA_PAGE="lifecycle", STRATA_DRY_RUN="0", STRATA_MANIFEST="/fixture/manifest.json",
+                STRATA_LOCK_FILE="/tmp/log-test.lock", PATH=f"{Path.home()}:{os.environ['PATH']}") as window:
+        capture(window, "build-ready", "generations")
+        x("mousemove", "--window", window, "975", "242", "click", "1")
+        capture(window, "build-failure", "missing test package", absent="copying source")
+        x("mousemove", "--window", window, "940", "128", "click", "1")
+        capture(window, "build-log", "756 lines", crop="200x80+230+95")
+        x("mousemove", "--window", window, "815", "629", "click", "1")
+        time.sleep(0.2)
+        copied = run("xclip", "-selection", "clipboard", "-o")
+        assert "Start of test build" in copied and "at test.nix:10" in copied
+        assert copied.count("copying source") == 750
+        x("mousemove", "--window", window, "500", "350")
+        for _ in range(5):
+            x("click", "--repeat", "400", "--delay", "5", "4")
+        capture(window, "build-start", "start of test build", crop="460x100+244+233")
+    fake.unlink()
     for mode in ("simulate", "apply"):
         with launch(STRATA_PAGE="packages", STRATA_DRY_RUN="1" if mode == "simulate" else "0") as window:
             capture(window, mode + "-packages", "installed apps")
