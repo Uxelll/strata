@@ -30,9 +30,17 @@ verify() {
       shellcheck install.sh tests/*.sh scripts/*.sh .codex/hooks/*.sh .claude/hooks/*.sh .githooks/pre-push
       bash tests/verification.sh
       cargo metadata --format-version 1 --no-deps --locked --offline >/dev/null
-      cargo clippy -p strata-core -p strata-priv-helper --all-targets --offline -- -D warnings
+      local vendor
+      vendor=$("${build[@]}" --print-out-paths .#strata-priv-helper.cargoDeps)
+      cargo clippy --config 'source.crates-io.replace-with="vendored-sources"' \
+        --config "source.vendored-sources.directory=\"$vendor\"" \
+        -p strata-core -p strata-priv-helper --all-targets --locked --offline -- -D warnings
       python3 -c 'import ast, pathlib; [ast.parse(p.read_text(), str(p)) for root in ("tests", "scripts", "nix") for p in pathlib.Path(root).glob("*.py")]'
-      python3 scripts/check-docs.py
+      local doc_args=()
+      if [[ -n ${STRATA_PR_BASE:-} || -n ${STRATA_PR_HEAD:-} ]]; then
+        doc_args=(--pr "${STRATA_PR_BASE:?}" "${STRATA_PR_HEAD:?}")
+      fi
+      python3 scripts/check-docs.py "${doc_args[@]}"
       find flake.nix modules checks nix tests -name '*.nix' -exec nix-instantiate --parse {} + >/dev/null
       ;;
     test-core) "${build[@]}" .#test-core ;;

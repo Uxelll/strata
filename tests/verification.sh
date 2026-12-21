@@ -89,3 +89,13 @@ if python3 "$root/scripts/check-docs.py" "$docfix" >/dev/null 2>&1; then
   echo "check-docs.py failed to catch added non-URL comment" >&2
   exit 1
 fi
+
+base=$(git -C "$docfix" rev-parse HEAD)
+git -C "$docfix" -c user.name=t -c user.email=t@t commit -qam 'add comment'
+head=$(git -C "$docfix" rev-parse HEAD)
+python3 "$root/scripts/check-docs.py" "$docfix"
+if python3 "$root/scripts/check-docs.py" "$docfix" --pr "$base" "$head" >output 2>&1; then
+  echo "check-docs.py missed a committed PR comment" >&2
+  exit 1
+fi
+grep -q 'main.rs: added non-URL comment' output

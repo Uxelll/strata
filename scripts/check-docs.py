@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
+import argparse
 import pathlib
 import re
 import subprocess
@@ -16,8 +17,12 @@ RETIRED_TOKENS = ("strata-watch", "selfHeal", "runtimeAudit")
 RULE_FILES = ("AGENTS.md", "RELIABILITY.md")
 
 
-def check_diff_comments(root: pathlib.Path, errors: list[str]) -> None:
-    for args in (["diff", "-U0", "--", "*.rs"], ["diff", "--cached", "-U0", "--", "*.rs"]):
+def check_diff_comments(root: pathlib.Path, errors: list[str], pr: list[str] | None) -> None:
+    revisions = [[], ["--cached"]]
+    if pr:
+        revisions.append([f"{pr[0]}...{pr[1]}"])
+    for revision in revisions:
+        args = ["diff", "-U0", *revision, "--", "*.rs"]
         out = subprocess.check_output(
             ["git", "-C", str(root), *args], text=True, errors="replace"
         )
@@ -80,7 +85,7 @@ def check_skill_duplication(root: pathlib.Path, errors: list[str]) -> None:
         errors.append(".agents/skills and .claude/skills have diverged")
 
 
-def check_root(root: pathlib.Path) -> list[str]:
+def check_root(root: pathlib.Path, pr: list[str] | None = None) -> list[str]:
     errors: list[str] = []
     files = tracked_files(root)
 
@@ -106,13 +111,16 @@ def check_root(root: pathlib.Path) -> list[str]:
                 errors.append(f"{name}: references retired token '{token}'")
 
     check_skill_duplication(root, errors)
-    check_diff_comments(root, errors)
+    check_diff_comments(root, errors, pr)
     return errors
 
 
 def main(argv: list[str]) -> int:
-    root = pathlib.Path(argv[1] if len(argv) > 1 else ".").resolve()
-    errors = check_root(root)
+    parser = argparse.ArgumentParser()
+    parser.add_argument("root", nargs="?", type=pathlib.Path, default=pathlib.Path("."))
+    parser.add_argument("--pr", nargs=2, metavar=("BASE", "HEAD"))
+    args = parser.parse_args(argv[1:])
+    errors = check_root(args.root.resolve(), args.pr)
     if errors:
         for err in errors:
             print(f"FAIL: {err}", file=sys.stderr)
