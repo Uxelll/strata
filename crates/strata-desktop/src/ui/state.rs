@@ -107,6 +107,7 @@ pub const NAV_ITEMS: &[NavItem] = &[
     },
 ];
 
+#[allow(dead_code)]
 pub const NAV_GROUPS: &[&str] = &["Device", "Software", "Data & access", "Advanced"];
 
 /// Legacy page id kept as an alias for callers that used the old "lifecycle" name.

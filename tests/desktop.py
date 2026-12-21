@@ -87,12 +87,12 @@ def main():
     for mode in ("simulate", "apply"):
         with launch(STRATA_PAGE="packages", STRATA_DRY_RUN="1" if mode == "simulate" else "0") as window:
             capture(window, mode + "-packages", "installed apps")
-            x("mousemove", "--window", window, "581", "96", "click", "1")
+            x("mousemove", "--window", window, "440", "121", "click", "1")
             capture(window, mode + "-projects", "sample")
-            x("mousemove", "--window", window, "1080", "267", "click", "1")
+            x("mousemove", "--window", window, "373", "284", "click", "1")
             capture(window, mode + "-preview", "review project files", crop="400x60+397+211")
             assert sorted(p.name for p in project.iterdir()) == ["Cargo.toml"]
-            x("mousemove", "--window", window, "780", "513", "click", "1")
+            x("mousemove", "--window", window, "741", "530", "click", "1")
             capture(window, mode + "-result", "sample", absent="review project files")
         if mode == "simulate":
             assert sorted(p.name for p in project.iterdir()) == ["Cargo.toml"]
@@ -118,10 +118,10 @@ def main():
             x("key", "Return")
             capture(window, page, heading)
         # The second signature card selects Origin Linen and previews it live.
-        x("mousemove", "--window", window, "950", "390", "click", "1")
+        x("mousemove", "--window", window, "820", "430", "click", "1")
         capture(window, "light", "origin linen", light=True)
         # Persist the preview from the page's action row.
-        x("mousemove", "--window", window, "1115", "196", "click", "1")
+        x("mousemove", "--window", window, "978", "220", "click", "1")
         theme = Path.home() / ".config/strata/current-theme"
         for _ in range(100):
             if theme.exists() and theme.read_text().strip() == "origin-linen":
