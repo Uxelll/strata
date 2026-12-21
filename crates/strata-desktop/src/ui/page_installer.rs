@@ -360,7 +360,7 @@ impl StrataApp {
             2 => self.render_installer_step3(window.viewport_size().width < px(680.0), cx),
             3 => self.render_installer_step4(cx),
             4 => self.render_installer_step5(cx),
-            _ => (div().child(self.render_installer_step6(cx)), div()),
+            _ => (self.render_installer_step6(cx), div()),
         };
         let error_banner = self.status_banner.as_ref().filter(|(ok, _)| !*ok).map(|(_, msg)| {
             notice(
@@ -382,6 +382,7 @@ impl StrataApp {
             .w_full()
             .max_w(px(900.0))
             .min_w_0()
+            .flex_shrink_0()
             .px(px(if compact { 18.0 } else { 28.0 }))
             .py(px(22.0))
             .flex()
@@ -389,6 +390,11 @@ impl StrataApp {
             .gap(px(16.0))
             .child(
                 div()
+                    .w_full()
+                    .min_w_0()
+                    .flex_shrink_0()
+                    .flex()
+                    .flex_col()
                     .child(div().text_size(px(24.0)).font_weight(FontWeight::BOLD).child(title))
                     .child(div().text_size(px(13.0)).text_color(t.fg_secondary).child(hint)),
             )
@@ -1726,7 +1732,7 @@ impl StrataApp {
         (content, footer)
     }
 
-    fn render_installer_step6(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_installer_step6(&mut self, cx: &mut Context<Self>) -> Div {
         let t = self.tokens;
         let pct = self.installer.job_percent.min(100);
         let elapsed_str = match self.installer.job_elapsed_secs {
@@ -1763,6 +1769,7 @@ impl StrataApp {
         let mut root_col = div()
             .w_full()
             .min_w(px(0.0))
+            .flex_shrink_0()
             .flex()
             .flex_col()
             .gap(px(16.0));
@@ -1814,7 +1821,7 @@ impl StrataApp {
                 "check-circle",
                 BadgeTone::Ok,
                 "StrataOS installed successfully",
-                self.installer.job_summary.clone(),
+                "StrataOS 2.0 is installed and ready to start. Restart to boot into your new system.",
                 Some(actions),
                 &t,
             ));
@@ -1899,7 +1906,8 @@ impl StrataApp {
                     })),
                 )
                 .into_any_element();
-            root_col = root_col.child(notice(
+            root_col = root_col.child(status_card(
+                "alert",
                 BadgeTone::Err,
                 "Installation did not complete",
                 format!(
@@ -1988,6 +1996,8 @@ impl StrataApp {
                     )
                     .child(
                         div()
+                            .w_full()
+                            .min_w(px(0.0))
                             .text_size(px(12.0))
                             .line_height(px(17.0))
                             .text_color(t.fg_muted)
@@ -2075,6 +2085,6 @@ impl StrataApp {
                         )
                     });
 
-        root_col.child(progress_card).into_any_element()
+        root_col.child(progress_card)
     }
 }

@@ -956,18 +956,21 @@ impl Render for StrataApp {
                     .flex()
                     .items_end()
                     .justify_center()
+                    .px(px(16.0))
                     .pb(px(22.0))
                     .child(
                         div()
                             .id("strata-toast")
                             .max_w(px(520.0))
+                            .min_w_0()
+                            .overflow_hidden()
                             .flex()
                             .flex_row()
-                            .items_center()
+                            .items_start()
                             .gap(px(9.0))
                             .px(px(15.0))
                             .py(px(10.0))
-                            .rounded(px(999.0))
+                            .rounded(px(14.0))
                             .bg(popover)
                             .border_1()
                             .border_color(border)
@@ -977,10 +980,18 @@ impl Render for StrataApp {
                                 this.toast = None;
                                 cx.notify();
                             }))
-                            .child(icon("check-circle", 16.0, success))
                             .child(
                                 div()
+                                    .flex_shrink_0()
+                                    .mt(px(1.0))
+                                    .child(icon("check-circle", 16.0, success)),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
                                     .text_size(px(12.5))
+                                    .line_height(px(17.0))
                                     .font_weight(gpui::FontWeight::MEDIUM)
                                     .text_color(t.fg)
                                     .child(msg),

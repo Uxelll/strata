@@ -460,7 +460,8 @@ impl StrataApp {
                                 app.worker_busy = false;
                                 app.worker_progress = None;
                                 app.worker_title = "Idle".into();
-                                if app.installer.job_active {
+                                let was_installer_job = app.installer.job_active;
+                                if was_installer_job {
                                     app.on_installer_finished_ev(ok, &summary);
                                 }
                                 app.mark_all_dirty();
@@ -478,7 +479,15 @@ impl StrataApp {
                                         cx,
                                     );
                                 }
-                                app.set_status(ok, summary, cx);
+                                if was_installer_job && ok {
+                                    app.append_console_line(&format!(
+                                        "[OK] {}",
+                                        summary.replace('\n', " ")
+                                    ));
+                                    app.set_status(true, app.installer.job_phase.clone(), cx);
+                                } else {
+                                    app.set_status(ok, summary, cx);
+                                }
                                 saw_terminal = true;
                                 stop = true;
                             }

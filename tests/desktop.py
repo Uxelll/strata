@@ -330,6 +330,41 @@ exit 1
         x("mousemove", "--window", window, "56", "566", "click", "1")
         capture(window, "compact-desktop", "choose your desktop", light=True, size="850x600")
 
+    fake_helper = Path.home() / "fake-priv-helper"
+    fake_helper.write_text(
+        "#!/bin/sh\n"
+        'echo \'@@STRATA_IPC_JSON@@{"kind":"progress","percent":100,"phase":"Installation Complete","detail":"Installed onto /dev/nvme0n1 in 198.1s","log_line":"ok"}\'\n'
+        'echo \'@@STRATA_IPC_JSON@@{"kind":"ok","message":"StrataOS 2.0 installed onto /dev/nvme0n1 (mounted at /mnt) in 198.1s [Preflight 99.0s · Disko 5.0s · Target Prep 0.0s · nixos-install 94.2s · Verify 0.0s]. Verified: NixOS system profile (/nix/var/nix/profiles/system), Declarative manifest (/persist/etc/nixos/manifest.json), Persistent machine-id (/persist/etc/machine-id), UEFI systemd-boot bootloader (/boot/loader)."}\'\n'
+    )
+    fake_helper.chmod(0o700)
+    fake_wrapper = Path.home() / "fake-priv-wrapper"
+    fake_wrapper.write_text('#!/bin/sh\nexec "$@"\n')
+    fake_wrapper.chmod(0o700)
+    with launch(
+        STRATA_INSTALLER_MODE="1",
+        STRATA_DRY_RUN="0",
+        STRATA_PRIV_HELPER_BIN=str(fake_helper),
+        STRATA_PRIV_WRAPPER=str(fake_wrapper),
+    ) as window:
+        capture(window, "install-complete-start", "no available drive", light=True)
+        x("mousemove", "--window", window, "620", "600", "click", "--repeat", "18", "5")
+        capture(window, "install-complete-tools", "installation tools and repair", light=True)
+        x("mousemove", "--window", window, "480", "605", "click", "1")
+        time.sleep(0.1)
+        x("mousemove", "--window", window, "620", "600", "click", "--repeat", "10", "5")
+        capture(window, "install-complete-repair-btn", "repair installation", light=True)
+        x("mousemove", "--window", window, "535", "642", "click", "1")
+        capture(window, "install-complete-confirm", "confirm target repair", light=True)
+        x("mousemove", "--window", window, "720", "462", "click", "1")
+        capture(window, "install-complete", "strataos installed successfully", light=True)
+        capture(window, "install-complete-actions", "close installer", light=True, crop="140x60+875+185")
+        capture(window, "install-complete-next", "strata-install.log", light=True, crop="860x110+280+530")
+        x("windowsize", "--sync", window, "850", "600")
+        capture(window, "install-complete-compact", "target drive", light=True, size="850x600",
+                absent="step 6 of 6")
+    fake_helper.unlink()
+    fake_wrapper.unlink()
+
 
 if __name__ == "__main__":
     main()
