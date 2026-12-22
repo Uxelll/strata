@@ -216,6 +216,7 @@ in
     };
 
     services.flatpak.enable = cfg.features.flatpak;
+    virtualisation.waydroid.enable = cfg.features.waydroid;
 
     # The desktop retries registration in the same scope on demand.
     systemd.services.strata-flatpak-flathub = lib.mkIf cfg.features.flatpak {

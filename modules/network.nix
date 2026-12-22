@@ -142,7 +142,9 @@ in
       nftables.enable = true;
       firewall = {
         enable = cfg.security.firewall;
-        trustedInterfaces = lib.optional net.tailscale "tailscale0";
+        trustedInterfaces =
+          lib.optional net.tailscale "tailscale0"
+          ++ lib.optional (cfg.desktop.enable && cfg.features.waydroid) "waydroid0";
       };
       nameservers = lib.mkIf (net.dns != "system") dnsServers;
     };

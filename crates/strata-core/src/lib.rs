@@ -5,6 +5,7 @@
 
 pub mod config;
 pub mod contract;
+pub mod features;
 pub mod hardware;
 pub mod installer;
 pub mod json;

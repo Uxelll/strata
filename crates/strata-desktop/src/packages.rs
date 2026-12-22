@@ -269,66 +269,37 @@ pub fn builtin_packages_for_manifest(doc: &JsonValue) -> Vec<BuiltinPackage> {
             .unwrap_or(default)
     };
 
+    let mut push = |attr: &'static str, group: &'static str, description: &'static str| {
+        out.push(BuiltinPackage { attr, group, description });
+    };
+
     if desktop_enabled && feat("projectTools", false) {
         for attr in ["devenv", "direnv"] {
-            out.push(BuiltinPackage {
-                attr,
-                group: "Project environments",
-                description: "Developer tools for project environments",
-            });
+            push(attr, "Project environments", "Developer tools for project environments");
         }
     }
     if feat("gaming", profile == "gaming") {
-        out.push(BuiltinPackage {
-            attr: "steam",
-            group: "Feature: Gaming",
-            description: "Steam client enabled by features.gaming",
-        });
-        out.push(BuiltinPackage {
-            attr: "gamescope",
-            group: "Feature: Gaming",
-            description: "SteamOS micro-compositor session enabled by features.gaming",
-        });
+        push("steam", "Feature: Gaming", "Steam client enabled by features.gaming");
+        push("gamescope", "Feature: Gaming", "SteamOS micro-compositor session enabled by features.gaming");
     }
     if feat("containers", false) {
-        out.push(BuiltinPackage {
-            attr: "distrobox",
-            group: "Feature: Containers",
-            description: "Container integration",
-        });
-        out.push(BuiltinPackage {
-            attr: "podman",
-            group: "Feature: Containers",
-            description: "Daemonless OCI container engine (with Docker CLI compat)",
-        });
+        push("distrobox", "Feature: Containers", "Container integration");
+        push("podman", "Feature: Containers", "Daemonless OCI container engine (with Docker CLI compat)");
     }
     if feat("virtualization", false) {
-        out.push(BuiltinPackage {
-            attr: "qemu_kvm",
-            group: "Feature: Virtualization",
-            description: "QEMU/KVM hardware virtualization hypervisor",
-        });
+        push("qemu_kvm", "Feature: Virtualization", "QEMU/KVM hardware virtualization hypervisor");
         if desktop_enabled {
-            out.push(BuiltinPackage {
-                attr: "virt-manager",
-                group: "Feature: Virtualization",
-                description: "Desktop VM manager for libvirt/QEMU",
-            });
+            push("virt-manager", "Feature: Virtualization", "Desktop VM manager for libvirt/QEMU");
         }
     }
     if feat("scanning", false) && desktop_enabled {
-        out.push(BuiltinPackage {
-            attr: "kdePackages.skanpage",
-            group: "Feature: Scanning",
-            description: "KDE multi-page document scanner",
-        });
+        push("kdePackages.skanpage", "Feature: Scanning", "KDE multi-page document scanner");
     }
     if feat("flatpak", !origin) && desktop_enabled {
-        out.push(BuiltinPackage {
-            attr: "flatpak",
-            group: "Feature: Flatpak",
-            description: "Sandboxed desktop application runtime",
-        });
+        push("flatpak", "Feature: Flatpak", "Sandboxed desktop application runtime");
+    }
+    if feat("waydroid", false) && desktop_enabled {
+        push("waydroid", "Feature: Waydroid", "Native Linux Android container enabled by features.waydroid");
     }
 
     out
@@ -350,6 +321,7 @@ pub fn profile_inventory(cfg: &AppConfig, doc: &JsonValue) -> HashMap<String, St
                     "scanning",
                     "flatpak",
                     "virtualization",
+                    "waydroid",
                     "projectTools",
                 ]
                 .iter()
@@ -1600,7 +1572,7 @@ mod tests {
             r#"{
               "schemaVersion": 2,
               "profile": "gaming",
-              "features": { "containers": true, "virtualization": true, "scanning": true, "flatpak": true }
+              "features": { "containers": true, "virtualization": true, "waydroid": true, "scanning": true, "flatpak": true }
             }"#,
         )
         .unwrap();
@@ -1610,6 +1582,7 @@ mod tests {
         assert!(builtins.iter().any(|b| b.attr == "steam"));
         assert!(builtins.iter().any(|b| b.attr == "podman"));
         assert!(builtins.iter().any(|b| b.attr == "virt-manager"));
+        assert!(builtins.iter().any(|b| b.attr == "waydroid"));
         assert!(builtins.iter().any(|b| b.attr == "kdePackages.skanpage"));
         assert!(builtins.iter().any(|b| b.attr == "flatpak"));
 
@@ -1617,7 +1590,7 @@ mod tests {
             r#"{
               "schemaVersion": 2,
               "profile": "server",
-              "features": { "containers": true, "virtualization": true, "flatpak": true }
+              "features": { "containers": true, "virtualization": true, "waydroid": true, "flatpak": true }
             }"#,
         )
         .unwrap();
@@ -1625,6 +1598,7 @@ mod tests {
         assert!(server_builtins.iter().any(|b| b.attr == "ripgrep"));
         assert!(!server_builtins.iter().any(|b| b.attr == "firefox"));
         assert!(!server_builtins.iter().any(|b| b.attr == "virt-manager"));
+        assert!(!server_builtins.iter().any(|b| b.attr == "waydroid"));
         assert!(!server_builtins.iter().any(|b| b.attr == "flatpak"));
         assert!(server_builtins.iter().any(|b| b.attr == "qemu_kvm"));
         assert_eq!(

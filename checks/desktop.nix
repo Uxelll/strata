@@ -34,6 +34,7 @@ let
       };
       features = {
         virtualization = true;
+        waydroid = true;
         scanning = true;
         nixLd = true;
         projectTools = true;
@@ -52,7 +53,10 @@ let
   serverCfg = (strataLib.mkStrataSystem {
     strata = {
       profile = "server";
-      features.projectTools = true;
+      features = {
+        projectTools = true;
+        waydroid = true;
+      };
       storage.disk = "/dev/vda";
     };
   }).config;
@@ -93,6 +97,13 @@ let
 
   assertions = [
     activatedDoc.features.projectTools
+    activatedDoc.features.waydroid
+    deskCfg.virtualisation.waydroid.enable
+    (builtins.elem "waydroid" (pkgNames deskCfg))
+    (builtins.elem "waydroid0" deskCfg.networking.firewall.trustedInterfaces)
+    (!gnomeCfg.virtualisation.waydroid.enable)
+    (!serverCfg.virtualisation.waydroid.enable)
+    (!(builtins.elem "waydroid0" serverCfg.networking.firewall.trustedInterfaces))
     deskCfg.programs.direnv.enable
     (builtins.elem "devenv" (pkgNames deskCfg))
     (builtins.elem "direnv" (pkgNames deskCfg))

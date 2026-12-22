@@ -394,6 +394,11 @@ in
         default = false;
         description = "Enable KVM/QEMU/libvirtd host hypervisor with swtpm and virt-manager (on desktop).";
       };
+      waydroid = mkOption {
+        type = types.bool;
+        default = false;
+        description = "Enable Waydroid native Linux Android container on Wayland desktops with persistent image storage.";
+      };
       flatpak = mkOption {
         type = types.bool;
         default = true;

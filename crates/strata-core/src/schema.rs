@@ -1496,7 +1496,7 @@ mod tests {
               "desktop": { "audioProfile": "low-latency", "kdeConnect": true, "nightLight": { "enable": true, "temperature": 3800 } },
               "hardware": { "thunderbolt": true, "sensors": true, "batteryChargeLimit": 80 },
               "security": { "hardening": "strict", "allowedTcpPorts": ["8080", "8000-8010"], "allowedUdpPorts": ["51820"], "apparmor": true, "usbGuard": true, "fido2": true, "auditd": true, "ssh": { "enable": true, "port": 2222, "passwordAuthentication": true } },
-              "features": { "virtualization": true, "scanning": true, "nixLd": true },
+              "features": { "virtualization": true, "waydroid": true, "scanning": true, "nixLd": true },
               "network": { "dns": "cloudflare", "dnsOverTls": "strict", "dnssec": "strict", "mdns": true, "macRandomization": true, "tailscale": true, "nts": true },
               "performance": { "nixDaemonIsolation": true, "gamemode": true, "thermald": true, "irqbalance": false, "oomdMemoryPressureLimit": 75 },
               "recovery": { "enable": true, "schedule": "hourly", "retention": 24, "minFreePercent": 15, "preRebuildSnapshot": true, "bootHealthCheck": true }

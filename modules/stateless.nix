@@ -87,6 +87,10 @@ let
     "/var/lib/libvirt"
   ];
 
+  waydroidDirs = lib.optionals (cfg.desktop.enable && cfg.features.waydroid) [
+    "/var/lib/waydroid"
+  ];
+
   tailscaleDirs = lib.optionals cfg.network.tailscale [
     { directory = "/var/lib/tailscale"; mode = "0700"; }
   ];
@@ -140,6 +144,7 @@ let
   ++ workstationDirs
   ++ developerDirs
   ++ libvirtDirs
+  ++ waydroidDirs
   ++ tailscaleDirs
   ++ chronyDirs
   ++ usbGuardDirs

@@ -182,6 +182,7 @@
     "gaming"
     "containers"
     "virtualization"
+    "waydroid"
     "flatpak"
     "printing"
     "scanning"

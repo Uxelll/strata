@@ -72,6 +72,7 @@
     "gaming": false,
     "containers": false,
     "virtualization": false,
+    "waydroid": false,
     "flatpak": false,
     "printing": false,
     "scanning": false,

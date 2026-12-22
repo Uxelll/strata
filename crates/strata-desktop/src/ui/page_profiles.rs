@@ -473,10 +473,10 @@ impl StrataApp {
                                     .text_size(px(13.5))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(t.fg)
-                                    .child(if f.name == "projectTools" {
-                                        "Developer tools"
-                                    } else {
-                                        f.name
+                                    .child(match f.name {
+                                        "projectTools" => "Developer tools",
+                                        "waydroid" => "Waydroid (Android)",
+                                        other => other,
                                     }),
                             )
                             .child(tags),

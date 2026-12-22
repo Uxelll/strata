@@ -79,6 +79,7 @@ let
     // group "Containers" (lib.optional cfg.features.containers "podman")
     // group "Virtualization" (lib.optionals cfg.features.virtualization
       ([ "qemu_kvm" ] ++ lib.optional desktop "virt-manager"))
+    // group "Waydroid" (lib.optional (desktop && cfg.features.waydroid) "waydroid")
     // group "Flatpak" (lib.optional (desktop && cfg.features.flatpak) "flatpak");
 
   invalidPackages = builtins.filter (p: !(hasValidPkg p)) cfg.extraPackages;

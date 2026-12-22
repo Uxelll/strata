@@ -39,7 +39,7 @@ let
       profile = "laptop";
       storage.disk = "/dev/vda";
       persistence.preset = "minimal";
-      features = { virtualization = true; scanning = true; };
+      features = { virtualization = true; waydroid = true; scanning = true; };
       network.tailscale = true;
       security.usbGuard = true;
     };
@@ -128,13 +128,16 @@ let
     ((builtins.length wsCfg.strata.stateless.resolvedUserDirectories) == (builtins.length (lib.unique wsCfg.strata.stateless.resolvedUserDirectories)))
     ((builtins.length persDoc.userDirectories) == (builtins.length (lib.unique persDoc.userDirectories)))
 
-    # 16. Feature-aware persistence for libvirt, Tailscale, USBGuard, Thunderbolt (boltd), and colord
+    # 16. Feature-aware persistence for libvirt, Waydroid, Tailscale, USBGuard, Thunderbolt (boltd), and colord
     (!(builtins.elem "/var/lib/libvirt" (mountWants minCfg)))
+    (!(builtins.elem "/var/lib/waydroid" (mountWants minCfg)))
+    (!(builtins.elem "/var/lib/waydroid" (mountWants srvCfg)))
     (!(builtins.elem "/var/lib/tailscale" (mountWants minCfg)))
     (!(builtins.elem "/var/lib/usbguard" (mountWants minCfg)))
     (!(builtins.elem "/var/lib/boltd" (mountWants minCfg)))
     (!(builtins.elem "/var/lib/colord" (mountWants srvCfg)))
     (builtins.elem "/var/lib/libvirt" (mountWants expCfg))
+    (builtins.elem "/var/lib/waydroid" (mountWants expCfg))
     (builtins.elem "/var/lib/tailscale" (mountWants expCfg))
     (builtins.elem "/var/lib/usbguard" (mountWants expCfg))
     (builtins.elem "/var/lib/boltd" (mountWants expCfg))
