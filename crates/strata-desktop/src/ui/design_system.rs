@@ -57,6 +57,18 @@ pub fn icon(name: &str, size: f32, color: Hsla) -> Svg {
         .text_color(color)
 }
 
+pub(super) fn strata_mark(t: &DesignTokens) -> gpui::Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(2.3))
+        .w(px(17.0))
+        .flex_none()
+        .child(div().w(px(17.0)).h(px(3.0)).rounded(px(1.5)).bg(t.accent))
+        .child(div().w(px(12.5)).h(px(3.0)).rounded(px(1.5)).bg(t.accent))
+        .child(div().w(px(8.0)).h(px(3.0)).rounded(px(1.5)).bg(t.accent))
+}
+
 pub fn icon_btn_icon(
     id: impl Into<SharedString>,
     icon_name: &str,
@@ -211,11 +223,32 @@ pub fn segment(
         .child(label.into())
 }
 
+pub fn vstack(gap: f32) -> Div {
+    div()
+        .w_full()
+        .min_w_0()
+        .flex_shrink_0()
+        .flex()
+        .flex_col()
+        .gap(px(gap))
+}
+
+pub fn hstack(gap: f32) -> Div {
+    div()
+        .w_full()
+        .min_w_0()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(gap))
+}
+
 /// Boxed preference-group surface used for lists and grouped rows.
 pub fn card(t: &DesignTokens) -> Div {
     div()
         .w_full()
         .min_w_0()
+        .flex_shrink_0()
         .flex()
         .flex_col()
         .rounded(px(RADIUS_LG))
@@ -364,6 +397,7 @@ pub fn status_card(
     div()
         .w_full()
         .min_w_0()
+        .flex_shrink_0()
         .flex()
         .flex_row()
         .flex_wrap()
@@ -396,6 +430,8 @@ pub fn status_card(
                 .gap(px(3.0))
                 .child(
                     div()
+                        .w_full()
+                        .min_w_0()
                         .text_size(px(16.5))
                         .font_weight(gpui::FontWeight::BOLD)
                         .text_color(t.fg)
@@ -403,6 +439,8 @@ pub fn status_card(
                 )
                 .child(
                     div()
+                        .w_full()
+                        .min_w_0()
                         .text_size(px(12.5))
                         .line_height(px(18.0))
                         .text_color(t.fg_muted)
@@ -412,6 +450,7 @@ pub fn status_card(
         .children(actions.map(|a| {
             div()
                 .flex()
+                .flex_shrink_0()
                 .flex_row()
                 .flex_wrap()
                 .items_center()
@@ -433,6 +472,7 @@ pub fn notice(
     div()
         .w_full()
         .min_w_0()
+        .flex_shrink_0()
         .flex()
         .flex_row()
         .items_start()
@@ -444,16 +484,18 @@ pub fn notice(
         .border_1()
         .border_color(border)
         .child(
-            icon(
-                match tone {
-                    BadgeTone::Err => "alert",
-                    BadgeTone::Ok => "check-circle",
-                    _ => "info",
-                },
-                16.0,
-                fg,
-            )
-            .mt(px(1.0)),
+            div()
+                .flex_shrink_0()
+                .mt(px(1.0))
+                .child(icon(
+                    match tone {
+                        BadgeTone::Err => "alert",
+                        BadgeTone::Ok => "check-circle",
+                        _ => "info",
+                    },
+                    16.0,
+                    fg,
+                )),
         )
         .child(
             div()
@@ -465,6 +507,8 @@ pub fn notice(
                 .when(!title.is_empty(), |d| {
                     d.child(
                         div()
+                            .w_full()
+                            .min_w_0()
                             .text_size(px(12.5))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(t.fg)

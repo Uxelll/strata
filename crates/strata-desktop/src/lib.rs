@@ -4,15 +4,19 @@
 //! management, system diagnostics & drift auditing, multi-toolkit theming, live/preseed
 //! installation, and native GPUI desktop UI.
 
+#![forbid(unsafe_code)]
+
 pub use strata_core::{
     config, contract, hardware, installer, json, lock, schema, state, ProgressEvent, VERSION,
 };
 
+pub mod appstream;
 pub mod devenv;
 pub mod doctor;
 pub mod lifecycle;
 pub mod packages;
 pub mod snapshot;
+pub mod tack;
 pub mod telemetry;
 pub mod theme;
 pub mod ui;

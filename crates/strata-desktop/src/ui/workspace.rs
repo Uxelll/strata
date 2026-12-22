@@ -1,6 +1,4 @@
-//! Single-workspace task home: state board, intent queue, contextual layers, change cart.
-
-use super::design_system::{generation_label, icon};
+use super::design_system::{generation_label, icon, strata_mark};
 use super::StrataApp;
 use crate::lifecycle::{
     build_and_preview_closure, get_manifest_diff, get_system_status, DiffChange, PendingState,
@@ -98,15 +96,6 @@ const TASKS: &[TaskSpec] = &[
     },
 ];
 
-const UP_NEXT: &[&str] = &[
-    "security",
-    "packages",
-    "profiles",
-    "themes",
-    "snapshots",
-    "diagnostics",
-];
-
 const COMPLETION_UP_NEXT: &[&str] = &["diagnostics", "persistence", "settings"];
 
 const TASK_GROUPS: &[&str] = &[
@@ -144,8 +133,22 @@ fn warn_border(t: &DesignTokens) -> Hsla {
 }
 
 #[derive(Clone, Copy)]
+struct LayerSpec {
+    backdrop_id: &'static str,
+    layer_id: &'static str,
+    dismiss: LayerDismiss,
+}
+
+struct CartModel {
+    count: usize,
+    icon_name: &'static str,
+    sub: String,
+    review_label: Option<&'static str>,
+    done_stat: Option<(&'static str, &'static str)>,
+}
+
+#[derive(Clone, Copy)]
 enum LayerDismiss {
-    Tool,
     Tasks,
     Cart,
 }
@@ -248,18 +251,6 @@ fn kbd(label: &'static str, t: &DesignTokens) -> gpui::Div {
         .line_height(px(10.0))
         .font_weight(FontWeight::SEMIBOLD)
         .child(label)
-}
-
-fn strata_mark(t: &DesignTokens) -> gpui::Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(2.3))
-        .w(px(17.0))
-        .flex_none()
-        .child(div().w(px(17.0)).h(px(3.0)).rounded(px(1.5)).bg(t.accent))
-        .child(div().w(px(12.5)).h(px(3.0)).rounded(px(1.5)).bg(t.accent))
-        .child(div().w(px(8.0)).h(px(3.0)).rounded(px(1.5)).bg(t.accent))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -451,19 +442,6 @@ fn truncate_value(v: &str, max: usize) -> String {
     }
 }
 
-fn next_generation_label(current: &str) -> String {
-    let parsed = generation_label(current)
-        .trim()
-        .trim_start_matches("system-")
-        .trim_end_matches("-link")
-        .parse::<u64>()
-        .ok();
-    match parsed {
-        Some(n) => format!("Generation {}", n + 1),
-        None => "the next generation".into(),
-    }
-}
-
 fn current_generation_number(current: &str) -> Option<u64> {
     generation_label(current)
         .trim()
@@ -563,41 +541,6 @@ pub(super) fn record_completion(
     cx.notify();
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::ui::state::NAV_ITEMS;
-
-    #[test]
-    fn task_catalog_covers_every_workspace_page() {
-        let pages: Vec<_> = NAV_ITEMS.iter().filter(|item| item.id != "overview").collect();
-        assert_eq!(TASKS.len(), pages.len());
-        for item in pages {
-            assert!(
-                TASKS.iter().any(|task| task.id == item.id),
-                "missing task for {}",
-                item.id
-            );
-        }
-        for id in UP_NEXT.iter().chain(COMPLETION_UP_NEXT.iter()) {
-            assert!(task_spec(id).is_some(), "missing task {id}");
-        }
-        for group in TASK_GROUPS {
-            assert!(TASKS.iter().any(|task| task.group == *group));
-        }
-    }
-
-    #[test]
-    fn cart_source_and_key_labels_are_stable() {
-        assert_eq!(diff_source_label("theme.palette"), "Appearance");
-        assert_eq!(diff_source_label("extraPackages"), "Apps");
-        assert_eq!(diff_source_label("features.flatpak"), "Sources");
-        assert_eq!(diff_source_label("persistence.preset"), "Persistence");
-        assert_eq!(humanize_change_key("theme.palette"), "Design palette");
-        assert_eq!(next_generation_label("system-14-link"), "Generation 15");
-    }
-}
-
 impl StrataApp {
     pub(super) fn pending_diff_changes(&self) -> Vec<DiffChange> {
         if let Some(snap) = &self.cached_shell {
@@ -621,18 +564,13 @@ impl StrataApp {
         }
     }
 
-    pub(super) fn render_workspace_topbar(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_workspace_topbar(&self, compact: bool, cx: &mut Context<Self>) -> AnyElement {
         let t = self.tokens;
-        let (status, _) = self.overview_status();
-        let gen_label = if status.current_generation == "unavailable" || status.current_generation.is_empty() {
-            "unavailable".into()
-        } else {
-            generation_label(&status.current_generation).to_string()
-        };
-        let device_meta = format!(
-            "{} {} · Generation {}",
-            status.distro, status.version, gen_label
-        );
+        let (status, diff) = self.overview_status();
+        let mut device_meta = format!("{} · {} {}", status.hostname, status.distro, status.version);
+        if let Some(generation) = current_generation_number(&status.current_generation) {
+            device_meta.push_str(&format!(" · Generation {generation}"));
+        }
 
         let brand = div()
             .flex_1()
@@ -640,26 +578,17 @@ impl StrataApp {
             .flex()
             .items_center()
             .gap(px(9.0))
-            .child(strata_mark(&t))
-            .child(
-                div()
-                    .flex_none()
-                    .text_size(px(13.0))
-                    .line_height(px(16.0))
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(t.fg)
-                    .child("Control Center"),
-            )
-            .child(div().w(px(1.0)).h(px(12.0)).flex_none().bg(strong_border(&t)))
-            .child(
-                div()
-                    .flex_none()
-                    .text_size(px(12.5))
-                    .line_height(px(16.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(t.fg_secondary)
-                    .child(status.hostname.clone()),
-            )
+            .when(compact, |d| {
+                d.child(ws_icon_btn("open-navigation", "menu", &t).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.sidebar_open = true;
+                        cx.notify();
+                    },
+                )))
+            })
+            .when(!compact, |d| d.child(strata_mark(&t)))
+            .child(div().flex_none().text_size(px(14.0)).font_weight(FontWeight::BOLD).child("Control Center"))
+            .when(self.cfg.dry_run.value, |d| d.child(state_chip("Simulation", ChipTone::Review, &t)))
             .child(
                 div()
                     .min_w(px(0.0))
@@ -670,6 +599,18 @@ impl StrataApp {
                     .text_color(t.fg_muted)
                     .child(device_meta),
             );
+
+        let count = diff.as_ref().map_or(0, |d| d.changes.len());
+        let review = ws_btn(
+            "review-changes",
+            if count > 0 { format!("Review changes ({count})") } else { "Review changes".into() },
+            if count > 0 { WBtn::Primary } else { WBtn::Regular },
+            true,
+            &t,
+        ).on_click(cx.listener(|this, _, _, cx| {
+            this.cart_open = true;
+            cx.notify();
+        }));
 
         let search = div()
             .id("hdr-search")
@@ -721,6 +662,9 @@ impl StrataApp {
         div()
             .w_full()
             .h(px(52.0))
+            .bg(t.headerbar_bg)
+            .border_b_1()
+            .border_color(t.border)
             .flex_none()
             .flex()
             .justify_center()
@@ -728,7 +672,6 @@ impl StrataApp {
             .child(
                 div()
                     .w_full()
-                    .max_w(px(860.0))
                     .min_w(px(0.0))
                     .h_full()
                     .flex()
@@ -741,6 +684,7 @@ impl StrataApp {
                             .flex_none()
                             .items_center()
                             .gap(px(2.0))
+                            .child(review.mr(px(6.0)))
                             .child(search)
                             .child(refresh)
                             .child(activity)
@@ -803,312 +747,6 @@ impl StrataApp {
                 )
                 .into_any_element(),
         )
-    }
-
-    fn render_state_board(&self, cx: &mut Context<Self>) -> AnyElement {
-        let t = self.tokens;
-        let (status, diff_res) = self.overview_status();
-        let pending = match &diff_res {
-            Ok(diff) => diff.pending_state,
-            Err(_) => PendingState::NoBaseline,
-        };
-        let change_count = match &diff_res {
-            Ok(diff) => diff.changes.len(),
-            Err(_) => 0,
-        };
-        let next_gen = next_generation_label(&status.current_generation);
-        let diag_warn = self.diag.report.as_ref().map(|r| r.warn_count).unwrap_or(0);
-        let diag_fail = self.diag.report.as_ref().map(|r| r.fail_count).unwrap_or(0);
-
-        let (_kicker, title, sub, primary_label, target, next_titles, next_subs): (
-            &'static str,
-            String,
-            String,
-            &'static str,
-            &'static str,
-            [String; 3],
-            [String; 3],
-        ) = match pending {
-            PendingState::NoBaseline => (
-                "READY",
-                "Set up your first build".into(),
-                if status.manifest_exists {
-                    "No previous build yet. Build a starting point from manifest.json.".into()
-                } else {
-                    "No configuration yet. Create a manifest to start your first build.".into()
-                },
-                "Start task",
-                "lifecycle",
-                [
-                    "Build preview".into(),
-                    "Review changes".into(),
-                    "First build active".into(),
-                ],
-                [
-                    "Build the first generation and inspect its closure diff.".into(),
-                    "Check the diff, then build and switch together.".into(),
-                    "Switched, verified, and recorded in Versions.".into(),
-                ],
-            ),
-            PendingState::RebuildNeeded => (
-                "READY",
-                "Update and switch".into(),
-                format!(
-                    "{} staged change{} ready to build. Preview, then switch.",
-                    change_count.max(1),
-                    if change_count.max(1) == 1 { "" } else { "s" }
-                ),
-                "Start task",
-                "lifecycle",
-                [
-                    "Build preview".into(),
-                    "Review changes".into(),
-                    format!("{next_gen} active"),
-                ],
-                [
-                    format!("Build {next_gen} and inspect the closure diff."),
-                    format!(
-                        "Check the diff and apply {} staged change{} together.",
-                        change_count.max(1),
-                        if change_count.max(1) == 1 { "" } else { "s" }
-                    ),
-                    "Switched, verified, and recorded in Versions.".into(),
-                ],
-            ),
-            PendingState::RebootRequired => (
-                "READY",
-                "Restart to finish".into(),
-                "A new generation is staged for next boot. Review Versions before restarting."
-                    .into(),
-                "Start task",
-                "lifecycle",
-                [
-                    "Review versions".into(),
-                    "Restart".into(),
-                    "Completed".into(),
-                ],
-                [
-                    "Inspect staged generations and rollback options.".into(),
-                    "Restart or switch the running session from Updates.".into(),
-                    "Running the staged generation after restart.".into(),
-                ],
-            ),
-            PendingState::Synced => (
-                "READY",
-                "Check device health".into(),
-                if diag_fail > 0 {
-                    format!(
-                        "System matches manifest.json. {} failure{} need attention.",
-                        diag_fail,
-                        if diag_fail == 1 { "" } else { "s" }
-                    )
-                } else if diag_warn > 0 {
-                    format!(
-                        "System matches manifest.json. Review {} advisory warning{}.",
-                        diag_warn,
-                        if diag_warn == 1 { "" } else { "s" }
-                    )
-                } else {
-                    "System matches manifest.json. Run a health check to confirm everything is ready.".into()
-                },
-                "Start task",
-                "diagnostics",
-                [
-                    "Run checks".into(),
-                    "Review findings".into(),
-                    "Healthy system".into(),
-                ],
-                [
-                    "Verify boot, storage, services, and configuration.".into(),
-                    "Resolve failures or advisory warnings.".into(),
-                    "Verified and recorded in this session.".into(),
-                ],
-            ),
-        };
-
-        let accent = t.accent;
-        let head = |label: &'static str, active: bool| {
-            div()
-                .flex()
-                .items_center()
-                .gap(px(6.0))
-                .text_size(px(9.5))
-                .line_height(px(12.0))
-                .font_weight(FontWeight::BOLD)
-                .text_color(if active { accent } else { t.fg_muted })
-                .child(
-                    div()
-                        .size(px(6.0))
-                        .rounded(px(999.0))
-                        .when(active, |d| d.bg(accent))
-                        .when(!active, |d| {
-                            d.border_1().border_color(t.fg_muted)
-                        }),
-                )
-                .child(label)
-        };
-
-        let snapshot_count = status.snapshot_count;
-        let snapshot_rec = snapshot_count == 0;
-        let active_note: AnyElement = if snapshot_rec {
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(4.0))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(5.0))
-                        .text_size(px(11.0))
-                        .line_height(px(15.0))
-                        .text_color(t.fg_muted)
-                        .child(icon("alert", 12.0, t.warning))
-                        .child("Snapshot recommended"),
-                )
-                .child(
-                    div()
-                        .id("board-create-snapshot")
-                        .cursor_pointer()
-                        .text_size(px(11.5))
-                        .line_height(px(15.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(t.fg_secondary)
-                        .hover(move |s| s.text_color(t.accent))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            let cfg = this.cfg.clone();
-                            this.active_page = "overview".into();
-                            this.run_action(
-                                "Creating read-only Btrfs snapshot...",
-                                None,
-                                true,
-                                move || create_snapshot(&cfg, "pre-change"),
-                                cx,
-                            );
-                        }))
-                        .child("Create snapshot"),
-                )
-                .into_any_element()
-        } else {
-            div()
-                .flex()
-                .items_center()
-                .gap(px(5.0))
-                .text_size(px(11.0))
-                .line_height(px(15.0))
-                .text_color(t.fg_muted)
-                .child(icon("check-circle", 12.0, t.success))
-                .child(format!(
-                    "{} restore point{} available",
-                    snapshot_count,
-                    if snapshot_count == 1 { "" } else { "s" }
-                ))
-                .into_any_element()
-        };
-
-        let target_cell = target;
-        let primary_btn = ws_btn("board-primary", primary_label, WBtn::Primary, true, &t)
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.switch_to_page(target_cell, cx);
-            }));
-
-        let active_col = div()
-            .w(px(254.0))
-            .flex_none()
-            .min_w(px(0.0))
-            .min_h(px(164.0))
-            .flex()
-            .flex_col()
-            .gap(px(5.0))
-            .p(px(14.0))
-            .bg(t.accent_softer)
-            .border_r_1()
-            .border_color(t.border)
-            .child(head("READY", true))
-            .child(
-                div()
-                    .mt(px(4.0))
-                    .text_size(px(15.0))
-                    .line_height(px(20.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(t.fg)
-                    .child(title),
-            )
-            .child(
-                div()
-                    .text_size(px(11.5))
-                    .line_height(px(16.0))
-                    .text_color(t.fg_muted)
-                    .child(sub.clone()),
-            )
-            .child(active_note)
-            .child(div().flex_1())
-            .child(div().flex().child(primary_btn));
-
-        let future_col = |idx: usize, head_label: &'static str| {
-            let title = next_titles[idx].clone();
-            let sub = next_subs[idx].clone();
-            div()
-                .flex_1()
-                .min_w(px(0.0))
-                .min_h(px(164.0))
-                .flex()
-                .flex_col()
-                .gap(px(5.0))
-                .p(px(14.0))
-                .when(idx < 2, |d| d.border_r_1().border_color(t.border))
-                .child(head(head_label, false))
-                .child(
-                    div()
-                        .mt(px(4.0))
-                        .text_size(px(12.5))
-                        .line_height(px(17.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(t.fg_secondary)
-                        .child(title),
-                )
-                .child(
-                    div()
-                        .text_size(px(11.5))
-                        .line_height(px(16.0))
-                        .text_color(t.fg_muted)
-                        .child(sub),
-                )
-                .child(div().flex_1())
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.0))
-                        .text_size(px(11.0))
-                        .line_height(px(15.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(t.fg_muted)
-                        .child(
-                            div()
-                                .size(px(6.0))
-                                .rounded(px(999.0))
-                                .border_1()
-                                .border_color(t.fg_muted),
-                        )
-                        .child("Waiting"),
-                )
-        };
-
-        div()
-            .w_full()
-            .min_w(px(0.0))
-            .flex()
-            .rounded(px(10.0))
-            .border_1()
-            .border_color(hairline(&t, if t.is_light { 0.12 } else { 0.10 }))
-            .bg(soft_bg(&t))
-            .overflow_hidden()
-            .child(active_col)
-            .child(future_col(0, "IN PROGRESS"))
-            .child(future_col(1, "REVIEW"))
-            .child(future_col(2, "COMPLETED"))
-            .into_any_element()
     }
 
     fn task_row(
@@ -1281,40 +919,40 @@ impl StrataApp {
             .into_any_element()
     }
 
-    fn cart_model(&self, completed: bool) -> (usize, &'static str, String, Option<&'static str>, Option<(&'static str, &'static str)>) {
+    fn cart_model(&self, completed: bool) -> CartModel {
         let t = self.tokens;
         let _ = t;
         if completed {
-            return (
-                0,
-                "check-circle",
-                "No staged changes · All changes applied · Session saved".into(),
-                None,
-                Some(("All applied", "ok")),
-            );
+            return CartModel {
+                count: 0,
+                icon_name: "check-circle",
+                sub: "No staged changes · All changes applied · Session saved".into(),
+                review_label: None,
+                done_stat: Some(("All applied", "ok")),
+            };
         }
         let (status, diff_res) = self.overview_status();
         let snapshot_count = status.snapshot_count;
         match diff_res {
             Ok(diff) => match diff.pending_state {
-                PendingState::Synced => (
-                    0,
-                    "check-circle",
-                    "No staged changes · System matches manifest.json".into(),
-                    None,
-                    Some(("All applied", "ok")),
-                ),
-                PendingState::NoBaseline => (
-                    0,
-                    "archive",
-                    if status.manifest_exists {
+                PendingState::Synced => CartModel {
+                    count: 0,
+                    icon_name: "check-circle",
+                    sub: "No staged changes · System matches manifest.json".into(),
+                    review_label: None,
+                    done_stat: Some(("All applied", "ok")),
+                },
+                PendingState::NoBaseline => CartModel {
+                    count: 0,
+                    icon_name: "archive",
+                    sub: if status.manifest_exists {
                         "No staged changes yet · First build ready".into()
                     } else {
                         "No staged changes yet · Create a manifest to begin".into()
                     },
-                    Some("Review changes"),
-                    None,
-                ),
+                    review_label: Some("Review changes"),
+                    done_stat: None,
+                },
                 PendingState::RebootRequired => {
                     let n = diff.changes.len();
                     let sub = if n > 0 {
@@ -1326,13 +964,13 @@ impl StrataApp {
                     } else {
                         "Changes are built for next boot · Restart to finish".into()
                     };
-                    (
-                        n,
-                        "archive",
+                    CartModel {
+                        count: n,
+                        icon_name: "archive",
                         sub,
-                        Some("Review changes"),
-                        None,
-                    )
+                        review_label: Some("Review changes"),
+                        done_stat: None,
+                    }
                 }
                 PendingState::RebuildNeeded => {
                     let n = diff.changes.len();
@@ -1350,21 +988,33 @@ impl StrataApp {
                     if snapshot_count == 0 {
                         sub.push_str(" · 1 recommendation");
                     }
-                    (n, "archive", sub, Some("Review changes"), None)
+                    CartModel {
+                        count: n,
+                        icon_name: "archive",
+                        sub,
+                        review_label: Some("Review changes"),
+                        done_stat: None,
+                    }
                 }
             },
-            Err(_) => (
-                0,
-                "alert",
-                "Baseline unavailable · Open Updates to compare and rebuild".into(),
-                Some("Review changes"),
-                None,
-            ),
+            Err(_) => CartModel {
+                count: 0,
+                icon_name: "alert",
+                sub: "Baseline unavailable · Open Updates to compare and rebuild".into(),
+                review_label: Some("Review changes"),
+                done_stat: None,
+            },
         }
     }
 
     fn render_cart_dock(&self, completed: bool, t: &DesignTokens, cx: &mut Context<Self>) -> AnyElement {
-        let (count, icon_name, sub, review_label, done_stat) = self.cart_model(completed);
+        let CartModel {
+            count,
+            icon_name,
+            sub,
+            review_label,
+            done_stat,
+        } = self.cart_model(completed);
         let (icon_fg, icon_bg, icon_border) = if done_stat.is_some() {
             (t.success, t.success_soft, ok_border(t))
         } else if icon_name == "alert" {
@@ -1419,7 +1069,7 @@ impl StrataApp {
                 .line_height(px(15.0))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(t.fg)
-                .child("Change cart")
+                .child("Review changes")
                 .child(
                     div()
                         .h(px(17.0))
@@ -1442,7 +1092,7 @@ impl StrataApp {
                 .line_height(px(15.0))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(t.fg)
-                .child("Change cart")
+                .child("Review changes")
         };
 
         div()
@@ -1963,47 +1613,6 @@ impl StrataApp {
             .into_any_element()
     }
 
-    pub(super) fn render_workspace_overview(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let t = self.tokens;
-        let viewport_h = f32::from(window.viewport_size().height) - 52.0 - 36.0;
-        if let Some(summary) = self.completion_summary.clone() {
-            return self.render_completion_workspace(&summary, viewport_h, cx);
-        }
-        let board = self.render_state_board(cx);
-        let up_next = self.render_up_next(UP_NEXT, &t, cx);
-        let dock = self.render_cart_dock(false, &t, cx);
-        let error_banner = self.render_error_banner(cx);
-
-        div()
-            .id("page-overview")
-            .w_full()
-            .flex()
-            .justify_center()
-            .child(
-                div()
-                    .w_full()
-                    .max_w(px(860.0))
-                    .min_w(px(0.0))
-                    .min_h(px(viewport_h.max(480.0)))
-                    .px(px(16.0))
-                    .pt(px(16.0))
-                    .pb(px(20.0))
-                    .flex()
-                    .flex_col()
-                    .when_some(error_banner, |d, banner| d.child(banner).child(div().h(px(10.0))))
-                    .child(board)
-                    .child(up_next)
-                    .child(div().flex_1())
-                    .child(div().h(px(16.0)))
-                    .child(dock),
-            )
-            .into_any_element()
-    }
-
     fn render_overlay_header(
         &self,
         title: &str,
@@ -2053,10 +1662,7 @@ impl StrataApp {
 
     fn render_layer_shell(
         &self,
-        backdrop_id: &'static str,
-        layer_id: &'static str,
-        dismiss: LayerDismiss,
-        fixed_height: bool,
+        spec: LayerSpec,
         header: gpui::Div,
         body: AnyElement,
         cx: &mut Context<Self>,
@@ -2064,14 +1670,13 @@ impl StrataApp {
         let t = self.tokens;
         let backdrop_alpha = if t.is_light { 0.35 } else { 0.62 };
         div()
-            .id(backdrop_id)
+            .id(spec.backdrop_id)
             .absolute()
             .inset_0()
             .flex()
             .items_center()
             .justify_center()
             .p(px(24.0))
-            .when(fixed_height, |d| d.items_start().pt(px(30.0)))
             .bg(hsla(0.0, 0.0, 0.0, backdrop_alpha))
             .on_mouse_down(
                 MouseButton::Left,
@@ -2079,8 +1684,7 @@ impl StrataApp {
                     if this.active_modal.is_some() {
                         return;
                     }
-                    match dismiss {
-                        LayerDismiss::Tool => this.switch_to_page("overview", cx),
+                    match spec.dismiss {
                         LayerDismiss::Tasks => {
                             this.tasks_open = false;
                             this.task_query.update(cx, |input, cx| input.clear(cx));
@@ -2095,7 +1699,7 @@ impl StrataApp {
             )
             .child(
                 div()
-                    .id(layer_id)
+                    .id(spec.layer_id)
                     .w(px(920.0))
                     .max_w(gpui::relative(1.0))
                     .max_h(gpui::relative(1.0))
@@ -2266,10 +1870,11 @@ impl StrataApp {
             });
 
         self.render_layer_shell(
-            "tasks-backdrop",
-            "tasks-layer",
-            LayerDismiss::Tasks,
-            false,
+            LayerSpec {
+                backdrop_id: "tasks-backdrop",
+                layer_id: "tasks-layer",
+                dismiss: LayerDismiss::Tasks,
+            },
             header,
             body.into_any_element(),
             cx,
@@ -2292,13 +1897,15 @@ impl StrataApp {
             Err(_) => PendingState::NoBaseline,
         };
         let n = changes.len();
-        let meta = if n == 0 {
+        let meta = if diff_res.is_err() {
+            "Comparison unavailable".to_string()
+        } else if n == 0 {
             "No staged changes".to_string()
         } else {
             format!("{n} staged change{} · Review before applying", if n == 1 { "" } else { "s" })
         };
         let header = self.render_overlay_header(
-            "Change cart",
+            "Review changes",
             &meta,
             "cart-close",
             |this, cx| {
@@ -2319,21 +1926,17 @@ impl StrataApp {
             .filter(|(attr, info)| declared.contains(*attr) && info.status.is_issue())
             .count();
         let ready = n > 0 && status.manifest_valid && package_issues == 0;
-        let validation_title = if n == 0 {
-            "No changes to apply"
-        } else if ready {
+        let validation_title = if ready {
             "Ready to apply"
         } else {
             "Needs attention"
         };
-        let (v_fg, v_ic) = if ready || n == 0 {
+        let (v_fg, v_ic) = if ready {
             (t.success, "check-circle")
         } else {
             (t.error, "alert")
         };
-        let mut validation_meta = if n == 0 {
-            "Saved settings match the active baseline".to_string()
-        } else if status.manifest_valid {
+        let mut validation_meta = if status.manifest_valid {
             format!(
                 "Schema v2 valid · {} change{} staged",
                 n,
@@ -2449,6 +2052,7 @@ impl StrataApp {
                             .text_color(t.fg)
                             .child(match pending {
                                 PendingState::Synced => "Everything is applied",
+                                PendingState::NoBaseline if diff_res.is_err() => "Unable to compare settings",
                                 PendingState::NoBaseline => "No previous build to compare",
                                 PendingState::RebootRequired => "Changes are staged for next boot",
                                 PendingState::RebuildNeeded => "Changes are ready to build",
@@ -2615,7 +2219,7 @@ impl StrataApp {
                             if n == 1 { "" } else { "s" }
                         )
                     } else {
-                        "Changes saved from any task collect here until the next build.".into()
+                        "Saved changes will appear here before you build.".into()
                     }),
             );
         }
@@ -2648,7 +2252,7 @@ impl StrataApp {
             );
         } else if ready {
             footer = footer.child(
-                ws_btn("cart-apply", "Apply & switch", WBtn::Primary, false, &t).on_click(
+                ws_btn("cart-apply", "Build preview", WBtn::Primary, false, &t).on_click(
                     cx.listener(|this, _, _, cx| {
                         let cfg = this.cfg.clone();
                         let boot_only = this.lifecycle.boot_only;
@@ -2703,8 +2307,7 @@ impl StrataApp {
             .flex()
             .flex_col()
             .overflow_hidden()
-            .child(div().px(px(20.0)).py(px(8.0)).child(stage_path(2, false, &t)))
-            .child(validation_strip)
+            .when(n > 0, |d| d.child(validation_strip))
             .child(
                 div()
                     .id("cart-rows")
@@ -2718,62 +2321,137 @@ impl StrataApp {
             .child(footer);
 
         self.render_layer_shell(
-            "cart-backdrop",
-            "cart-layer",
-            LayerDismiss::Cart,
-            false,
+            LayerSpec {
+                backdrop_id: "cart-backdrop",
+                layer_id: "cart-layer",
+                dismiss: LayerDismiss::Cart,
+            },
             header,
             body.into_any_element(),
             cx,
         )
     }
 
-    pub(super) fn render_active_tool_layer(
+    pub(super) fn render_navigation(&self, cx: &mut Context<Self>) -> AnyElement {
+        let t = self.tokens;
+        let mut nav = div()
+            .id("navigation")
+            .w(px(212.0))
+            .flex_none()
+            .h_full()
+            .overflow_y_scroll()
+            .bg(t.sidebar_bg)
+            .border_r_1()
+            .border_color(t.border)
+            .px(px(10.0))
+            .pb(px(16.0));
+        for group in super::state::NAV_GROUPS {
+            nav = nav.child(
+                div()
+                    .pt(px(18.0))
+                    .pb(px(6.0))
+                    .px(px(12.0))
+                    .text_size(px(11.5))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(t.fg_muted)
+                    .child(*group),
+            );
+            for item in super::state::NAV_ITEMS.iter().filter(|item| item.group == *group) {
+                let id = item.id;
+                let active = self.active_page == id;
+                nav = nav.child(
+                    div()
+                        .id(SharedString::from(format!("nav-{id}")))
+                        .flex()
+                        .items_center()
+                        .gap(px(11.0))
+                        .h(px(38.0))
+                        .px(px(12.0))
+                        .rounded(px(8.0))
+                        .cursor_pointer()
+                        .text_size(px(13.5))
+                        .text_color(t.fg)
+                        .when(active, |d| d.bg(t.accent_soft).font_weight(FontWeight::SEMIBOLD))
+                        .when(!active, |d| d.hover(move |s| s.bg(t.hover)))
+                        .child(icon(item.icon_name, 17.0, if active { t.accent } else { t.fg_secondary }))
+                        .child(item.title)
+                        .on_click(cx.listener(move |this, _, _, cx| this.switch_to_page(id, cx))),
+                );
+            }
+        }
+        nav.into_any_element()
+    }
+
+    pub(super) fn render_workspace_page(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = self.tokens;
         let (title, subtitle) = self.header_meta();
-        let header = self.render_overlay_header(
-            &title,
-            &subtitle,
-            "layer-close",
-            |this, cx| {
-                this.switch_to_page("overview", cx);
-            },
-            &t,
-            cx,
-        );
-        let page_body = self.render_active_page(window, cx);
-        let error_banner = self.render_error_banner(cx);
-        let scroll_id = format!("page-{}", self.active_page);
-        let body = div()
-            .id(SharedString::from(scroll_id))
+        let summary = self.completion_summary.clone().filter(|_| self.active_page == "overview");
+        let body = if let Some(summary) = summary {
+            self.render_completion_workspace(&summary, f32::from(window.viewport_size().height) - 52.0, cx)
+        } else {
+            div()
+                .w_full()
+                .max_w(px(1040.0))
+                .min_w_0()
+                .px(px(26.0))
+                .py(px(22.0))
+                .flex()
+                .flex_col()
+                .gap(px(18.0))
+                .child(
+                    div()
+                        .child(div().text_size(px(24.0)).font_weight(FontWeight::BOLD).text_color(t.fg).child(title))
+                        .child(div().text_size(px(13.0)).text_color(t.fg_secondary).child(subtitle)),
+                )
+                .children(self.render_error_banner(cx))
+                .child(self.render_active_page(window, cx))
+                .into_any_element()
+        };
+        div()
+            .id(SharedString::from(format!("page-{}", self.active_page)))
             .flex_1()
-            .min_h(px(0.0))
-            .min_w(px(0.0))
+            .min_h_0()
+            .min_w_0()
             .overflow_y_scroll()
-            .child(
-                div()
-                    .w_full()
-                    .min_w(px(0.0))
-                    .px(px(24.0))
-                    .py(px(18.0))
-                    .flex()
-                    .flex_col()
-                    .gap(px(14.0))
-                    .when_some(error_banner, |d, banner| d.child(banner))
-                    .child(page_body),
+            .child(div().w_full().flex().justify_center().child(body))
+            .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::state::NAV_ITEMS;
+
+    #[test]
+    fn task_catalog_covers_every_workspace_page() {
+        let pages: Vec<_> = NAV_ITEMS.iter().filter(|item| item.id != "overview").collect();
+        assert_eq!(TASKS.len(), pages.len());
+        for item in pages {
+            assert!(
+                TASKS.iter().any(|task| task.id == item.id),
+                "missing task for {}",
+                item.id
             );
-        self.render_layer_shell(
-            "tool-layer-backdrop",
-            "tool-layer",
-            LayerDismiss::Tool,
-            true,
-            header,
-            body.into_any_element(),
-            cx,
-        )
+        }
+        for id in COMPLETION_UP_NEXT {
+            assert!(task_spec(id).is_some(), "missing task {id}");
+        }
+        for group in TASK_GROUPS {
+            assert!(TASKS.iter().any(|task| task.group == *group));
+        }
+    }
+
+    #[test]
+    fn cart_source_and_key_labels_are_stable() {
+        assert_eq!(diff_source_label("theme.palette"), "Appearance");
+        assert_eq!(diff_source_label("extraPackages"), "Apps");
+        assert_eq!(diff_source_label("features.flatpak"), "Sources");
+        assert_eq!(diff_source_label("persistence.preset"), "Persistence");
+        assert_eq!(humanize_change_key("theme.palette"), "Design palette");
     }
 }

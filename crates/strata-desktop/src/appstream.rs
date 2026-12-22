@@ -1,36 +1,30 @@
-//! The pinned catalog supplies presentation data only. Nix supplies the install target.
-use gpui::{Image, ImageFormat};
 use serde::Deserialize;
 use std::io::Cursor;
 use std::path::Path;
 use std::process::Command;
-use std::sync::Arc;
 
 #[derive(Default, Deserialize)]
-pub(super) struct Component {
+pub struct Component {
     pub name: String,
     pub summary: String,
     pub description: String,
     pub screenshots: Vec<String>,
     #[serde(skip)]
-    pub icon: Option<Arc<Image>>,
+    pub icon_png: Option<Vec<u8>>,
 }
 
-pub(super) fn lookup(attr: &str) -> Option<Component> {
+pub fn lookup(attr: &str) -> Option<Component> {
     if !crate::schema::is_valid_pkg_attr(attr) {
         return None;
     }
     let dir = Path::new(env!("STRATA_APPSTREAM"));
     let bytes = std::fs::read(dir.join(format!("{attr}.json"))).ok()?;
     let mut component: Component = serde_json::from_slice(&bytes).ok()?;
-    component.icon = std::fs::read(dir.join(format!("{attr}.png")))
-        .ok()
-        .map(|bytes| Arc::new(Image::from_bytes(ImageFormat::Png, bytes)));
+    component.icon_png = std::fs::read(dir.join(format!("{attr}.png"))).ok();
     Some(component)
 }
 
-// Decode on a worker with size limits before passing remote bytes to the renderer.
-fn screenshot(bytes: Vec<u8>) -> Option<Arc<Image>> {
+fn decode_screenshot_png(bytes: Vec<u8>) -> Option<Vec<u8>> {
     let mut reader = image::ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .ok()?;
@@ -48,14 +42,10 @@ fn screenshot(bytes: Vec<u8>) -> Option<Arc<Image>> {
     let frame = reader.decode().ok()?.thumbnail(1000, 700);
     let mut encoded = Cursor::new(Vec::new());
     frame.write_to(&mut encoded, image::ImageFormat::Png).ok()?;
-    Some(Arc::new(Image::from_bytes(
-        ImageFormat::Png,
-        encoded.into_inner(),
-    )))
+    Some(encoded.into_inner())
 }
 
-pub(super) fn download(url: &str) -> Option<Arc<Image>> {
-    // Only URLs from the fixed-output catalog, no redirects or user curl config.
+pub fn download_png(url: &str) -> Option<Vec<u8>> {
     if !url.starts_with("https://") {
         return None;
     }
@@ -79,7 +69,7 @@ pub(super) fn download(url: &str) -> Option<Arc<Image>> {
     if !output.status.success() {
         return None;
     }
-    screenshot(output.stdout)
+    decode_screenshot_png(output.stdout)
 }
 
 #[cfg(test)]
@@ -91,7 +81,7 @@ mod tests {
         let gimp = lookup("gimp").unwrap();
         assert!(gimp.name.contains("Image Manipulation"));
         assert!(!gimp.description.is_empty());
-        assert!(gimp.icon.is_some());
+        assert!(gimp.icon_png.is_some());
         assert!(gimp
             .screenshots
             .iter()
@@ -103,8 +93,11 @@ mod tests {
 
     #[test]
     fn screenshot_formats_and_rejection() {
-        assert!(screenshot(include_bytes!("../../assets/software/krita0.png").to_vec()).is_some());
-        assert!(screenshot(b"<html>not an image</html>".to_vec()).is_none());
-        assert!(download("file:///etc/hosts").is_none());
+        assert!(
+            decode_screenshot_png(include_bytes!("../assets/software/krita0.png").to_vec())
+                .is_some()
+        );
+        assert!(decode_screenshot_png(b"<html>not an image</html>".to_vec()).is_none());
+        assert!(download_png("file:///etc/hosts").is_none());
     }
 }

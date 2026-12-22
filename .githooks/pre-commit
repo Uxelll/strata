@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(git rev-parse --show-toplevel)"
+cd "$ROOT"
+
+git diff --cached --check
+if command -v python3 >/dev/null 2>&1; then
+  python3 "$ROOT/scripts/check-docs.py" "$ROOT"
+fi

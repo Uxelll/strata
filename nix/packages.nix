@@ -45,6 +45,7 @@ let
       in
       rel == "Cargo.toml"
       || rel == "Cargo.lock"
+      || rel == "clippy.toml"
       || rel == "manifest.example.json"
       || rel == "manifest.origin.json"
       || rel == "crates"

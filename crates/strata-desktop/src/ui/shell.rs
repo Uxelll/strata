@@ -1,12 +1,9 @@
-//! Compact installer header, shared metadata, and the overflow menu.
-
 use crate::VERSION;
 use gpui::{div, prelude::*, px, AnyElement, Context, FontWeight};
 
-use super::design_system::{icon, icon_btn_icon, status_badge, BadgeTone};
+use super::design_system::icon;
 use super::state::{nav_item_for, ModalState};
 use super::StrataApp;
-
 
 fn menu_item(
     id: &'static str,
@@ -52,14 +49,6 @@ fn menu_item(
 
 impl StrataApp {
     pub(super) fn header_meta(&self) -> (String, String) {
-        if self.installer_mode {
-            const STEPS: [&str; 6] = ["Welcome", "Disk", "Account", "Setup", "Review", "Install"];
-            let step = self.installer.current_step.min(5);
-            return (
-                "Install StrataOS".into(),
-                format!("{} · Step {} of 6", STEPS[step], step + 1),
-            );
-        }
         if let Some(app) = &self.packages.detail {
             if self.active_page == "packages" {
                 return (
@@ -73,129 +62,6 @@ impl StrataApp {
             item.map(|i| i.title).unwrap_or("Overview").to_string(),
             item.map(|i| i.subtitle).unwrap_or("").to_string(),
         )
-    }
-
-    pub(super) fn render_headerbar(&self, compact: bool, cx: &mut Context<Self>) -> AnyElement {
-        let t = self.tokens;
-        let (title, subtitle) = self.header_meta();
-
-        let left = div().w_full().flex().items_center().justify_start().gap(px(2.0));
-        let left = if !self.installer_mode && compact {
-            left.child(
-                icon_btn_icon("hdr-sidebar-open", "menu", &t).on_click(cx.listener(
-                    |this, _, _, cx| {
-                        this.sidebar_open = true;
-                        cx.notify();
-                    },
-                )),
-            )
-        } else {
-            left
-        };
-
-        let left = left.when(self.cfg.dry_run.value, |left| {
-            left.child(
-                status_badge("Exit simulation", BadgeTone::Warn, &t)
-                    .id("exit-simulation")
-                    .cursor_pointer()
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if this.cfg.dry_run.value && this.active_modal.is_none()
-                            && !this.worker_busy && !this.installer.job_active
-                        {
-                            this.execute_palette_target("act:toggle_dry_run", cx);
-                        }
-                    })),
-            )
-        });
-
-        let right = if self.installer_mode {
-            div()
-                .w_full()
-                .flex()
-                .items_center()
-                .justify_end()
-                .child(div().w(px(34.0)).h(px(34.0)))
-        } else {
-            let mut right = div()
-                .w_full()
-                .flex()
-                .items_center()
-                .justify_end()
-                .gap(px(1.0));
-            right = right
-                .child(icon_btn_icon("hdr-search", "search", &t).on_click(cx.listener(
-                    |this, _, window, cx| {
-                        this.open_command_palette(window, cx);
-                    },
-                )))
-                .child(icon_btn_icon("hdr-refresh", "refresh", &t).on_click(cx.listener(
-                    |this, _, _, cx| {
-                        this.mark_all_dirty();
-                        this.refresh_shell_snapshot(cx);
-                        let page = this.active_page.clone();
-                        this.refresh_page_state(&page, true, cx);
-                        this.set_status(true, "System information refreshed.", cx);
-                    },
-                )))
-                .child({
-                    let mut b = icon_btn_icon("hdr-activity", "activity", &t);
-                    if self.worker_busy {
-                        b = b.bg(t.accent_soft);
-                    }
-                    b.on_click(cx.listener(|this, _, _, cx| this.toggle_console(cx)))
-                })
-                .child(icon_btn_icon("hdr-menu", "more", &t).on_click(cx.listener(
-                    |this, _, _, cx| {
-                        this.menu_open = !this.menu_open;
-                        cx.notify();
-                    },
-                )));
-            right
-        };
-
-        div()
-            .w_full()
-            .min_w_0()
-            .h(px(52.0))
-            .flex_shrink_0()
-            .px(px(10.0))
-            .grid()
-            .grid_cols(3)
-            .items_center()
-            .bg(t.headerbar_bg)
-            .border_b_1()
-            .border_color(t.border)
-            .child(left)
-            .child(
-                div()
-                    .w_full()
-                    .min_w(px(0.0))
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_center()
-                    .line_height(px(15.0))
-                    .child(
-                        div()
-                            .text_size(px(14.5))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(t.fg)
-                            .whitespace_nowrap()
-                            .child(title),
-                    )
-                    .child(
-                        div()
-                            .mt(px(2.0))
-                            .max_w(px(520.0))
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_size(px(11.5))
-                            .text_color(t.fg_muted)
-                            .child(subtitle),
-                    ),
-            )
-            .child(right)
-            .into_any_element()
     }
 
     pub(super) fn render_menu(&self, cx: &mut Context<Self>) -> AnyElement {

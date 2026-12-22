@@ -81,7 +81,7 @@ pub(super) struct StoreApp {
 
 impl StoreApp {
     pub fn from_hit(hit: PackageSearchHit) -> Self {
-        let data = super::appstream::lookup(&hit.attr).unwrap_or_default();
+        let data = crate::appstream::lookup(&hit.attr).unwrap_or_default();
         let pick = std::iter::once(&*FEATURED)
             .chain(PICKS.iter())
             .find(|app| app.attr == hit.attr);
@@ -100,12 +100,16 @@ impl StoreApp {
         } else {
             data.description
         };
+        let icon = data
+            .icon_png
+            .map(|bytes| Arc::new(Image::from_bytes(ImageFormat::Png, bytes)))
+            .or_else(|| pick.map(|app| app.icon.clone()));
         Self {
             hit,
             name,
             summary,
             description,
-            icon: data.icon.or_else(|| pick.map(|app| app.icon.clone())),
+            icon,
             screenshots: pick.map(|app| app.screenshots.to_vec()).unwrap_or_default(),
             links: data.screenshots,
             loading: false,
@@ -215,7 +219,8 @@ impl StrataApp {
                 move || {
                     links
                         .iter()
-                        .filter_map(|url| super::appstream::download(url))
+                        .filter_map(|url| crate::appstream::download_png(url))
+                        .map(|bytes| Arc::new(Image::from_bytes(ImageFormat::Png, bytes)))
                         .collect::<Vec<_>>()
                 },
                 move |this, images, cx| {
@@ -240,7 +245,6 @@ impl StrataApp {
         store: bool,
         cx: &mut Context<Self>,
     ) {
-        let doc = self.cached_doc();
         if let Some((pkg, reason)) = items
             .iter()
             .find_map(|p| self.packages.inventory.get(p).map(|r| (p, r)))
@@ -248,6 +252,7 @@ impl StrataApp {
             self.set_status(false, format!("{pkg} already supplied by {reason}"), cx);
             return;
         }
+        let doc = self.cached_doc().into_owned();
         self.review_software(
             format!("Save {} to manifest.json",items.join(", ")),
             "Nix packages become active after Review & Apply. This step only saves the declaration.",

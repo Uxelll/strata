@@ -142,6 +142,7 @@ pub struct ShellSnapshot {
 pub enum ConfirmAction {
     Tack(Box<crate::packages::TackPlan>),
     Project(crate::devenv::ProjectPlan),
+    AllowDirenv(crate::devenv::DirenvAllowPlan),
     Flatpak(String, bool, Box<JsonValue>),
     SavePackages(Vec<String>, bool, Box<JsonValue>),
     RestoreManifestBackup,
@@ -407,6 +408,7 @@ pub struct InstallerState {
     pub loading: bool,
     pub preflight: Option<PreflightReport>,
     pub job_active: bool,
+    pub job_simulation: bool,
     pub job_started: Option<Instant>,
     pub job_elapsed_secs: Option<f64>,
     pub job_ok: Option<bool>,

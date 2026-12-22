@@ -1,6 +1,10 @@
 //! Systemd service state and boot health diagnostics.
+use crate::installer::read_proc_mounts;
+use crate::json::JsonValue;
 use serde::Deserialize;
+use std::collections::HashSet;
 use std::fs;
+use std::path::PathBuf;
 use std::process::Command;
 
 type SystemdUnitTuple = (
@@ -86,6 +90,36 @@ pub fn parse_failed_units(stdout: &str) -> Vec<String> {
             clean.split_whitespace().next().map(|s| s.to_string())
         })
         .collect()
+}
+
+pub fn unescape_proc_mount_path(raw: &str) -> String {
+    let unescaped = raw
+        .replace("\\040", " ")
+        .replace("\\011", "\t")
+        .replace("\\012", "\n")
+        .replace("\\134", "\\");
+    if unescaped.len() > 1 {
+        unescaped.trim_end_matches('/').to_string()
+    } else {
+        unescaped
+    }
+}
+
+pub fn read_mounted_paths() -> HashSet<String> {
+    read_proc_mounts()
+        .lines()
+        .filter_map(|line| line.split_whitespace().nth(1).map(unescape_proc_mount_path))
+        .collect()
+}
+
+pub fn read_builtin_persistence_ledger() -> Option<JsonValue> {
+    let ledger_path = std::env::var("STRATA_PERSISTENCE_JSON")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/etc/strata/persistence.json"));
+    let raw = fs::read_to_string(&ledger_path).ok()?;
+    JsonValue::parse(&raw).ok()
 }
 
 #[cfg(test)]

@@ -410,4 +410,59 @@ mod tests {
 
         let _ = fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn property_restore_snapshot_rejects_all_escape_vectors() {
+        let dir =
+            std::env::temp_dir().join(format!("strata-snap-escape-prop-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let persist = dir.join("persist");
+        let outside = dir.join("outside");
+        let snap = persist.join(".snapshots/snap1");
+        fs::create_dir_all(snap.join("homes/alice")).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(snap.join("homes/alice/safe.txt"), "safe").unwrap();
+        fs::write(outside.join("sentinel.txt"), "untouched").unwrap();
+        std::os::unix::fs::symlink(&outside, snap.join("escape-link")).unwrap();
+        std::os::unix::fs::symlink(&outside, persist.join("dest-link")).unwrap();
+
+        let overrides = ConfigOverrides {
+            flake_dir: Some(dir.clone()),
+            manifest_path: Some(dir.join("manifest.json")),
+            persist_root: Some(persist.clone()),
+            lock_file: Some(dir.join("strata.lock")),
+            ..Default::default()
+        };
+        let cfg = AppConfig::resolve_with_env(&overrides, &BTreeMap::new()).unwrap();
+
+        for bad_snap in ["", ".", "..", "../outside", "a/b", "snap\0name", "snap..name/x"] {
+            assert!(
+                restore_snapshot_path(&cfg, bad_snap, "homes/alice/safe.txt").is_err(),
+                "adversarial snapshot name accepted: {bad_snap:?}"
+            );
+        }
+        for bad_rel in [
+            "",
+            ".",
+            "..",
+            "../outside/sentinel.txt",
+            "homes/../../outside/sentinel.txt",
+            "/etc/passwd",
+            "escape-link",
+            "escape-link/sentinel.txt",
+            "dest-link/pwned.txt",
+            "homes/alice/\0bad",
+        ] {
+            assert!(
+                restore_snapshot_path(&cfg, "snap1", bad_rel).is_err(),
+                "adversarial restore path accepted: {bad_rel:?}"
+            );
+        }
+        assert_eq!(
+            fs::read_to_string(outside.join("sentinel.txt")).unwrap(),
+            "untouched"
+        );
+        assert!(!outside.join("pwned.txt").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

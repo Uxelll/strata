@@ -3,6 +3,8 @@
 //! Unprivileged GPU-accelerated GUI entry point. Scoped root operations remain
 //! strictly isolated in the standalone zero-GUI `strata-priv-helper` binary.
 
+#![forbid(unsafe_code)]
+
 use std::env;
 use strata_desktop::config::{AppConfig, ConfigOverrides};
 use strata_desktop::doctor::run_diagnostics;
@@ -30,7 +32,7 @@ fn main() {
         let diag = run_diagnostics(&cfg, false, false);
         for t in theme_catalogue() {
             let tokens = tokens_for_theme(get_theme(t.id));
-            assert!(tokens.bg.a > 0.0 && tokens.fg.a > 0.0 && tokens.primary.a > 0.0);
+            assert!(tokens.window_bg.a > 0.0 && tokens.fg.a > 0.0 && tokens.accent.a > 0.0);
         }
         println!(
             "strata-desktop {} self-test OK (edition={}, host={}, checks={}, disks={}, guard={})",

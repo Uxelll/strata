@@ -1,16 +1,16 @@
 //! Guided 6-Step Graphical System Installer (`installer`).
 
 use super::design_system::{
-    btn, btn_click, card, checkbox_row, choice_card, icon, notice, progress_bar, row,
-    row_icon, row_text, rows_card, section_title, segment, segmented_bar, status_badge,
-    status_card, status_text, switch, theme_preview, BadgeTone, BtnVariant,
+    btn, btn_click, card, checkbox_row, choice_card, hstack, icon, icon_btn_icon, notice,
+    progress_bar, row, row_icon, row_text, rows_card, section_title, segment, segmented_bar,
+    status_badge, status_card, status_text, switch, theme_preview, vstack, BadgeTone, BtnVariant,
 };
 use super::state::{ConfirmAction, PathTarget};
 use super::StrataApp;
 use crate::contract::{dns_modes, palettes, profiles};
 use crate::installer::{
-    capture_disk_identity, format_bytes_human, is_network_install_media, stage_dry_run_install,
-    verify_unchanged_disk, InstallerWizardState, PreflightReport,
+    capture_disk_identity, format_bytes_human, is_network_install_media, read_proc_mounts,
+    stage_dry_run_install, verify_unchanged_disk, InstallerWizardState, PreflightReport,
 };
 use crate::state::profile_detail_for;
 use crate::theme::get_theme;
@@ -28,11 +28,11 @@ pub(super) fn desktop_label(profile: &str, environment: &str) -> &'static str {
 }
 
 const WIZARD_STEPS: &[(&str, &str, &str)] = &[
-    ("Welcome", "Welcome to StrataOS", "Check your hardware before choosing a drive. You’ll review the plan before installation starts."),
-    ("Drive", "Choose where to install", "The selected drive will be erased during installation. Back up anything you want to keep."),
+    ("System check", "Welcome to StrataOS", "Check this computer before choosing a drive. You’ll review the plan before anything is erased."),
+    ("Drive & encryption", "Choose where to install", "The selected drive will be erased during installation. Back up anything you want to keep."),
     ("Account", "Set up your account", "Choose a login, password, keyboard layout and time zone."),
-    ("Desktop", "Make it yours", "Choose a profile, desktop and color theme. The server profile runs without a desktop."),
-    ("Review", "Check your choices", "Review the target drive and account. Use Edit to change a selection before continuing."),
+    ("Desktop", "Choose your desktop", "Choose a profile, desktop and color theme. The server profile runs without a desktop."),
+    ("Review", "Review installation", "Review the target drive and account. Use Edit to change a selection before continuing."),
     ("Install", "Installation status", "Follow the current operation or open the log for details."),
 ];
 
@@ -50,8 +50,10 @@ fn footer_bar(
         .items_center()
         .justify_between()
         .gap(px(8.0))
-        .mt(px(4.0))
-        .pt(px(14.0))
+        .flex_none()
+        .px(px(26.0))
+        .py(px(14.0))
+        .bg(t.headerbar_bg)
         .border_t_1()
         .border_color(t.border)
         .child(left)
@@ -91,7 +93,7 @@ impl StrataApp {
                 self.installer.profile = "laptop".into();
             }
         }
-        self.installer.mounts_cache = std::fs::read_to_string("/proc/mounts").unwrap_or_default();
+        self.installer.mounts_cache = read_proc_mounts();
         self.installer.preflight = Some(pf.clone());
         cx.notify();
     }
@@ -193,12 +195,18 @@ impl StrataApp {
     pub(super) fn prepare_installer_job(&mut self, headline: &str) {
         self.installer.current_step = 5;
         self.installer.job_active = true;
+        self.installer.job_simulation = self.cfg.dry_run.value;
         self.installer.job_started = Some(Instant::now());
         self.installer.job_elapsed_secs = Some(0.0);
         self.installer.job_ok = None;
         self.installer.job_percent = 3;
-        self.installer.job_phase = headline.to_string();
-        self.installer.job_detail = "Starting privileged installation worker...".into();
+        if self.installer.job_simulation {
+            self.installer.job_phase = "Running simulation".into();
+            self.installer.job_detail = "Checking the plan without partitioning the drive.".into();
+        } else {
+            self.installer.job_phase = headline.to_string();
+            self.installer.job_detail = "Starting privileged installation worker...".into();
+        }
         self.installer.job_summary.clear();
         self.installer.job_log_lines.clear();
     }
@@ -226,22 +234,30 @@ impl StrataApp {
         self.installer.job_ok = Some(ok);
         if ok {
             self.installer.job_percent = 100;
-            self.installer.job_phase = "Installation complete".into();
-        } else {
-            self.installer.job_phase = "Installation did not finish".into();
         }
+        self.installer.job_phase = match (self.installer.job_simulation, ok) {
+            (true, true) => "Simulation complete",
+            (true, false) => "Simulation failed",
+            (false, true) => "Installation complete",
+            (false, false) => "Installation did not finish",
+        }.into();
         self.installer.job_detail = summary.to_string();
         self.installer.job_summary = summary.to_string();
     }
 
     pub(super) fn render_page_installer(
         &mut self,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = self.tokens;
         let current = self.installer.current_step.min(5);
         let (_, title, hint) = WIZARD_STEPS[current];
+        let (title, hint) = if current == 5 && self.installer.job_simulation {
+            ("Simulation status", "No drive is partitioned and no operating system is installed.")
+        } else {
+            (title, hint)
+        };
 
         let hdr_btns = div()
             .flex()
@@ -249,20 +265,6 @@ impl StrataApp {
             .flex_wrap()
             .items_center()
             .gap(px(8.0))
-            .child(btn_click(
-                "in-rescan",
-                "Rescan hardware",
-                BtnVariant::Regular,
-                self.installer.loading || self.installer.job_active,
-                &t,
-                cx.listener(|this, _, _, cx| {
-                    this.installer.preseed_imported = false;
-                    this.trigger_async_preflight(
-                        Some("Re-scanned system hardware and block devices."),
-                        cx,
-                    );
-                }),
-            ))
             .child(btn_click(
                 "in-imp",
                 "Load saved setup…",
@@ -302,116 +304,207 @@ impl StrataApp {
             ))
             .into_any_element();
 
-        let step_dots = {
-            let mut dots = div()
-                .w_full()
-                .flex()
-                .flex_row()
-                .items_center()
-                .justify_center()
-                .py(px(2.0));
-            for (ix, &(_label, _, _)) in WIZARD_STEPS.iter().enumerate() {
-                let done = ix < current;
-                let active = ix == current;
-                let fg = if active {
-                    t.accent_fg
-                } else if done {
-                    t.accent
-                } else {
-                    t.fg_muted
-                };
-                let bg = if active {
-                    t.accent
-                } else if done {
-                    t.accent_soft
-                } else {
-                    t.card_alt_bg
-                };
-                let border = if active {
-                    t.accent
-                } else if done {
-                    t.accent_border
-                } else {
-                    t.border
-                };
-                let clickable = !(self.installer.job_active && !active);
-                let dot = div()
-                    .id(gpui::SharedString::from(format!("in-step-{}", ix)))
-                    .size(px(23.0))
-                    .flex()
-                    .flex_shrink_0()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(999.0))
-                    .bg(bg)
-                    .border_1()
-                    .border_color(border)
-                    .text_size(px(10.5))
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(fg)
-                    .when(clickable, |d| {
-                        d.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
-                            this.installer.current_step = ix;
-                            cx.notify();
-                        }))
-                    })
-                    .when(done, |d| d.child(icon("check", 12.0, fg)))
-                    .when(!done, |d| d.child(format!("{}", ix + 1)));
-                dots = dots.child(dot).when(ix + 1 < WIZARD_STEPS.len(), |d| {
-                    d.child(div().w(px(32.0)).h(px(1.0)).bg(t.border_strong))
-                });
-            }
-            dots
-        };
-
-        let heading = div()
+        let compact = window.viewport_size().width < px(960.0);
+        let header = div()
             .w_full()
+            .flex_none()
             .flex()
-            .flex_col()
             .items_center()
-            .gap(px(5.0))
+            .gap(px(12.0))
+            .px(px(20.0))
+            .h(px(56.0))
+            .bg(t.headerbar_bg)
+            .border_b_1()
+            .border_color(t.border)
+            .child(super::design_system::strata_mark(&t))
             .child(
                 div()
-                    .text_size(px(22.0))
-                    .line_height(px(27.0))
+                    .flex_1()
+                    .text_size(px(15.0))
                     .font_weight(FontWeight::BOLD)
-                    .text_color(t.fg)
-                    .text_center()
-                    .child(title),
+                    .child("Install StrataOS"),
             )
-            .child(
-                div()
-                    .max_w(px(540.0))
-                    .text_center()
-                    .text_size(px(13.0))
-                    .line_height(px(19.0))
-                    .text_color(t.fg_muted)
-                    .child(hint),
-            );
+            .when(current <= 1, |d| d.child(btn_click(
+                "in-rescan",
+                "Rescan hardware",
+                BtnVariant::Regular,
+                self.installer.loading || self.installer.job_active,
+                &t,
+                cx.listener(|this, _, _, cx| {
+                    this.installer.preseed_imported = false;
+                    this.trigger_async_preflight(
+                        Some("Re-scanned system hardware and block devices."),
+                        cx,
+                    );
+                }),
+            )));
+        let header = header.when(self.cfg.dry_run.value, |left| {
+            left.child(
+                status_badge("Exit simulation", BadgeTone::Warn, &t)
+                    .id("exit-simulation")
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if this.cfg.dry_run.value && this.active_modal.is_none()
+                            && !this.worker_busy && !this.installer.job_active
+                        {
+                            this.execute_palette_target("act:toggle_dry_run", cx);
+                        }
+                    })),
+            )
+        });
 
-        let step_body: AnyElement = match self.installer.current_step {
+        let steps = self.installer_steps(current, compact, window.viewport_size().width >= px(760.0), cx);
+        let (body, footer) = match current {
             0 => self.render_installer_step1(cx),
             1 => self.render_installer_step2(cx),
-            2 => self.render_installer_step3(cx),
+            2 => self.render_installer_step3(window.viewport_size().width < px(680.0), cx),
             3 => self.render_installer_step4(cx),
             4 => self.render_installer_step5(cx),
-            _ => self.render_installer_step6(cx),
+            _ => (self.render_installer_step6(cx), div()),
         };
-
-        div()
+        let error_banner = self.status_banner.as_ref().filter(|(ok, _)| !*ok).map(|(_, msg)| {
+            notice(
+                BadgeTone::Err,
+                "Something didn't work",
+                msg.clone(),
+                Some(
+                    icon_btn_icon("dismiss-error", "x", &t)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.status_banner = None;
+                            cx.notify();
+                        }))
+                        .into_any_element(),
+                ),
+                &t,
+            )
+        });
+        let page = div()
             .w_full()
-            .min_w(px(0.0))
+            .max_w(px(900.0))
+            .min_w_0()
+            .flex_shrink_0()
+            .px(px(if compact { 18.0 } else { 28.0 }))
+            .py(px(22.0))
             .flex()
             .flex_col()
             .gap(px(16.0))
-            .child(step_dots)
-            .child(heading)
-            .child(step_body)
-            .child(self.details("setup-tools", "Installation tools and repair", hdr_btns, cx))
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .flex_shrink_0()
+                    .flex()
+                    .flex_col()
+                    .child(div().text_size(px(24.0)).font_weight(FontWeight::BOLD).child(title))
+                    .child(div().text_size(px(13.0)).text_color(t.fg_secondary).child(hint)),
+            )
+            .child(body)
+            .when(current != 5, |d| {
+                d.child(self.details("setup-tools", "Installation tools and repair", hdr_btns, cx))
+            });
+        let main = div()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .when_some(error_banner, |d, banner| d.child(banner))
+            .child(
+                div()
+                    .id(gpui::SharedString::from(format!("installer-step-{current}")))
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(div().w_full().flex().justify_center().child(page)),
+            )
+            .when(current < 5, |d| d.child(footer));
+
+        div()
+            .size_full()
+            .bg(t.window_bg)
+            .flex()
+            .flex_col()
+            .child(header)
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .when(compact, |d| d.flex_col())
+                    .child(steps)
+                    .child(main),
+            )
             .into_any_element()
     }
 
-    fn render_installer_step1(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn installer_steps(&self, current: usize, compact: bool, show_labels: bool, cx: &mut Context<Self>) -> AnyElement {
+        let t = self.tokens;
+        let mut steps = div()
+            .id("installer-progress")
+            .flex_none()
+            .flex()
+            .gap(px(5.0))
+            .p(px(12.0))
+            .bg(t.sidebar_bg)
+            .border_color(t.border)
+            .when(compact, |d| d.items_center().justify_center().border_b_1())
+            .when(!compact, |d| {
+                d.w(px(226.0))
+                    .flex_col()
+                    .overflow_y_scroll()
+                    .border_r_1()
+                    .child(
+                        div()
+                            .p(px(12.0))
+                            .text_size(px(12.0))
+                            .text_color(t.fg_muted)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(format!("Step {} of {}", current + 1, WIZARD_STEPS.len())),
+                    )
+            });
+        for (ix, &(label, _, _)) in WIZARD_STEPS.iter().enumerate() {
+            let active = ix == current;
+            let done = ix < current;
+            let number = div()
+                .size(px(25.0))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(99.0))
+                .text_size(px(12.0))
+                .font_weight(FontWeight::BOLD)
+                .bg(if active { t.accent } else { t.card_bg })
+                .text_color(if active { t.accent_fg } else { t.fg_muted })
+                .when(done, |d| d.child(icon("check", 15.0, t.accent)))
+                .when(!done, |d| d.child((ix + 1).to_string()));
+            steps = steps.child(
+                div()
+                    .id(gpui::SharedString::from(format!("in-step-{ix}")))
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(10.0))
+                    .p(px(if compact { 5.0 } else { 10.0 }))
+                    .rounded(px(9.0))
+                    .text_size(px(13.5))
+                    .text_color(if active || done { t.fg } else { t.fg_muted })
+                    .when(active, |d| d.bg(t.accent_soft).font_weight(FontWeight::SEMIBOLD))
+                    .when(done && !self.installer.job_active, |d| {
+                        d.cursor_pointer().hover(move |s| s.bg(t.hover))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.installer.current_step = ix;
+                                cx.notify();
+                            }))
+                    })
+                    .child(number)
+                    .when(show_labels || active, |d| d.child(label)),
+            );
+        }
+        steps.into_any_element()
+    }
+
+    fn render_installer_step1(&mut self, cx: &mut Context<Self>) -> (Div, Div) {
         let t = self.tokens;
         let mut content = div()
             .w_full()
@@ -431,7 +524,7 @@ impl StrataApp {
                     .join(" · ")
             };
             let elig_n = pf.disks.iter().filter(|d| d.eligible()).count();
-            let mut rows: Vec<Div> = vec![
+            let mut hardware = vec![
                 row(&t)
                     .child(row_icon("cpu", BadgeTone::Ok, &t))
                     .child(row_text(
@@ -455,6 +548,19 @@ impl StrataApp {
                         &t,
                     )),
                 row(&t)
+                    .child(row_icon("cpu", BadgeTone::Ok, &t))
+                    .child(row_text(
+                        gpu_main,
+                        if pf.prime.is_some() {
+                            "Hybrid PRIME auto-detected"
+                        } else {
+                            "Single or unified graphics adapter"
+                        },
+                        &t,
+                    )),
+            ];
+            let mut rows = vec![
+                row(&t)
                     .child(row_icon(
                         "monitor",
                         if pf.uefi_booted {
@@ -475,32 +581,6 @@ impl StrataApp {
                         } else {
                             "UEFI mode is required for the default bootloader"
                         },
-                        &t,
-                    )),
-                row(&t)
-                    .child(row_icon("cpu", BadgeTone::Ok, &t))
-                    .child(row_text(
-                        gpu_main,
-                        if pf.prime.is_some() {
-                            "Hybrid PRIME auto-detected"
-                        } else {
-                            "Single or unified graphics adapter"
-                        },
-                        &t,
-                    )),
-                row(&t)
-                    .child(row_icon(
-                        "disk",
-                        if elig_n > 0 {
-                            BadgeTone::Ok
-                        } else {
-                            BadgeTone::Warn
-                        },
-                        &t,
-                    ))
-                    .child(row_text(
-                        format!("{} available drive{}", elig_n, if elig_n == 1 { "" } else { "s" }),
-                        format!("{} detected in {} ms", pf.disks.len(), pf.preflight_ms),
                         &t,
                     )),
             ];
@@ -530,6 +610,7 @@ impl StrataApp {
                         &t,
                     ))
                     .child(row_text(
+                        "Administrator access",
                         if pf.is_root {
                             "Running as root"
                         } else if pf.has_passwordless_sudo {
@@ -537,9 +618,8 @@ impl StrataApp {
                         } else if pf.can_elevate {
                             "Administrator permission will be requested"
                         } else {
-                            "Test or save a plan; installing needs sudo or pkexec"
+                            "You can test or save a plan. Installing requires sudo or pkexec."
                         },
-                        "Privileges",
                         &t,
                     )),
             );
@@ -554,7 +634,7 @@ impl StrataApp {
                         },
                         &t,
                     ))
-                    .child(row_text(net_det, "Network", &t)),
+                    .child(row_text("Network", net_det, &t)),
             );
             rows.push(
                 row(&t)
@@ -568,6 +648,7 @@ impl StrataApp {
                         &t,
                     ))
                     .child(row_text(
+                        "System files",
                         format!(
                             "{} ({})",
                             pf.flake_dir,
@@ -577,11 +658,10 @@ impl StrataApp {
                                 "missing flake.nix"
                             }
                         ),
-                        "System files",
                         &t,
                     )),
             );
-            rows.push(
+            hardware.push(
                 row(&t)
                     .child(row_icon("power", BadgeTone::Ok, &t))
                     .child(row_text(
@@ -604,16 +684,28 @@ impl StrataApp {
                     )),
             );
 
-            if elig_n == 0 {
-                content = content.child(notice(
+            let (tone, title, detail) = if elig_n == 0 {
+                (
                     BadgeTone::Warn,
-                    "No available drive",
-                    "Connect a drive and choose Rescan hardware in Installation tools below. Inspect the drive list to see why a drive is locked.",
-                    None,
-                    &t,
+                    "No available drive".to_string(),
+                    "Connect a drive and choose Rescan hardware, or inspect the drive list to see why a drive is locked.".to_string(),
+                )
+            } else {
+                (
+                    BadgeTone::Ok,
+                    format!("{elig_n} available drive{}", if elig_n == 1 { "" } else { "s" }),
+                    format!("{} detected in {} ms. Choose the installation drive in the next step.", pf.disks.len(), pf.preflight_ms),
+                )
+            };
+            content = content
+                .child(status_card("disk", tone, title, detail, None, &t))
+                .child(rows_card(&t, rows))
+                .child(self.details(
+                    "installer-hardware",
+                    "Hardware details",
+                    rows_card(&t, hardware),
+                    cx,
                 ));
-            }
-            content = content.child(rows_card(&t, rows));
         } else {
             content = content.child(rows_card(
                 &t,
@@ -656,10 +748,10 @@ impl StrataApp {
             }))
             .into_any_element(),
         );
-        content.child(footer).into_any_element()
+        (content, footer)
     }
 
-    fn render_installer_step2(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_installer_step2(&mut self, cx: &mut Context<Self>) -> (Div, Div) {
         let t = self.tokens;
         let disk_str = self.installer.disk.read(cx).text().trim().to_string();
 
@@ -722,7 +814,7 @@ impl StrataApp {
                     .child(row_icon("alert", BadgeTone::Warn, &t))
                     .child(row_text(
                         "No target drives found",
-                        "No eligible storage drives were detected under /sys/block. Connect a drive and choose Rescan hardware.",
+                        "Connect a drive and choose Rescan hardware to check again.",
                         &t,
                     ))],
             )
@@ -744,7 +836,7 @@ impl StrataApp {
             .child(row_icon("lock", BadgeTone::Info, &t))
             .child(row_text(
                 "Encrypt this drive with LUKS2",
-                "Protect all personal data at rest. You will unlock the drive when turning on this computer.",
+                "Require a passphrase when this computer starts.",
                 &t,
             ))
             .child(switch(
@@ -894,53 +986,52 @@ impl StrataApp {
                 &t,
             ))
             .child(disks_body)
-            .child(layout_note)
             .child(section_title(
                 "Encryption",
-                Some("Preview of the layout created automatically on the selected drive"),
+                Some("Choose how to unlock your drive at startup"),
                 Some(adv_btn),
                 &t,
             ))
-            .child(rows_card(&t, enc_rows));
+            .child(rows_card(&t, enc_rows))
+            .child(layout_note);
 
-        content
-            .child(footer_bar(
-                &t,
-                btn("in-s2-back", "Back", BtnVariant::Flat, false, &t)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.installer.current_step = 0;
-                        cx.notify();
-                    }))
-                    .into_any_element(),
-                btn("in-s2-next", "Set up account", BtnVariant::Suggested, false, &t)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if !this.cfg.dry_run.value {
-                            let disk = this.installer.disk.read(cx).text().trim().to_owned();
-                            let current = match capture_disk_identity(&disk) {
-                                Ok(id) => id,
-                                Err(e) => return this.set_status(false, e, cx),
-                            };
-                            let scanned = this.installer.preflight.as_ref().and_then(|pf| {
-                                pf.disks.iter().find(|d| d.path == current.path)
-                            });
-                            let selected = this.installer.selected_disk.as_ref()
-                                .filter(|id| id.path == current.path);
-                            let expected = selected.or_else(|| scanned.and_then(|d| d.identity.as_ref()));
-                            if expected != Some(&current) {
-                                this.set_status(false, "Drive changed or unavailable. Rescan hardware and select the drive again.", cx);
-                                return;
-                            }
-                            this.installer.selected_disk = Some(current);
+        let footer = footer_bar(
+            &t,
+            btn("in-s2-back", "Back", BtnVariant::Flat, false, &t)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.installer.current_step = 0;
+                    cx.notify();
+                }))
+                .into_any_element(),
+            btn("in-s2-next", "Set up account", BtnVariant::Suggested, false, &t)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    if !this.cfg.dry_run.value {
+                        let disk = this.installer.disk.read(cx).text().trim().to_owned();
+                        let current = match capture_disk_identity(&disk) {
+                            Ok(id) => id,
+                            Err(e) => return this.set_status(false, e, cx),
+                        };
+                        let scanned = this.installer.preflight.as_ref().and_then(|pf| {
+                            pf.disks.iter().find(|d| d.path == current.path)
+                        });
+                        let selected = this.installer.selected_disk.as_ref()
+                            .filter(|id| id.path == current.path);
+                        let expected = selected.or_else(|| scanned.and_then(|d| d.identity.as_ref()));
+                        if expected != Some(&current) {
+                            this.set_status(false, "Drive changed or unavailable. Rescan hardware and select the drive again.", cx);
+                            return;
                         }
-                        this.installer.current_step = 2;
-                        cx.notify();
-                    }))
-                    .into_any_element(),
-            ))
-            .into_any_element()
+                        this.installer.selected_disk = Some(current);
+                    }
+                    this.installer.current_step = 2;
+                    cx.notify();
+                }))
+                .into_any_element(),
+        );
+        (content, footer)
     }
 
-    fn render_installer_step3(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_installer_step3(&mut self, narrow: bool, cx: &mut Context<Self>) -> (Div, Div) {
         let t = self.tokens;
         let p1 = self.installer.pw1.read(cx).text();
         let p2 = self.installer.pw2.read(cx).text();
@@ -956,26 +1047,38 @@ impl StrataApp {
             ("Passwords do not match", BadgeTone::Err)
         };
 
+        let pair = |first: Div, second: Div| {
+            div()
+                .w_full()
+                .flex()
+                .when(narrow, |d| d.flex_col())
+                .child(first)
+                .child(second)
+        };
         let account_rows = vec![
-            form_field(
-                "Computer name (hostname)",
-                self.installer.hostname.clone().into_any_element(),
-                &t,
+            pair(
+                form_field(
+                    "Computer name (hostname)",
+                    self.installer.hostname.clone().into_any_element(),
+                    &t,
+                ),
+                form_field(
+                    "Username",
+                    self.installer.username.clone().into_any_element(),
+                    &t,
+                ),
             ),
-            form_field(
-                "Username",
-                self.installer.username.clone().into_any_element(),
-                &t,
-            ),
-            form_field(
-                "Login password",
-                self.installer.pw1.clone().into_any_element(),
-                &t,
-            ),
-            form_field(
-                "Confirm password",
-                self.installer.pw2.clone().into_any_element(),
-                &t,
+            pair(
+                form_field(
+                    "Login password",
+                    self.installer.pw1.clone().into_any_element(),
+                    &t,
+                ),
+                form_field(
+                    "Confirm password",
+                    self.installer.pw2.clone().into_any_element(),
+                    &t,
+                ),
             ),
             row(&t).child(
                 div()
@@ -983,7 +1086,7 @@ impl StrataApp {
                     .min_w(px(180.0))
                     .text_size(px(11.5))
                     .text_color(t.fg_muted)
-                    .child("Passwords are hashed with yescrypt and stored in /persist/secrets with mode 0600."),
+                    .child("Your login password is stored as a secure hash."),
             )
             .child(status_text(
                 if match_tone == BadgeTone::Ok {
@@ -1016,15 +1119,17 @@ impl StrataApp {
             bar
         };
         let region_rows = vec![
-            form_field(
-                "Language / locale",
-                self.installer.locale.clone().into_any_element(),
-                &t,
-            ),
-            form_field(
-                "Keyboard layout",
-                self.installer.keyboard.clone().into_any_element(),
-                &t,
+            pair(
+                form_field(
+                    "Language / locale",
+                    self.installer.locale.clone().into_any_element(),
+                    &t,
+                ),
+                form_field(
+                    "Keyboard layout",
+                    self.installer.keyboard.clone().into_any_element(),
+                    &t,
+                ),
             ),
             form_field(
                 "Time zone (IANA)",
@@ -1041,7 +1146,7 @@ impl StrataApp {
                 .child(dns_bar),
         ];
 
-        div()
+        let content = div()
             .w_full()
             .min_w(px(0.0))
             .flex()
@@ -1060,32 +1165,32 @@ impl StrataApp {
                 None,
                 &t,
             ))
-            .child(rows_card(&t, region_rows))
-            .child(footer_bar(
-                &t,
-                btn("in-s3-back", "Back", BtnVariant::Flat, false, &t)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.installer.current_step = 1;
-                        cx.notify();
-                    }))
-                    .into_any_element(),
-                btn(
-                    "in-s3-next",
-                    "Choose profile and appearance",
-                    BtnVariant::Suggested,
-                    false,
-                    &t,
-                )
+            .child(rows_card(&t, region_rows));
+        let footer = footer_bar(
+            &t,
+            btn("in-s3-back", "Back", BtnVariant::Flat, false, &t)
                 .on_click(cx.listener(|this, _, _, cx| {
-                    this.installer.current_step = 3;
+                    this.installer.current_step = 1;
                     cx.notify();
                 }))
                 .into_any_element(),
-            ))
-            .into_any_element()
+            btn(
+                "in-s3-next",
+                "Choose desktop",
+                BtnVariant::Suggested,
+                false,
+                &t,
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.installer.current_step = 3;
+                cx.notify();
+            }))
+            .into_any_element(),
+        );
+        (content, footer)
     }
 
-    fn render_installer_step4(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_installer_step4(&mut self, cx: &mut Context<Self>) -> (Div, Div) {
         let t = self.tokens;
         let detail = profile_detail_for(&self.installer.profile, &self.installer.profile);
         let gpu_line = if self.installer.gpus_cache.is_empty() {
@@ -1296,7 +1401,7 @@ impl StrataApp {
                     .child(theme_preview(th)),
             );
 
-        div()
+        let content = div()
             .w_full()
             .min_w(px(0.0))
             .flex()
@@ -1317,37 +1422,37 @@ impl StrataApp {
                 &t,
             ))
             .child(card(&t).child(div().p(px(14.0)).child(palette_bar)))
-            .child(theme_card)
-            .child(footer_bar(
-                &t,
-                btn("in-s4-back", "Back", BtnVariant::Flat, false, &t)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.installer.current_step = 2;
-                        cx.notify();
-                    }))
-                    .into_any_element(),
-                btn("in-s4-next", "Review installation", BtnVariant::Suggested, false, &t)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.installer.mounts_cache =
-                            std::fs::read_to_string("/proc/mounts").unwrap_or_default();
-                        this.installer.current_step = 4;
-                        cx.notify();
-                    }))
-                    .into_any_element(),
-            ))
-            .into_any_element()
+            .child(theme_card);
+        let footer = footer_bar(
+            &t,
+            btn("in-s4-back", "Back", BtnVariant::Flat, false, &t)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.installer.current_step = 2;
+                    cx.notify();
+                }))
+                .into_any_element(),
+            btn("in-s4-next", "Review installation", BtnVariant::Suggested, false, &t)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.installer.mounts_cache = read_proc_mounts();
+                    this.installer.current_step = 4;
+                    cx.notify();
+                }))
+                .into_any_element(),
+        );
+        (content, footer)
     }
 
-    fn render_installer_step5(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_installer_step5(&mut self, cx: &mut Context<Self>) -> (Div, Div) {
         let t = self.tokens;
         let wiz = self.read_installer_wizard_state(cx);
         let val_res = wiz.validate(&self.installer.mounts_cache, !self.cfg.dry_run.value);
         let is_valid = val_res.is_ok();
+        let simulation = self.cfg.dry_run.value;
 
         let val_block: AnyElement = match val_res {
             Ok(()) => notice(
                 BadgeTone::Ok,
-                "Ready to install",
+                if simulation { "Ready to simulate" } else { "Ready to install" },
                 "Your choices passed validation. Check the drive name before you confirm.",
                 None,
                 &t,
@@ -1367,8 +1472,9 @@ impl StrataApp {
         };
 
         let summary_rows = [
+            ("disk", "Target drive", wiz.disk.clone(), 1usize),
             (
-                "Edition",
+                "package", "Edition",
                 if wiz.edition == "origin" {
                     "StrataOS Origin".to_string()
                 } else {
@@ -1376,9 +1482,8 @@ impl StrataApp {
                 },
                 3usize,
             ),
-            ("Target drive", wiz.disk.clone(), 1usize),
             (
-                "Disk encryption",
+                "lock", "Disk encryption",
                 if wiz.encryption {
                     if wiz.use_login_pw_for_luks {
                         "LUKS2 enabled (same as login password)".to_string()
@@ -1391,21 +1496,21 @@ impl StrataApp {
                 1,
             ),
             (
-                "Computer / account",
+                "user", "Computer / account",
                 format!("{} / {}", wiz.hostname, wiz.username),
                 2,
             ),
             (
-                "Region and keyboard",
+                "globe", "Region and keyboard",
                 format!(
                     "{} · keymap {} · {}",
                     wiz.locale, wiz.keyboard_layout, wiz.timezone
                 ),
                 2,
             ),
-            ("DNS resolver", wiz.dns_mode.clone(), 2),
+            ("settings", "DNS resolver", wiz.dns_mode.clone(), 2),
             (
-                "Profile, desktop, and theme",
+                "palette", "Profile, desktop, and theme",
                 format!(
                     "{} · {} · {}",
                     wiz.profile,
@@ -1415,7 +1520,7 @@ impl StrataApp {
                 3,
             ),
             (
-                "Graphics",
+                "monitor", "Graphics",
                 if wiz.gpus.is_empty() {
                     "Auto / framebuffer".to_string()
                 } else {
@@ -1435,9 +1540,9 @@ impl StrataApp {
         let summary_cards: Vec<Div> = summary_rows
             .into_iter()
             .enumerate()
-            .map(|(ix, (k, v, edit_step))| {
+            .map(|(ix, (icon_name, k, v, edit_step))| {
                 row(&t)
-                    .child(row_icon("check", BadgeTone::Muted, &t))
+                    .child(row_icon(icon_name, BadgeTone::Muted, &t))
                     .child(row_text(k, v, &t))
                     .child(
                         btn(
@@ -1458,7 +1563,7 @@ impl StrataApp {
         let save_button = btn("in-exp", "Save setup…", BtnVariant::Regular, false, &t)
             .on_click(cx.listener(|this, _, _, cx| {
                 let wiz = this.read_installer_wizard_state(cx);
-                let mounts = std::fs::read_to_string("/proc/mounts").unwrap_or_default();
+                let mounts = read_proc_mounts();
                 if let Err(errs) = wiz.validate(&mounts, false) {
                     this.set_status(false, errs.join("\n"), cx);
                     return;
@@ -1481,8 +1586,7 @@ impl StrataApp {
                     None,
                     false,
                     move || {
-                        let mounts =
-                            std::fs::read_to_string("/proc/mounts").unwrap_or_default();
+                        let mounts = read_proc_mounts();
                         if let Err(errs) = wiz.validate(&mounts, false) {
                             return Err(errs.join("\n"));
                         }
@@ -1500,13 +1604,13 @@ impl StrataApp {
             .into_any_element();
         let install_btn = btn_click(
             "in-go-install",
-            "Erase drive & install StrataOS",
-            BtnVariant::DangerSolid,
+            if simulation { "Run simulation" } else { "Erase drive & install StrataOS" },
+            if simulation { BtnVariant::Suggested } else { BtnVariant::DangerSolid },
             !is_valid,
             &t,
             cx.listener(|this, _, _, cx| {
                 let wiz = this.read_installer_wizard_state(cx);
-                let mounts = std::fs::read_to_string("/proc/mounts").unwrap_or_default();
+                let mounts = read_proc_mounts();
                 if let Err(errs) = wiz.validate(&mounts, !this.cfg.dry_run.value) {
                     this.set_status(false, errs.join("\n"), cx);
                     return;
@@ -1530,8 +1634,12 @@ impl StrataApp {
                         warning = " Lite downloads and builds the system after erasing the drive. A network or build failure can leave it unbootable.";
                     }
                 }
+                let simulation = this.cfg.dry_run.value;
+                if !simulation {
+                    target.push_str(" (ALL DATA WILL BE ERASED)");
+                }
                 let plan_detail = format!(
-                    "Target Drive:     {} (ALL DATA WILL BE ERASED)\nTarget Root:      {}\nComputer / User:  {} / {}\nSystem Profile:   {} · {}\nColor Theme:      {}\nLUKS2 Encryption: {}\nLocalization:     {}, keymap={}, tz={}\nDNS Policy:       {}\nSimulation Mode:  {}",
+                    "Target Drive:     {}\nTarget Root:      {}\nComputer / User:  {} / {}\nSystem Profile:   {} · {}\nColor Theme:      {}\nLUKS2 Encryption: {}\nLocalization:     {}, keymap={}, tz={}\nDNS Policy:       {}\nSimulation Mode:  {}",
                     target,
                     wiz.target_root.display(),
                     wiz.hostname,
@@ -1547,14 +1655,18 @@ impl StrataApp {
                     this.cfg.dry_run.value
                 );
                 this.open_confirm(
-                    "Confirm StrataOS installation",
-                    format!(
-                        "DESTRUCTIVE OPERATION: Erase ALL data on {} and install StrataOS 2.0?{}",
-                        wiz.disk, warning
-                    ),
+                    if simulation { "Confirm simulation" } else { "Confirm StrataOS installation" },
+                    if simulation {
+                        "Check this plan without partitioning the drive or installing StrataOS.".to_string()
+                    } else {
+                        format!(
+                            "DESTRUCTIVE OPERATION: Erase ALL data on {} and install StrataOS 2.0?{}",
+                            wiz.disk, warning
+                        )
+                    },
                     Some(plan_detail),
-                    "Erase drive & install",
-                    true,
+                    if simulation { "Run simulation" } else { "Erase drive & install" },
+                    !simulation,
                     ConfirmAction::ExecuteInstall { wiz: Box::new(wiz) },
                     cx,
                 );
@@ -1562,15 +1674,25 @@ impl StrataApp {
         )
         .into_any_element();
 
-        let plan_note = notice(
-            BadgeTone::Warn,
-            "The selected drive will be erased",
-            "This cannot be undone. Nothing changes until you choose Erase drive & install.",
-            None,
-            &t,
-        );
+        let plan_note = if simulation {
+            notice(
+                BadgeTone::Info,
+                "Simulation mode",
+                "This checks your plan without erasing a drive. A custom target folder will receive the staged configuration.",
+                None,
+                &t,
+            )
+        } else {
+            notice(
+                BadgeTone::Warn,
+                format!("The selected drive will be erased: {}", wiz.disk),
+                "This cannot be undone. Check the drive name before you confirm.",
+                None,
+                &t,
+            )
+        };
 
-        div()
+        let content = div()
             .w_full()
             .min_w(px(0.0))
             .flex()
@@ -1578,37 +1700,37 @@ impl StrataApp {
             .gap(px(14.0))
             .child(section_title(
                 "Installation plan",
-                Some("Double-check the target drive and settings before continuing"),
+                None,
                 Some(save_button),
                 &t,
             ))
             .child(val_block)
             .child(plan_note)
-            .child(rows_card(&t, summary_cards))
-            .child(footer_bar(
-                &t,
-                div()
-                    .flex()
-                    .flex_row()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(
-                        btn("in-s5-back", "Back", BtnVariant::Flat, false, &t).on_click(
-                            cx.listener(|this, _, _, cx| {
-                                this.installer.current_step = 3;
-                                cx.notify();
-                            }),
-                        ),
-                    )
-                    .child(test_plan)
-                    .into_any_element(),
-                install_btn,
-            ))
-            .into_any_element()
+            .child(rows_card(&t, summary_cards));
+        let footer = footer_bar(
+            &t,
+            div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .gap(px(8.0))
+                .child(
+                    btn("in-s5-back", "Back", BtnVariant::Flat, false, &t).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.installer.current_step = 3;
+                            cx.notify();
+                        }),
+                    ),
+                )
+                .child(test_plan)
+                .into_any_element(),
+            install_btn,
+        );
+        (content, footer)
     }
 
-    fn render_installer_step6(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_installer_step6(&mut self, cx: &mut Context<Self>) -> Div {
         let t = self.tokens;
         let pct = self.installer.job_percent.min(100);
         let elapsed_str = match self.installer.job_elapsed_secs {
@@ -1642,14 +1764,25 @@ impl StrataApp {
             ("Target verification and finalization", 96, 100),
         ];
 
-        let mut root_col = div()
-            .w_full()
-            .min_w(px(0.0))
-            .flex()
-            .flex_col()
-            .gap(px(16.0));
+        let mut root_col = vstack(16.0);
 
-        if succeeded {
+        if self.installer.job_simulation && (succeeded || failed) {
+            root_col = root_col.child(status_card(
+                if succeeded { "check-circle" } else { "alert" },
+                if succeeded { BadgeTone::Ok } else { BadgeTone::Err },
+                if succeeded { "Simulation complete" } else { "Simulation failed" },
+                "Return to review to adjust your plan or exit simulation before installing.",
+                Some(
+                    btn("simulation-review", "Back to review", BtnVariant::Regular, false, &t)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.installer.current_step = 4;
+                            cx.notify();
+                        }))
+                        .into_any_element(),
+                ),
+                &t,
+            ));
+        } else if succeeded {
             let actions = div()
                 .flex()
                 .flex_row()
@@ -1680,7 +1813,7 @@ impl StrataApp {
                 "check-circle",
                 BadgeTone::Ok,
                 "StrataOS installed successfully",
-                self.installer.job_summary.clone(),
+                "StrataOS 2.0 is installed and ready to start. Restart to boot into your new system.",
                 Some(actions),
                 &t,
             ));
@@ -1726,7 +1859,7 @@ impl StrataApp {
             ));
         }
 
-        if failed {
+        if failed && !self.installer.job_simulation {
             let actions = div()
                 .flex()
                 .flex_row()
@@ -1765,7 +1898,8 @@ impl StrataApp {
                     })),
                 )
                 .into_any_element();
-            root_col = root_col.child(notice(
+            root_col = root_col.child(status_card(
+                "alert",
                 BadgeTone::Err,
                 "Installation did not complete",
                 format!(
@@ -1778,7 +1912,8 @@ impl StrataApp {
         }
 
         let mut stage_rows: Vec<Div> = Vec::new();
-        for (title, start_p, end_p) in stages {
+        let stages = if self.installer.job_simulation { &[][..] } else { &stages[..] };
+        for &(title, start_p, end_p) in stages {
             let (status_label, tone, icon_name) = if succeeded || (pct >= 100 && !failed) || pct > end_p {
                 ("Done", BadgeTone::Ok, "check-circle")
             } else if pct >= start_p {
@@ -1810,15 +1945,9 @@ impl StrataApp {
                     .flex_col()
                     .gap(px(8.0))
                     .child(
-                        div()
-                            .w_full()
-                            .min_w(px(0.0))
-                            .flex()
-                            .flex_row()
+                        hstack(8.0)
                             .flex_wrap()
-                            .items_center()
                             .justify_between()
-                            .gap(px(8.0))
                             .child(
                                 div()
                                     .text_size(px(14.0))
@@ -1853,6 +1982,8 @@ impl StrataApp {
                     )
                     .child(
                         div()
+                            .w_full()
+                            .min_w(px(0.0))
                             .text_size(px(12.0))
                             .line_height(px(17.0))
                             .text_color(t.fg_muted)
@@ -1940,6 +2071,6 @@ impl StrataApp {
                         )
                     });
 
-        root_col.child(progress_card).into_any_element()
+        root_col.child(progress_card)
     }
 }

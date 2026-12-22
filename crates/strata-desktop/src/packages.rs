@@ -9,169 +9,18 @@ use crate::json::JsonValue;
 use crate::lifecycle::{load_active_baseline_manifest, DiffSource};
 use crate::lock::write_private_file_atomic;
 use crate::schema::is_valid_pkg_attr;
-use crate::schema::{TackRevision, TackSelection, TackSettings};
 use crate::state::list_packages;
-use crate::state::{mutate_manifest, SaveOutcome, StateError};
+#[cfg(test)]
+use crate::schema::{TackRevision, TackSettings};
+pub use crate::tack::TackPlan;
+#[cfg(test)]
+use crate::tack::{TackCatalog, TackEdit, TackPin};
 use std::collections::{BTreeSet, HashMap};
 use std::env;
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::{Arc, Mutex, OnceLock};
-
-#[derive(serde::Deserialize)]
-pub(crate) struct TackPin {
-    pub name: String,
-    pub version: String,
-    #[serde(flatten)]
-    pub revision: TackRevision,
-    pub url: String,
-}
-
-#[derive(Clone, Debug)]
-pub(crate) enum TackEdit {
-    Toggle,
-    Track(String, TackRevision),
-    Remove(String),
-    Update(String, TackRevision),
-    Rollback(String),
-}
-
-#[derive(Clone, Debug)]
-pub struct TackPlan {
-    pub(crate) expected: TackSettings,
-    pub(crate) snapshot: String,
-    pub(crate) edit: TackEdit,
-}
-
-impl TackPlan {
-    fn validate_catalog(&self, catalog: &TackCatalog) -> Result<(), String> {
-        if catalog.snapshot != self.snapshot
-            || matches!(&self.edit, TackEdit::Track(name, rev)
-                if !catalog
-                    .pins
-                    .iter()
-                    .any(|pin| &pin.name == name && &pin.revision == rev))
-        {
-            Err("Pins changed. Reload and review again.".into())
-        } else {
-            Ok(())
-        }
-    }
-
-    pub(crate) fn save(
-        self,
-        cfg: &AppConfig,
-    ) -> Result<(SaveOutcome, Option<TackSettings>), StateError> {
-        let catalog: TackCatalog =
-            read_tack(&cfg.flake_dir.value, &[]).map_err(StateError::InvalidInput)?;
-        self.validate_catalog(&catalog)
-            .map_err(StateError::InvalidInput)?;
-        self.persist(cfg)
-    }
-
-    fn persist(
-        self,
-        cfg: &AppConfig,
-    ) -> Result<(SaveOutcome, Option<TackSettings>), StateError> {
-        let mut updated = None;
-        let outcome = mutate_manifest(
-            cfg,
-            "Tack settings saved. Review the rebuild to apply.",
-            |doc| {
-                let mut settings =
-                    TackSettings::from_manifest(doc).map_err(StateError::InvalidInput)?;
-                let stale =
-                    || StateError::InvalidInput("Tack settings changed. Reload pins.".into());
-                if settings != self.expected
-                    || (!settings.enabled && !matches!(self.edit, TackEdit::Toggle))
-                {
-                    return Err(stale());
-                }
-                match self.edit {
-                    TackEdit::Toggle => settings.enabled = !settings.enabled,
-                    TackEdit::Track(name, current) => {
-                        if settings.pins.contains_key(&name) {
-                            return Err(stale());
-                        }
-                        settings.pins.insert(
-                            name,
-                            TackSelection {
-                                current,
-                                previous: None,
-                            },
-                        );
-                    }
-                    TackEdit::Remove(name) => {
-                        settings.pins.remove(&name).ok_or_else(stale)?;
-                    }
-                    TackEdit::Update(name, next) => {
-                        let pin = settings.pins.get_mut(&name).ok_or_else(stale)?;
-                        if pin.current.rev == next.rev {
-                            return Err(stale());
-                        }
-                        pin.previous = Some(std::mem::replace(&mut pin.current, next));
-                    }
-                    TackEdit::Rollback(name) => {
-                        let pin = settings.pins.get_mut(&name).ok_or_else(stale)?;
-                        pin.current = pin.previous.take().ok_or_else(stale)?;
-                    }
-                }
-                let json = serde_json::to_string(&settings)
-                    .map_err(|e| StateError::InvalidInput(e.to_string()))?;
-                doc.set(
-                    "tack",
-                    JsonValue::parse(&json).map_err(|e| StateError::InvalidInput(e.to_string()))?,
-                );
-                updated = Some(settings);
-                Ok(())
-            },
-        )?;
-        let saved = if outcome.dry_run { None } else { updated };
-        Ok((outcome, saved))
-    }
-}
-
-#[derive(serde::Deserialize)]
-pub(crate) struct TackCatalog {
-    pub snapshot: String,
-    pub pins: Vec<TackPin>,
-}
-
-pub(crate) fn read_tack<T: serde::de::DeserializeOwned>(
-    flake: &std::path::Path,
-    args: &[&str],
-) -> Result<T, String> {
-    let mut command = Command::new(env!("STRATA_TACK_READER"));
-    let directory = std::path::absolute(flake)
-        .map_err(|_| "Cannot resolve the flake directory.")?
-        .join(".tack");
-    command
-        .env_clear()
-        .current_dir("/")
-        .arg(directory)
-        .args(args);
-    if args.contains(&"--prepare") {
-        command.env(
-            "HOME",
-            env::var_os("HOME").ok_or("Missing home directory.")?,
-        );
-    }
-    let output = command
-        .output()
-        .map_err(|_| "Cannot start the pin reader.")?;
-    if !output.status.success() {
-        return Err(if args.contains(&"--prepare") {
-            "Could not verify this release. Check tags again before retrying."
-        } else if !args.is_empty() {
-            "Check failed. Check your connection or reload the pins."
-        } else {
-            "Cannot read pins. The flake needs a valid pin pair matching this catalog."
-        }
-        .into());
-    }
-    serde_json::from_slice(&output.stdout).map_err(|_| "Invalid pin reader response.".into())
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BuiltinPackage {
@@ -1370,7 +1219,8 @@ fn is_installed_system_config(cfg: &AppConfig) -> bool {
     }
     let canon =
         fs::canonicalize(&cfg.flake_dir.value).unwrap_or_else(|_| cfg.flake_dir.value.clone());
-    canon == PathBuf::from("/persist/etc/nixos") || canon == PathBuf::from("/etc/nixos")
+    canon == std::path::Path::new("/persist/etc/nixos")
+        || canon == std::path::Path::new("/etc/nixos")
 }
 
 pub fn flatpak_install_scope(cfg: &AppConfig, desired: &JsonValue) -> Result<FlatpakScope, String> {

@@ -366,6 +366,11 @@
           ui = uiFor pkgs;
         in
         {
+          validation = pkgs.mkShell {
+            packages = with pkgs; [ cargo rustc clippy git shellcheck jq python3 just deadnix ruff ];
+            inherit ((strataPackagesFor system).strata-priv-helper)
+              STRATA_CONTRACT_JSON STRATA_MANIFEST_EXAMPLE_JSON STRATA_MANIFEST_ORIGIN_JSON;
+          };
           default = pkgs.mkShell {
             inherit (ui) STRATA_TEST_FONTS STRATA_TEST_ICD;
             packages = ui.packages ++ (with pkgs; [
@@ -395,6 +400,8 @@
               libglvnd
               openssl
               shellcheck
+              deadnix
+              ruff
               jq
               mkpasswd
               hyperfine

@@ -5,9 +5,12 @@ let
   strataPkgs = import ../nix/packages.nix { inherit pkgs diskoPkg; };
   strataDesktopTested = strataPkgs.strata-desktop.overrideAttrs (prev: {
     doCheck = true;
-    nativeCheckInputs = (prev.nativeCheckInputs or [ ]) ++ [ pkgs.direnv ];
+    nativeCheckInputs = (prev.nativeCheckInputs or [ ]) ++ [ pkgs.direnv pkgs.clippy ];
     STRATA_TEST_FLATPAK = "${pkgs.flatpak}/bin/flatpak";
     STRATA_TEST_DIRENV = "${pkgs.direnv}/bin/direnv";
+    postCheck = (prev.postCheck or "") + ''
+      cargo clippy --offline --locked -p strata-desktop --all-targets -- -D warnings
+    '';
   });
   strataPrivHelperTested = strataPkgs.strata-priv-helper.overrideAttrs (_: {
     doCheck = true;

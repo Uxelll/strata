@@ -23,7 +23,7 @@ class Recovery(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         pins.LIVE = Path(self.tmp.name)
         pins.BACKUP = pins.LIVE / "previous.bak"
-        for name, text in zip(pins.FILES, self.base):
+        for name, text in zip(pins.FILES, self.base, strict=True):
             (pins.LIVE / name).write_text(text)
         self.addCleanup(self.restore_paths)
 
@@ -231,6 +231,103 @@ class Recovery(unittest.TestCase):
         self.assertEqual(pins.read(pins.LIVE), self.base)
         self.assertFalse(pins.BACKUP.exists())
 
+    def test_release_tag_parsing_variants_and_untagged_latest(self):
+        rev = pins.validated_pins(self.base)["btop"]["rev"]
+        self.assertEqual(pins.parse_release_tag("btop", "refs/tags/v1.4.8"), ("v", "v1.4.8", (1, 4, 8)))
+        self.assertEqual(pins.parse_release_tag("btop", "refs/tags/btop-1.4.8"), ("btop-", "btop-1.4.8", (1, 4, 8)))
+        self.assertEqual(pins.parse_release_tag("btop", "refs/tags/btop-v2.0.1"), ("btop-v", "btop-v2.0.1", (2, 0, 1)))
+        self.assertEqual(pins.parse_release_tag("btop", "refs/tags/release-3.1"), ("release-", "release-3.1", (3, 1)))
+        self.assertIsNone(pins.parse_release_tag("btop", "refs/tags/v1.4.8-rc1"))
+        self.assertIsNone(pins.parse_release_tag("btop", "refs/tags/other-1.4.8"))
+        with mock.patch.object(subprocess, "run") as git:
+            git.return_value.stdout = (
+                f"{'a' * 40}\trefs/tags/btop-1.5.0\n"
+                f"{'b' * 40}\trefs/tags/btop-1.5.0^{{}}\n"
+                f"{'c' * 40}\trefs/tags/btop-2.0.0-beta1\n"
+            )
+            info = pins.release_info("btop", rev)
+            self.assertEqual(info["state"], "untagged")
+            self.assertEqual(info["latest_tag"], "btop-1.5.0")
+            self.assertIn("latest btop-1.5.0", info["message"])
+            self.assertNotIn("rev", info)
+
+            git.return_value.stdout = (
+                f"{rev}\trefs/tags/release-1.0.0\n"
+                f"{'d' * 40}\trefs/tags/release-1.2.0\n"
+            )
+            update = pins.release_info("btop", rev)
+            self.assertEqual(update["state"], "update")
+            self.assertEqual(update["current_tag"], "release-1.0.0")
+            self.assertEqual(update["latest_tag"], "release-1.2.0")
+            self.assertEqual(update["rev"], "d" * 40)
+
+    def test_inspect_check_batch_isolation_and_guards(self):
+        directory = self.stage(self.base)
+        catalog = json.loads(self.cli("inspect", directory))
+        snapshot = catalog["snapshot"]
+        current = pins.validated_pins(self.base)
+        targets = {"fd": current["fd"]["rev"], "btop": current["btop"]["rev"]}
+
+        def fake_release(name, rev):
+            if name == "fd":
+                return {
+                    "state": "update",
+                    "current_tag": "v10.0.0",
+                    "latest_tag": "v10.1.0",
+                    "message": "v10.0.0 → v10.1.0",
+                    "rev": "e" * 40,
+                }
+            raise subprocess.TimeoutExpired("git", 30)
+
+        with mock.patch.object(pins, "release_info", side_effect=fake_release):
+            reply = json.loads(self.cli(
+                "inspect", directory, "--check-batch", snapshot,
+                "--targets", json.dumps(targets),
+            ))
+        self.assertEqual(reply["results"]["fd"]["state"], "update")
+        self.assertEqual(reply["results"]["fd"]["rev"], "e" * 40)
+        self.assertEqual(reply["results"]["btop"]["state"], "error")
+        self.assertIn("timed out", reply["results"]["btop"]["message"])
+        self.assertEqual(
+            pins.format_subprocess_error(
+                subprocess.CalledProcessError(128, ["git"], stderr="fatal: Could not resolve host: github.com\n")
+            ),
+            "fatal: Could not resolve host: github.com",
+        )
+
+        with self.assertRaisesRegex(ValueError, "Reload"):
+            self.cli("inspect", directory, "--check-batch", "stale", "--targets", json.dumps(targets))
+        with self.assertRaisesRegex(ValueError, "Invalid batch target"):
+            self.cli("inspect", directory, "--check-batch", snapshot, "--targets", json.dumps({"fd": "short"}))
+        with self.assertRaisesRegex(ValueError, "non-empty JSON object"):
+            self.cli("inspect", directory, "--check-batch", snapshot, "--targets", "{}")
+
+        def mutate_mid_check(_targets):
+            self.stage(self.candidate("f" * 40))
+            return {}
+
+        with mock.patch.object(pins, "check_batch", side_effect=mutate_mid_check):
+            with self.assertRaisesRegex(ValueError, "changed during check"):
+                self.cli(
+                    "inspect", directory, "--check-batch", snapshot,
+                    "--targets", json.dumps(targets),
+                )
+
+    def test_list_and_look_all_json(self):
+        listed = json.loads(self.cli("list", "--json"))
+        self.assertEqual([entry["name"] for entry in listed], sorted(pins.SOURCES))
+        self.assertTrue(all(len(entry["rev"]) == 40 for entry in listed))
+        text_list = self.cli("list")
+        self.assertIn("btop\t", text_list)
+        with mock.patch.object(
+            pins,
+            "release_info",
+            side_effect=lambda name, rev: {"state": "current", "message": "v1.0.0 (current)"},
+        ):
+            payload = json.loads(self.cli("look", "--all", "--json"))
+        self.assertEqual(sorted(payload.keys()), sorted(pins.SOURCES))
+        self.assertEqual(payload["btop"]["state"], "current")
+
     def test_rollback_stops_if_backup_changes_during_build(self):
         pins.BACKUP.write_text(json.dumps([self.candidate("a" * 40), self.base]))
         args = ["--rollback", "fd"]
@@ -284,7 +381,7 @@ class Recovery(unittest.TestCase):
         rev = pins.validated_pins(old)["fd"]["rev"]
         new = [text.replace(rev, "a" * 40) for text in old]
         pins.BACKUP.write_text(json.dumps([old, new]))
-        for name, text in zip(pins.FILES, [new[0], old[1]]):
+        for name, text in zip(pins.FILES, [new[0], old[1]], strict=True):
             (pins.LIVE / name).write_text(text)
         with self.assertRaises(ValueError):
             pins.validated_pins(pins.read(pins.LIVE))
@@ -327,9 +424,9 @@ class Recovery(unittest.TestCase):
         exchange = pins.exchange
         for name in pins.FILES:
             with self.subTest(name=name):
-                def interrupt(path, staged):
+                def interrupt(path, staged, target=name):
                     exchange(path, staged)
-                    if path.name == name:
+                    if path.name == target:
                         os._exit(42)
 
                 pid = os.fork()
@@ -383,6 +480,32 @@ class Recovery(unittest.TestCase):
             if path.read_text() == new[1]
         ]
         self.assertTrue(proposed, "competing proposed pins.lock.json was not preserved")
+
+    def test_exhaustive_crash_recovery_states(self):
+        old = self.base
+        new = self.candidate("e" * 40)
+        pins.BACKUP.write_text(json.dumps([old, new]))
+        for toml_idx in (0, 1):
+            for lock_idx in (0, 1):
+                state = [old[0] if toml_idx == 0 else new[0],
+                         old[1] if lock_idx == 0 else new[1]]
+                with self.subTest(state=(toml_idx, lock_idx)):
+                    for name, text in zip(pins.FILES, state, strict=True):
+                        (pins.LIVE / name).write_text(text)
+                    pins.recover()
+                    self.assertEqual(pins.read(pins.LIVE), old)
+                    pins.validated_pins(pins.read(pins.LIVE))
+        for corrupt_idx in (0, 1):
+            with self.subTest(corrupt=pins.FILES[corrupt_idx]):
+                for name, text in zip(pins.FILES, old, strict=True):
+                    (pins.LIVE / name).write_text(text)
+                (pins.LIVE / pins.FILES[corrupt_idx]).write_text("untracked manual edit")
+                with self.assertRaisesRegex(ValueError, "Local edits detected"):
+                    pins.recover()
+                self.assertEqual(
+                    (pins.LIVE / pins.FILES[corrupt_idx]).read_text(),
+                    "untracked manual edit",
+                )
 
 
 if __name__ == "__main__":

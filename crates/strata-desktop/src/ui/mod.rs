@@ -6,7 +6,6 @@
 //! `state`, `design_system`, `text_input`, and workspace `page_*` views.
 
 mod actions;
-mod appstream;
 mod assets;
 mod build_log;
 mod design_system;
@@ -38,7 +37,7 @@ use crate::state::{
 };
 use crate::theme::{current_theme_id, get_theme, tokens_for_theme, DesignTokens};
 
-use design_system::{icon, notice, BadgeTone};
+use design_system::icon;
 use gpui::{
     actions, div, prelude::*, px, size, AnyElement, App, Application, Bounds, Context, Entity,
     FocusHandle, Focusable, KeyBinding, Window, WindowBounds, WindowOptions,
@@ -450,6 +449,7 @@ impl StrataApp {
                 loading: false,
                 preflight: None,
                 job_active: false,
+                job_simulation: false,
                 job_started: None,
                 job_elapsed_secs: None,
                 job_ok: None,
@@ -608,11 +608,11 @@ impl StrataApp {
         cx.notify();
     }
 
-    pub fn cached_doc(&self) -> crate::json::JsonValue {
+    pub fn cached_doc(&self) -> std::borrow::Cow<'_, crate::json::JsonValue> {
         self.cached_shell
             .as_ref()
-            .map(|s| s.doc.clone())
-            .unwrap_or_else(|| load_or_default_manifest(&self.cfg))
+            .map(|s| std::borrow::Cow::Borrowed(&s.doc))
+            .unwrap_or_else(|| std::borrow::Cow::Owned(load_or_default_manifest(&self.cfg)))
     }
 
     pub fn switch_to_page(&mut self, page_id: &str, cx: &mut Context<Self>) {
@@ -803,10 +803,14 @@ impl StrataApp {
 
 impl StrataApp {
     fn close_overlays(&mut self, cx: &mut Context<Self>) {
-        self.menu_open = false;
-        self.sidebar_open = false;
         if self.active_modal.is_some() {
             self.close_active_modal(cx);
+            return;
+        }
+        if self.menu_open || self.sidebar_open {
+            self.menu_open = false;
+            self.sidebar_open = false;
+            cx.notify();
             return;
         }
         if self.console_visible {
@@ -833,75 +837,6 @@ impl StrataApp {
             self.completion_summary = None;
         }
         cx.notify();
-    }
-
-    fn render_installer_root(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let t = self.tokens;
-        let compact = window.viewport_size().width < px(920.0);
-        let header = self.render_headerbar(compact, cx);
-        let page_body = self.render_active_page(window, cx);
-        let error_banner = self.status_banner.as_ref().filter(|(ok, _)| !*ok).map(|(_, msg)| {
-            notice(
-                BadgeTone::Err,
-                "Something didn't work",
-                msg.clone(),
-                Some(
-                    div()
-                        .id("dismiss-error")
-                        .flex()
-                        .flex_shrink_0()
-                        .items_center()
-                        .justify_center()
-                        .size(px(26.0))
-                        .rounded(px(999.0))
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(t.hover))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.status_banner = None;
-                            cx.notify();
-                        }))
-                        .child(icon("x", 14.0, t.fg_muted))
-                        .into_any_element(),
-                ),
-                &t,
-            )
-        });
-        let scroll_id = format!("installer-step-{}", self.installer.current_step);
-        let page_content = div()
-            .w_full()
-            .max_w(px(728.0))
-            .mx_auto()
-            .px(px(if compact { 20.0 } else { 32.0 }))
-            .py(px(if compact { 18.0 } else { 26.0 }))
-            .flex()
-            .flex_col()
-            .gap(px(18.0))
-            .when_some(error_banner, |d, banner| d.child(banner))
-            .child(page_body);
-        div()
-            .flex_1()
-            .min_w(px(0.0))
-            .min_h_0()
-            .h_full()
-            .flex()
-            .flex_col()
-            .bg(t.window_bg)
-            .child(header)
-            .child(
-                div()
-                    .id(gpui::SharedString::from(scroll_id))
-                    .flex_1()
-                    .min_h_0()
-                    .min_w_0()
-                    .w_full()
-                    .overflow_y_scroll()
-                    .child(page_content),
-            )
-            .into_any_element()
     }
 }
 
@@ -940,42 +875,53 @@ impl Render for StrataApp {
             .overflow_hidden();
 
         if self.installer_mode {
-            root = root.child(self.render_installer_root(window, cx));
+            root = root.child(self.render_page_installer(window, cx));
         } else {
-            let topbar = self.render_workspace_topbar(cx);
-            let body = self.render_workspace_overview(window, cx);
-            let main_column = div()
+            let compact = window.viewport_size().width < px(1000.0);
+            let topbar = self.render_workspace_topbar(compact, cx);
+            let page = self.render_workspace_page(window, cx);
+            let content = div()
                 .flex_1()
-                .min_w(px(0.0))
                 .min_h_0()
-                .h_full()
                 .flex()
-                .flex_col()
-                .bg(t.window_bg)
-                .child(topbar)
-                .child(
-                    div()
-                        .id("workspace-scroll")
-                        .flex_1()
-                        .min_h_0()
-                        .min_w_0()
-                        .w_full()
-                        .flex()
-                        .justify_center()
-                        .overflow_y_scroll()
-                        .child(body),
-                );
-            root = root.child(main_column);
+                .when(!compact, |d| d.child(self.render_navigation(cx)))
+                .child(page);
+            root = root.child(
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .bg(t.window_bg)
+                    .child(topbar)
+                    .child(content),
+            );
 
+            if compact && self.sidebar_open {
+                root = root.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .child(
+                            div()
+                                .id("dismiss-navigation")
+                                .absolute()
+                                .inset_0()
+                                .bg(gpui::black().opacity(0.35))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.sidebar_open = false;
+                                    cx.notify();
+                                })),
+                        )
+                        .child(self.render_navigation(cx)),
+                );
+            }
             if self.tasks_open {
                 root = root.child(self.render_task_catalog_overlay(cx));
             } else if self.cart_open {
                 root = root.child(self.render_cart_overlay(cx));
-            } else if self.active_page != "overview" && self.active_page != "installer" {
-                root = root.child(self.render_active_tool_layer(window, cx));
             }
 
-            if self.menu_open && !self.tasks_open && !self.cart_open && self.active_page == "overview" {
+            if self.menu_open && !self.tasks_open && !self.cart_open {
                 let menu = self.render_menu(cx);
                 root = root.child(
                     div()
@@ -1009,18 +955,21 @@ impl Render for StrataApp {
                     .flex()
                     .items_end()
                     .justify_center()
+                    .px(px(16.0))
                     .pb(px(22.0))
                     .child(
                         div()
                             .id("strata-toast")
                             .max_w(px(520.0))
+                            .min_w_0()
+                            .overflow_hidden()
                             .flex()
                             .flex_row()
-                            .items_center()
+                            .items_start()
                             .gap(px(9.0))
                             .px(px(15.0))
                             .py(px(10.0))
-                            .rounded(px(999.0))
+                            .rounded(px(14.0))
                             .bg(popover)
                             .border_1()
                             .border_color(border)
@@ -1030,10 +979,18 @@ impl Render for StrataApp {
                                 this.toast = None;
                                 cx.notify();
                             }))
-                            .child(icon("check-circle", 16.0, success))
                             .child(
                                 div()
+                                    .flex_shrink_0()
+                                    .mt(px(1.0))
+                                    .child(icon("check-circle", 16.0, success)),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
                                     .text_size(px(12.5))
+                                    .line_height(px(17.0))
                                     .font_weight(gpui::FontWeight::MEDIUM)
                                     .text_color(t.fg)
                                     .child(msg),

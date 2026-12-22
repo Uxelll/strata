@@ -9,6 +9,7 @@ use crate::schema::{is_valid_user_persist_path, validate_manifest};
 use crate::state::{
     check_builtin_ledger_conflict, load_manifest, mutate_manifest, PersistKind, PersistScope,
 };
+use std::collections::HashSet;
 use std::env;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -1088,24 +1089,17 @@ fn evaluate_expanded_subsystem_checks(
     }
 }
 
-pub fn scan_unpersisted_home(doc: Option<&JsonValue>) -> Vec<String> {
-    let (mut dirs, mut files) = scan_unpersisted_home_typed(doc);
-    dirs.append(&mut files);
-    dirs.sort();
-    dirs
-}
-
-fn load_system_persisted_home_roots(ledger_path: &Path) -> Vec<String> {
+fn load_system_persisted_home_roots(ledger_path: &Path) -> HashSet<String> {
     if let Ok(raw) = fs::read_to_string(ledger_path) {
         if let Ok(ledger) = JsonValue::parse(&raw) {
-            let mut roots = Vec::new();
+            let mut roots = HashSet::new();
             for key in ["userDirectories", "userFiles"] {
                 if let Some(arr) = ledger.get(key).and_then(|v| v.as_array()) {
                     for item in arr {
                         if let Some(s) = item.as_str() {
                             if let Some(first) = s.split('/').next() {
-                                if !first.is_empty() && !roots.iter().any(|r| r == first) {
-                                    roots.push(first.to_string());
+                                if !first.is_empty() {
+                                    roots.insert(first.to_string());
                                 }
                             }
                         }
@@ -1119,7 +1113,7 @@ fn load_system_persisted_home_roots(ledger_path: &Path) -> Vec<String> {
     }
     FALLBACK_PERSISTED_HOME_ROOTS
         .iter()
-        .map(|s| s.to_string())
+        .map(|s| (*s).to_string())
         .collect()
 }
 
@@ -1143,8 +1137,8 @@ pub fn scan_unpersisted_home_in_dir(
                 for item in arr {
                     if let Some(s) = item.as_str() {
                         if let Some(first) = s.split('/').next() {
-                            if !persisted_roots.iter().any(|r| r == first) {
-                                persisted_roots.push(first.to_string());
+                            if !first.is_empty() {
+                                persisted_roots.insert(first.to_string());
                             }
                         }
                     }
@@ -1163,7 +1157,7 @@ pub fn scan_unpersisted_home_in_dir(
             if TRANSIENT_HOME_DOTFILES.contains(&name.as_str()) {
                 continue;
             }
-            if persisted_roots.iter().any(|r| r == &name) {
+            if persisted_roots.contains(&name) {
                 continue;
             }
             let Ok(ft) = entry.file_type() else {

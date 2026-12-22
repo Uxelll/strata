@@ -48,6 +48,7 @@ fn read_diskseq(dev_path: &Path, kname: &str) -> Result<u64, String> {
                 e
             )
         })?;
+    #[allow(unsafe_code)]
     unsafe {
         let ctl = rustix::ioctl::Getter::<0x8008_1280u32, u64>::new();
         rustix::ioctl::ioctl(&file, ctl).map_err(|e| {
@@ -197,16 +198,14 @@ impl DiskIdentity {
         if (major, minor) != (expected_major, expected_minor) {
             return Err("diskIdentity major/minor do not match rdev".into());
         }
+        let size_bytes = u64_field("sizeBytes")?;
+        if size_bytes == 0 {
+            return Err("diskIdentity.sizeBytes must be greater than zero".into());
+        }
         Ok(Self {
-            path,
-            rdev,
-            major,
-            minor,
-            diskseq: u64_field("diskseq")?,
-            serial: opt_field("serial")?,
-            wwid: opt_field("wwid")?,
-            model: opt_field("model")?,
-            size_bytes: u64_field("sizeBytes")?,
+            path, rdev, major, minor, diskseq: u64_field("diskseq")?,
+            serial: opt_field("serial")?, wwid: opt_field("wwid")?,
+            model: opt_field("model")?, size_bytes,
         })
     }
 
@@ -726,5 +725,103 @@ mod tests {
         let mut unknown = encoded;
         unknown.set("extra", JsonValue::Bool(true));
         assert!(DiskIdentity::from_json(&unknown).is_err());
+    }
+
+    #[test]
+    fn property_disk_identity_mutation_matrix_and_eligibility() {
+        let mut seed: u64 = 0x57a7_a051_2026_u64;
+        let mut next_u64 = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+
+        for i in 0..256u64 {
+            let major = ((next_u64() % 250) + 1) as u32;
+            let minor = (next_u64() % 240) as u32;
+            let rdev = ((u64::from(major) & 0xfff) << 8) | (u64::from(minor) & 0xff);
+            let diskseq = (next_u64() % 100_000) + 1;
+            let size_bytes = ((next_u64() % 2048) + 1) * 1024 * 1024 * 1024;
+            let id = DiskIdentity {
+                path: format!("/dev/vd{}", (b'a' + (i % 26) as u8) as char),
+                rdev,
+                major,
+                minor,
+                diskseq,
+                serial: Some(format!("SER-{i:04x}")),
+                wwid: (i % 2 == 0).then(|| format!("wwn-{i:08x}")),
+                model: Some(format!("DiskModel-{}", i % 11)),
+                size_bytes,
+            };
+
+            let encoded = id.to_json();
+            assert_eq!(DiskIdentity::from_json(&encoded).unwrap(), id);
+            assert_eq!(id.mismatch_description(&id), None);
+
+            let mut diff_seq = id.clone();
+            diff_seq.diskseq = id.diskseq + 1;
+            assert!(id.mismatch_description(&diff_seq).is_some());
+
+            let mut diff_serial = id.clone();
+            diff_serial.serial = Some(format!("OTHER-{i:04x}"));
+            assert!(id.mismatch_description(&diff_serial).is_some());
+
+            let mut diff_size = id.clone();
+            diff_size.size_bytes = id.size_bytes + 4096;
+            assert!(id.mismatch_description(&diff_size).is_some());
+
+            let mut diff_rdev = id.clone();
+            diff_rdev.minor = (id.minor + 1) % 240;
+            diff_rdev.rdev =
+                ((u64::from(diff_rdev.major) & 0xfff) << 8) | (u64::from(diff_rdev.minor) & 0xff);
+            assert!(id.mismatch_description(&diff_rdev).is_some());
+
+            let mut bad_zero_size = encoded.clone();
+            bad_zero_size.set("sizeBytes", JsonValue::Number(0.0));
+            assert!(DiskIdentity::from_json(&bad_zero_size).is_err());
+        }
+
+        for is_live_media in [false, true] {
+            for read_only in [false, true] {
+                for size_bytes in [0u64, 1, 16 * 1024 * 1024 * 1024] {
+                    let candidate = DiskCandidate {
+                        identity: None,
+                        path: "/dev/vda".into(),
+                        name: "vda".into(),
+                        model: "Test".into(),
+                        size_bytes,
+                        size_gib: "16.0 GiB".into(),
+                        transport: "VirtIO".into(),
+                        removable: false,
+                        read_only,
+                        partitions: Vec::new(),
+                        is_live_media,
+                    };
+                    let expected = !is_live_media && !read_only && size_bytes > 0;
+                    assert_eq!(candidate.eligible(), expected);
+                }
+            }
+        }
+
+        for bad_path in [
+            "",
+            "/tmp/disk",
+            "/dev/",
+            "/dev/../sda",
+            "/dev//sda",
+            "/dev/loop0",
+            "/dev/ram0",
+            "/dev/zram0",
+            "/dev/dm-0",
+            "/dev/sda;rm",
+            "/dev/nvme0n1p1",
+            "/dev/vda1",
+        ] {
+            assert!(!is_whole_disk_path(bad_path), "unexpectedly accepted {bad_path}");
+        }
+        for good_path in ["/dev/vda", "/dev/sda", "/dev/nvme0n1", "/dev/mmcblk0"] {
+            assert!(is_whole_disk_path(good_path), "unexpectedly rejected {good_path}");
+        }
     }
 }

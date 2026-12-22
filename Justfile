@@ -55,7 +55,11 @@ test-e2e: test-integration test-ui
 iso-lite:
     nix --extra-experimental-features 'nix-command flakes' build --cores "$(nproc)" --max-jobs 2 .#origin-iso-lite
 
-# All 11 host-platform Nix checks
+# Install versioned repository git hooks (.githooks/pre-commit and pre-push)
+hooks:
+    git config core.hooksPath .githooks
+
+# All 12 host-platform Nix checks
 check:
     scripts/verify.sh check
 

@@ -51,6 +51,17 @@ impl StrataApp {
                     cx,
                 );
             }
+            ConfirmAction::AllowDirenv(plan) => {
+                let dry_run = cfg.dry_run.value;
+                self.run_bg(
+                    move || plan.apply(dry_run),
+                    move |this, result, cx| {
+                        this.trigger_async_devenv_scan(cx);
+                        this.set_status(result.is_ok(), result.unwrap_or_else(|e| e), cx);
+                    },
+                    cx,
+                );
+            }
             ConfirmAction::Flatpak(id, user, expected) => {
                 self.run_with_progress(
                     "Installing from Flathub",
@@ -174,27 +185,10 @@ impl StrataApp {
                     cx,
                 );
             }
-            ConfirmAction::RebootSystem => {
-                if self.cfg.dry_run.value {
-                    self.set_status(
-                        true,
-                        "[Simulation Mode] Would execute `systemctl reboot`.",
-                        cx,
-                    );
-                } else {
-                    match std::process::Command::new("systemctl")
-                        .arg("reboot")
-                        .spawn()
-                    {
-                        Ok(_) => self.set_status(true, "Initiating system reboot...", cx),
-                        Err(e) => self.set_status(
-                            false,
-                            format!("Failed to initiate reboot via `systemctl reboot`: {}", e),
-                            cx,
-                        ),
-                    }
-                }
-            }
+            ConfirmAction::RebootSystem => match crate::lifecycle::initiate_reboot(self.cfg.dry_run.value) {
+                Ok(msg) => self.set_status(true, msg, cx),
+                Err(msg) => self.set_status(false, msg, cx),
+            },
         }
     }
 

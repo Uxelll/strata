@@ -437,10 +437,13 @@ impl TextInput {
             }
             let lh = self.multi_line_height.max(px(1.0));
             let row_ix = ((position.y - bounds.top()) / lh).floor().max(0.0) as usize;
-            let row = self
+            let Some(row) = self
                 .multi_rows
                 .get(row_ix)
-                .unwrap_or_else(|| self.multi_rows.last().unwrap());
+                .or_else(|| self.multi_rows.last())
+            else {
+                return self.content.len();
+            };
             let rel_byte = row
                 .shaped
                 .closest_index_for_x((position.x - bounds.left()).max(px(0.0)));
@@ -989,7 +992,7 @@ impl Element for SingleLineTextElement {
                             (bounds.bottom() - bounds.top() - px(2.0)).max(px(12.0)),
                         ),
                     ),
-                    tokens.primary,
+                    tokens.accent,
                 )),
             )
         } else {
@@ -1005,7 +1008,7 @@ impl Element for SingleLineTextElement {
                             point(sel_left, bounds.top()),
                             point(sel_right, bounds.bottom()),
                         ),
-                        tokens.primary_soft,
+                        tokens.accent_soft,
                     )
                 }),
                 None,
@@ -1151,7 +1154,7 @@ impl Element for MultiLineTextElement {
                     point(bounds.left(), bounds.top() + px(1.0)),
                     size(px(1.5), (lh - px(2.0)).max(px(12.0))),
                 ),
-                tokens.primary,
+                tokens.accent,
             ));
         } else {
             let ranges = line_byte_ranges(&input.content);
@@ -1191,7 +1194,7 @@ impl Element for MultiLineTextElement {
                                 point(bounds.left() + sx, top),
                                 point(bounds.left() + ex, top + lh),
                             ),
-                            tokens.primary_soft,
+                            tokens.accent_soft,
                         ));
                     }
                 } else if !has_sel
@@ -1205,7 +1208,7 @@ impl Element for MultiLineTextElement {
                             point(bounds.left() + cx_pos, top + px(1.0)),
                             size(px(1.5), (lh - px(2.0)).max(px(12.0))),
                         ),
-                        tokens.primary,
+                        tokens.accent,
                     ));
                 }
 
