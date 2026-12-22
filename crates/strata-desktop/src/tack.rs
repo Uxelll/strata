@@ -24,6 +24,17 @@ pub enum TackEdit {
     Rollback(String),
 }
 
+impl TackEdit {
+    pub fn target_pin(&self) -> Option<&str> {
+        match self {
+            Self::Track(n, _) | Self::Remove(n) | Self::Update(n, _) | Self::Rollback(n) => {
+                Some(n.as_str())
+            }
+            Self::Toggle => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct TackPlan {
     pub(crate) expected: TackSettings,

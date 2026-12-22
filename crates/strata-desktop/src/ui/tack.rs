@@ -38,11 +38,8 @@ impl StrataApp {
     pub(super) fn load_tack(&mut self, cx: &mut Context<Self>) {
         let generation = self.packages.tack.generation.wrapping_add(1);
         let filter = self.packages.tack.filter;
-        self.packages.tack = Browser {
-            generation,
-            filter,
-            ..Default::default()
-        };
+        let known_tags = std::mem::take(&mut self.packages.tack.known_tags);
+        self.packages.tack = Browser { generation, filter, known_tags, ..Default::default() };
         let cfg = self.cfg.clone();
         cx.notify();
         self.run_bg(
@@ -71,6 +68,7 @@ impl StrataApp {
         }
         self.packages.tack.saving = true;
         let generation = self.packages.tack.generation;
+        let mutated_pin = plan.edit.target_pin().map(str::to_string);
         let cfg = self.cfg.clone();
         cx.notify();
         self.run_bg(
@@ -80,6 +78,9 @@ impl StrataApp {
                 match result {
                     Ok((out, updated)) => {
                         if !out.dry_run {
+                            if let Some(name) = &mutated_pin {
+                                this.packages.tack.results.remove(name);
+                            }
                             this.mark_all_dirty();
                             this.refresh_shell_snapshot(cx);
                             if review && this.active_page == "packages" && this.packages.tab == 2 {
