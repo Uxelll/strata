@@ -206,12 +206,12 @@ impl StrataApp {
             let selected = p.active;
             let fg_muted = t.fg_muted;
             let mut card = div()
-                .flex_1()
-                .min_w(px(280.0))
+                .w(px(282.0))
+                .flex_none()
                 .flex()
                 .flex_col()
                 .gap(px(6.0))
-                .min_h(px(176.0))
+                .h(px(176.0))
                 .p(px(13.0))
                 .rounded(px(12.0))
                 .bg(if selected { t.accent_softer } else { t.card_bg })
@@ -243,6 +243,7 @@ impl StrataApp {
                         .child(
                             div()
                                 .flex_1()
+                                .min_w(px(0.0))
                                 .text_size(px(13.5))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(t.fg)
@@ -263,16 +264,34 @@ impl StrataApp {
                 )
                 .child(
                     div()
-                        .text_size(px(11.0))
-                        .text_color(fg_muted)
-                        .child(format!(
-                            "{} · power: {} · audio: {} · persistence: {}",
-                            p.scheduler,
-                            p.power_policy,
-                            p.default_audio,
-                            p.recommended_persistence
-                        )),
-                );
+                        .w_full()
+                        .min_w(px(0.0))
+                        .flex()
+                        .flex_col()
+                        .gap(px(1.0))
+                        .child(
+                            div()
+                                .w_full()
+                                .min_w(px(0.0))
+                                .text_size(px(11.0))
+                                .line_height(px(15.0))
+                                .text_color(fg_muted)
+                                .child(format!("{} · Power {}", p.scheduler, p.power_policy)),
+                        )
+                        .child(
+                            div()
+                                .w_full()
+                                .min_w(px(0.0))
+                                .text_size(px(11.0))
+                                .line_height(px(15.0))
+                                .text_color(fg_muted)
+                                .child(format!(
+                                    "{} audio · {} persistence",
+                                    p.default_audio, p.recommended_persistence
+                                )),
+                        ),
+                )
+                .child(div().flex_1());
             if !p.active {
                 card = card.child(
                     div().w_full().flex().justify_end().child(
@@ -454,7 +473,11 @@ impl StrataApp {
                                     .text_size(px(13.5))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(t.fg)
-                                    .child(f.name),
+                                    .child(if f.name == "projectTools" {
+                                        "Developer tools"
+                                    } else {
+                                        f.name
+                                    }),
                             )
                             .child(tags),
                     )
@@ -528,6 +551,8 @@ impl StrataApp {
                     Some(
                         div()
                             .w(px(240.0))
+                            .flex()
+                            .flex_col()
                             .child(self.profiles.feature_search.clone())
                             .into_any_element(),
                     ),

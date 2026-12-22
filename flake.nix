@@ -31,7 +31,7 @@
       defaultSystem = "x86_64-linux";
       uiFor = pkgs: {
         packages = with pkgs; [
-          bubblewrap xvfb-run xdotool tesseract imagemagick mesa dejavu_fonts python3
+          bubblewrap xvfb-run xdotool xclip tesseract imagemagick mesa dejavu_fonts python3
         ];
         STRATA_TEST_FONTS = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; };
         STRATA_TEST_ICD = "${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.${pkgs.stdenv.hostPlatform.parsed.cpu.name}.json";
@@ -418,6 +418,7 @@
             STRATA_THEMES_JSON = "${pkgs.writeText "strata-themes.json" strataLib.assets.themesJson}";
             STRATA_APPSTREAM = import ./nix/appstream.nix { inherit pkgs; };
             STRATA_CURL = "${pkgs.curl}/bin/curl";
+            STRATA_TACK_READER = (strataPackagesFor system).strata-desktop.STRATA_TACK_READER;
             STRATA_MANIFEST_EXAMPLE_JSON = "${./manifest.example.json}";
             STRATA_MANIFEST_ORIGIN_JSON = "${./manifest.origin.json}";
           };

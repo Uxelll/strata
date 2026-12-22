@@ -101,6 +101,8 @@ let
 in
 {
   config = {
+    nixpkgs.overlays = lib.optional (cfg.tack.enabled && cfg.tack.pins != { })
+      ((import ../nix/tack-pins.nix { inherit lib; }).selectedOverlay cfg.tack.pins);
     assertions = [
       {
         assertion = cfg.schemaVersion == contract.schemaVersion;
@@ -223,7 +225,7 @@ in
 
       kernelModules = lib.optional cfg.features.gaming "ntsync";
 
-      kernel.sysctl = lib.mkIf cfg.features.gaming {
+      kernel.sysctl = lib.mkIf (cfg.features.gaming || cfg.performance.tuning) {
         "vm.max_map_count" = 2147483642;
       };
 

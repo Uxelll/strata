@@ -7,7 +7,7 @@ use super::design_system::{
 use super::software::{FEATURED, PICKS};
 use super::state::{ConfirmAction, PathTarget};
 use super::StrataApp;
-use crate::devenv::{default_projects_dir, scan_projects_dir, ProjectPlan};
+use crate::devenv::{scan_workspace, ProjectPlan, Setup};
 use crate::lifecycle::check_flake_inputs;
 use crate::packages::{
     compute_package_sync_for_config, is_valid_flatpak_id, PackageSyncReport, PackageSyncState,
@@ -114,7 +114,7 @@ impl StrataApp {
                 segment("pkg-tab-sources", "Sources", self.packages.tab == 2, &t).on_click(
                     cx.listener(|this, _, _, cx| {
                         this.packages.tab = 2;
-                        cx.notify();
+                        this.load_tack(cx);
                     }),
                 ),
             )
@@ -122,9 +122,7 @@ impl StrataApp {
                 segment("pkg-tab-devenv", "Dev Envs", self.packages.tab == 3, &t).on_click(
                     cx.listener(|this, _, _, cx| {
                         this.packages.tab = 3;
-                        if this.packages.devenv_projects.is_none()
-                            && !this.packages.devenv_loading
-                        {
+                        if !this.packages.devenv_loading {
                             this.trigger_async_devenv_scan(cx);
                         } else {
                             cx.notify();
@@ -201,7 +199,24 @@ impl StrataApp {
             .justify_between()
             .gap(px(10.0))
             .child(tab_bar)
-            .child(toolbar);
+            .when(self.packages.tab != 3, |d| d.child(toolbar))
+            .when(self.packages.tab == 3, |d| {
+                d.child(
+                    div()
+                        .w(px(250.))
+                        .flex()
+                        .flex_col()
+                        .child(self.packages.devenv_filter.clone()),
+                )
+                    .child(btn_click(
+                        "devenv-refresh",
+                        "Rescan",
+                        BtnVariant::Flat,
+                        self.packages.devenv_loading,
+                        &t,
+                        cx.listener(|this, _, _, cx| this.trigger_async_devenv_scan(cx)),
+                    ))
+            });
 
         let body = if self.packages.tab == 0 {
             self.render_packages_installed(all_pkgs, doc, sync, overlap_set, cx)
@@ -210,7 +225,7 @@ impl StrataApp {
         } else if self.packages.tab == 2 {
             self.render_packages_sources(doc, cx)
         } else {
-            self.render_packages_devenv(cx)
+            self.render_packages_devenv(&doc, cx)
         };
 
         div()
@@ -747,6 +762,8 @@ impl StrataApp {
                 div()
                     .flex_1()
                     .min_w(px(220.0))
+                    .flex()
+                    .flex_col()
                     .child(self.packages.nix_search_input.clone()),
             )
             .child(btn_click(
@@ -763,9 +780,18 @@ impl StrataApp {
                     this.trigger_async_package_search(cx);
                 }),
             ))
-            .child(
-                btn("pkg-nix-clr", "Clear", BtnVariant::Flat, false, &t).on_click(cx.listener(
-                    |this, _, _, cx| {
+            .child(if self
+                .packages
+                .nix_search_input
+                .read(cx)
+                .text()
+                .trim()
+                .is_empty()
+            {
+                btn("pkg-nix-clr", "Clear", BtnVariant::Flat, true, &t).into_any_element()
+            } else {
+                btn("pkg-nix-clr", "Clear", BtnVariant::Flat, false, &t)
+                    .on_click(cx.listener(|this, _, _, cx| {
                         this.packages
                             .nix_search_input
                             .update(cx, |i, cx| i.clear(cx));
@@ -775,9 +801,9 @@ impl StrataApp {
                         this.packages.last_search_hits.clear();
                         this.packages.last_search_error = None;
                         cx.notify();
-                    },
-                )),
-            );
+                    }))
+                    .into_any_element()
+            });
 
         let mut body = div()
             .w_full()
@@ -1111,7 +1137,14 @@ impl StrataApp {
             &t,
             vec![if flatpak_on {
                 row(&t)
-                    .child(div().flex_1().min_w(px(220.0)).child(fp_input.clone()))
+                    .child(
+                div()
+                    .flex_1()
+                    .min_w(px(220.0))
+                    .flex()
+                    .flex_col()
+                    .child(fp_input.clone()),
+            )
                     .child(btn_click(
                         "src-flatpak-install",
                         "Install",
@@ -1240,7 +1273,7 @@ impl StrataApp {
             );
         }
 
-        sections.into_any_element()
+        sections.child(self.tack_browser(cx)).into_any_element()
     }
 
     pub(super) fn trigger_async_devenv_scan(&mut self, cx: &mut Context<Self>) {
@@ -1249,39 +1282,69 @@ impl StrataApp {
         self.packages.devenv_loading = true;
         cx.notify();
         self.run_bg(
-            move || {
-                default_projects_dir()
-                    .map(|d| scan_projects_dir(&d))
-                    .unwrap_or_default()
-            },
-            move |this, projects, cx| {
+            scan_workspace,
+            move |this, scan, cx| {
                 if this.packages.devenv_scan_seq != seq {
                     return;
                 }
                 this.packages.devenv_loading = false;
-                this.packages.devenv_projects = Some(projects);
+                this.packages.devenv_scan = scan;
                 cx.notify();
             },
             cx,
         );
     }
 
-    fn render_packages_devenv(&self, cx: &mut Context<Self>) -> AnyElement {
-        let t = self.tokens;
-        let projects = self.packages.devenv_projects.as_deref().unwrap_or(&[]);
-        let loading = self.packages.devenv_loading;
+    fn enable_project_tools(&mut self, cx: &mut Context<Self>) {
+        if self.packages.saving_project_tools || self.worker_busy {
+            return;
+        }
+        self.packages.saving_project_tools = true;
+        cx.notify();
+        let cfg = self.cfg.clone();
+        self.run_bg(
+            move || crate::state::set_feature(&cfg, "projectTools", true),
+            |this, result, cx| {
+                this.packages.saving_project_tools = false;
+                let saved = result.as_ref().is_ok_and(|out| !out.dry_run);
+                this.finish_save(None, result, cx);
+                if saved && this.active_page == "packages" && this.packages.tab == 3 {
+                    this.switch_to_page("lifecycle", cx);
+                    this.set_status(
+                        true,
+                        "Developer tools saved. Review the rebuild to install them.",
+                        cx,
+                    );
+                }
+            },
+            cx,
+        );
+    }
 
-        let refresh_btn = btn_click(
-            "devenv-refresh",
-            "Rescan",
-            BtnVariant::Flat,
-            loading,
-            &t,
-            cx.listener(|this, _, _, cx| {
-                this.trigger_async_devenv_scan(cx);
-            }),
-        )
-        .into_any_element();
+    fn render_packages_devenv(
+        &self,
+        doc: &crate::json::JsonValue,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let t = self.tokens;
+        let scan = &self.packages.devenv_scan;
+        let projects = &scan.projects;
+        let query = self
+            .packages
+            .devenv_filter
+            .read(cx)
+            .text()
+            .trim()
+            .to_lowercase();
+        let loading = self.packages.devenv_loading;
+        let enabled = doc
+            .get_path(&["features", "projectTools"])
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let desktop = doc
+            .get_path(&["desktop", "enable"])
+            .and_then(|v| v.as_bool())
+            .unwrap_or_else(|| doc.get("profile").and_then(|v| v.as_str()) != Some("server"));
 
         let content = if projects.is_empty() && loading {
             rows_card(
@@ -1307,24 +1370,53 @@ impl StrataApp {
             )
         } else {
             let mut rows_out = Vec::with_capacity(projects.len());
-            for (idx, proj) in projects.iter().enumerate() {
+            for (idx, (proj, setup)) in projects.iter().enumerate() {
                 let labels = proj.detected.labels();
-                let subtitle = if labels.is_empty() {
+                if !query.is_empty()
+                    && !proj.name.to_lowercase().contains(&query)
+                    && !labels
+                        .iter()
+                        .any(|label| label.to_lowercase().contains(&query))
+                {
+                    continue;
+                }
+                let mut subtitle = if labels.is_empty() {
                     "No language markers detected".to_string()
                 } else {
                     format!("Detected: {}", labels.join(", "))
                 };
                 let proj_path = proj.path.clone();
                 let proj_stack = proj.detected;
-
-                let action = if proj.has_devenv && proj.has_envrc {
-                    status_badge("FILES PRESENT", BadgeTone::Ok, &t).into_any_element()
-                } else {
+                let button = match setup {
+                    Setup::New => Some("Review setup"),
+                    Setup::KeepEnvrc => {
+                        subtitle.push_str(" · Keep existing .envrc");
+                        Some("Review devenv.nix")
+                    }
+                    Setup::Recover => Some("Review recovery"),
+                    Setup::Existing => {
+                        subtitle.push_str(" · devenv.nix and .envrc present");
+                        None
+                    }
+                    Setup::Manual => {
+                        subtitle.push_str(
+                            " · Existing devenv.nix · Review manually before using devenv shell",
+                        );
+                        None
+                    }
+                    Setup::Blocked => {
+                        subtitle
+                            .push_str(" · Check permissions or links for devenv.nix and .envrc");
+                        None
+                    }
+                };
+                let action = if let Some(label) = button {
+                    let scan_seq = self.packages.devenv_scan_seq;
                     btn_click(
                         format!("devenv-create-{idx}"),
-                        if proj.has_devenv { "Review recovery" } else { "Create devenv.nix" },
+                        label,
                         BtnVariant::Suggested,
-                        false,
+                        loading,
                         &t,
                         cx.listener(move |this, _, _, cx| {
                             let path = proj_path.clone();
@@ -1337,24 +1429,44 @@ impl StrataApp {
                                     }
                                     ProjectPlan::inspect(&path, proj_stack)
                                 },
-                                move |this, res, cx| match res {
-                                    Ok(plan) => this.open_confirm(
-                                        "Review project files",
-                                        "Only this project changes. Review .envrc before running direnv allow.",
-                                        Some(plan.preview()),
-                                        if this.cfg.dry_run.value {
-                                            "Simulate"
-                                        } else {
-                                            "Create files"
-                                        },
-                                        false,
-                                        ConfirmAction::Project(plan),
-                                        cx,
-                                    ),
-                                    Err(e) => this.set_status(false, e, cx),
+                                move |this, res, cx| {
+                                    if this.packages.devenv_scan_seq != scan_seq
+                                        || this.packages.tab != 3
+                                        || this.active_page != "packages"
+                                        || this.active_modal.is_some()
+                                    {
+                                        return;
+                                    }
+                                    match res {
+                                        Ok(plan) => this.open_confirm(
+                                            "Review project files",
+                                            "Only this project changes. Review .envrc before running direnv allow.",
+                                            Some(plan.preview()),
+                                            if this.cfg.dry_run.value { "Simulate" } else { "Create files" },
+                                            false,
+                                            ConfirmAction::Project(plan),
+                                            cx,
+                                        ),
+                                        Err(e) => this.set_status(false, e, cx),
+                                    }
                                 },
                                 cx,
                             );
+                        }),
+                    )
+                    .into_any_element()
+                } else {
+                    btn_click(
+                        format!("devenv-path-{idx}"),
+                        "Copy path",
+                        BtnVariant::Flat,
+                        false,
+                        &t,
+                        cx.listener(move |this, _, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(
+                                proj_path.display().to_string(),
+                            ));
+                            this.set_status(true, "Copied project path", cx);
                         }),
                     )
                     .into_any_element()
@@ -1367,6 +1479,9 @@ impl StrataApp {
                         .child(action),
                 );
             }
+            if rows_out.is_empty() {
+                rows_out.push(row(&t).child("No matching projects"));
+            }
             rows_card(&t, rows_out)
         };
 
@@ -1376,13 +1491,45 @@ impl StrataApp {
             .flex()
             .flex_col()
             .gap(px(16.0))
-            .child(notice(
+            .when(loading || scan.missing.is_empty(), |d| d.child(notice(
                 BadgeTone::Info,
-                "Per-project dev environments (devenv)",
-                "Scans ~/Projects for Cargo.toml, pyproject.toml, package.json, go.mod, and CMakeLists.txt, and creates devenv.nix + .envrc without touching existing files.",
-                Some(refresh_btn),
+                "Project environments · ~/Projects",
+                "Preview devenv.nix and .envrc before creating files. Existing files are preserved. Review project code before running devenv shell or direnv allow.",
+                None,
                 &t,
-            ))
+            )))
+            .when(!loading && !scan.missing.is_empty(), |d| {
+                let (title, body, label) = if !desktop {
+                    ("Developer tools need a desktop profile", "Choose a desktop profile to use project environments.", "View profiles")
+                } else if enabled {
+                    ("Developer tools saved", "Review the rebuild to install devenv and direnv. After activation, open a new terminal.", "Review rebuild")
+                } else {
+                    ("Set up developer tools", "Install devenv and direnv with shell integration. Review the rebuild before applying. Each project needs separate approval.", "Enable developer tools")
+                };
+                let action = btn_click(
+                    "devenv-enable",
+                    if self.packages.saving_project_tools { "Saving…" } else { label },
+                    BtnVariant::Suggested,
+                    self.worker_busy || self.packages.saving_project_tools,
+                    &t,
+                    cx.listener(move |this, _, _, cx| {
+                        if !desktop {
+                            this.switch_to_page("profiles", cx);
+                        } else if enabled {
+                            this.switch_to_page("lifecycle", cx);
+                        } else {
+                            this.enable_project_tools(cx);
+                        }
+                    }),
+                );
+                d.child(notice(
+                    BadgeTone::Info,
+                    format!("{title} · Missing: {}", scan.missing.join(", ")),
+                    body,
+                    Some(action.into_any_element()),
+                    &t,
+                ))
+            })
             .child(content)
             .into_any_element()
     }

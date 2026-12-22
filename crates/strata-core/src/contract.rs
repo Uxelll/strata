@@ -54,6 +54,8 @@ struct RawContract<'a> {
     #[serde(borrow)]
     features: Vec<&'a str>,
     #[serde(borrow)]
+    tack_names: Vec<&'a str>,
+    #[serde(borrow)]
     preseed_allowed_keys: Vec<&'a str>,
     #[serde(borrow)]
     retired_fields: BTreeMap<&'a str, Vec<&'a str>>,
@@ -78,6 +80,7 @@ pub struct Contract {
     desktop_environments: Vec<&'static str>,
     audio_profiles: Vec<&'static str>,
     features: Vec<&'static str>,
+    pub(crate) tack_names: Vec<&'static str>,
     preseed_allowed_keys: Vec<&'static str>,
     pub(crate) retired_fields: BTreeMap<&'static str, Vec<&'static str>>,
 }
@@ -107,6 +110,7 @@ pub fn contract() -> &'static Contract {
             desktop_environments: raw.desktop_environments,
             audio_profiles: raw.audio_profiles,
             features: raw.features,
+            tack_names: raw.tack_names,
             preseed_allowed_keys: raw.preseed_allowed_keys,
             retired_fields: raw.retired_fields,
         }

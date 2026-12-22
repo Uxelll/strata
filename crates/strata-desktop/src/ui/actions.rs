@@ -39,19 +39,13 @@ impl StrataApp {
     pub(super) fn execute_confirm_action(&mut self, action: ConfirmAction, cx: &mut Context<Self>) {
         let cfg = self.cfg.clone();
         match action {
+            ConfirmAction::Tack(plan) => self.save_tack(*plan, true, cx),
             ConfirmAction::Project(plan) => {
                 let dry_run = cfg.dry_run.value;
                 self.run_bg(
-                    move || {
-                        let result = plan.apply(dry_run);
-                        let projects = crate::devenv::default_projects_dir()
-                            .map(|dir| crate::devenv::scan_projects_dir(&dir))
-                            .unwrap_or_default();
-                        (result, projects)
-                    },
-                    move |this, (result, projects), cx| {
-                        this.packages.devenv_loading = false;
-                        this.packages.devenv_projects = Some(projects);
+                    move || plan.apply(dry_run),
+                    move |this, result, cx| {
+                        this.trigger_async_devenv_scan(cx);
                         this.set_status(result.is_ok(), result.unwrap_or_else(|e| e), cx);
                     },
                     cx,
@@ -355,6 +349,7 @@ impl StrataApp {
             self.menu_open = false;
             self.sidebar_open = false;
             self.console_visible = true;
+            self.build_log.visible = false;
             self.console_expanded = true;
         } else {
             self.console_visible = false;

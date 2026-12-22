@@ -9,13 +9,169 @@ use crate::json::JsonValue;
 use crate::lifecycle::{load_active_baseline_manifest, DiffSource};
 use crate::lock::write_private_file_atomic;
 use crate::schema::is_valid_pkg_attr;
+use crate::schema::{TackRevision, TackSelection, TackSettings};
 use crate::state::list_packages;
+use crate::state::{mutate_manifest, SaveOutcome, StateError};
 use std::collections::{BTreeSet, HashMap};
 use std::env;
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::{Arc, Mutex, OnceLock};
+
+#[derive(serde::Deserialize)]
+pub(crate) struct TackPin {
+    pub name: String,
+    pub version: String,
+    #[serde(flatten)]
+    pub revision: TackRevision,
+    pub url: String,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) enum TackEdit {
+    Toggle,
+    Track(String, TackRevision),
+    Remove(String),
+    Update(String, TackRevision),
+    Rollback(String),
+}
+
+#[derive(Clone, Debug)]
+pub struct TackPlan {
+    pub(crate) expected: TackSettings,
+    pub(crate) snapshot: String,
+    pub(crate) edit: TackEdit,
+}
+
+impl TackPlan {
+    fn validate_catalog(&self, catalog: &TackCatalog) -> Result<(), String> {
+        if catalog.snapshot != self.snapshot
+            || matches!(&self.edit, TackEdit::Track(name, rev)
+                if !catalog
+                    .pins
+                    .iter()
+                    .any(|pin| &pin.name == name && &pin.revision == rev))
+        {
+            Err("Pins changed. Reload and review again.".into())
+        } else {
+            Ok(())
+        }
+    }
+
+    pub(crate) fn save(
+        self,
+        cfg: &AppConfig,
+    ) -> Result<(SaveOutcome, Option<TackSettings>), StateError> {
+        let catalog: TackCatalog =
+            read_tack(&cfg.flake_dir.value, &[]).map_err(StateError::InvalidInput)?;
+        self.validate_catalog(&catalog)
+            .map_err(StateError::InvalidInput)?;
+        self.persist(cfg)
+    }
+
+    fn persist(
+        self,
+        cfg: &AppConfig,
+    ) -> Result<(SaveOutcome, Option<TackSettings>), StateError> {
+        let mut updated = None;
+        let outcome = mutate_manifest(
+            cfg,
+            "Tack settings saved. Review the rebuild to apply.",
+            |doc| {
+                let mut settings =
+                    TackSettings::from_manifest(doc).map_err(StateError::InvalidInput)?;
+                let stale =
+                    || StateError::InvalidInput("Tack settings changed. Reload pins.".into());
+                if settings != self.expected
+                    || (!settings.enabled && !matches!(self.edit, TackEdit::Toggle))
+                {
+                    return Err(stale());
+                }
+                match self.edit {
+                    TackEdit::Toggle => settings.enabled = !settings.enabled,
+                    TackEdit::Track(name, current) => {
+                        if settings.pins.contains_key(&name) {
+                            return Err(stale());
+                        }
+                        settings.pins.insert(
+                            name,
+                            TackSelection {
+                                current,
+                                previous: None,
+                            },
+                        );
+                    }
+                    TackEdit::Remove(name) => {
+                        settings.pins.remove(&name).ok_or_else(stale)?;
+                    }
+                    TackEdit::Update(name, next) => {
+                        let pin = settings.pins.get_mut(&name).ok_or_else(stale)?;
+                        if pin.current.rev == next.rev {
+                            return Err(stale());
+                        }
+                        pin.previous = Some(std::mem::replace(&mut pin.current, next));
+                    }
+                    TackEdit::Rollback(name) => {
+                        let pin = settings.pins.get_mut(&name).ok_or_else(stale)?;
+                        pin.current = pin.previous.take().ok_or_else(stale)?;
+                    }
+                }
+                let json = serde_json::to_string(&settings)
+                    .map_err(|e| StateError::InvalidInput(e.to_string()))?;
+                doc.set(
+                    "tack",
+                    JsonValue::parse(&json).map_err(|e| StateError::InvalidInput(e.to_string()))?,
+                );
+                updated = Some(settings);
+                Ok(())
+            },
+        )?;
+        let saved = if outcome.dry_run { None } else { updated };
+        Ok((outcome, saved))
+    }
+}
+
+#[derive(serde::Deserialize)]
+pub(crate) struct TackCatalog {
+    pub snapshot: String,
+    pub pins: Vec<TackPin>,
+}
+
+pub(crate) fn read_tack<T: serde::de::DeserializeOwned>(
+    flake: &std::path::Path,
+    args: &[&str],
+) -> Result<T, String> {
+    let mut command = Command::new(env!("STRATA_TACK_READER"));
+    let directory = std::path::absolute(flake)
+        .map_err(|_| "Cannot resolve the flake directory.")?
+        .join(".tack");
+    command
+        .env_clear()
+        .current_dir("/")
+        .arg(directory)
+        .args(args);
+    if args.contains(&"--prepare") {
+        command.env(
+            "HOME",
+            env::var_os("HOME").ok_or("Missing home directory.")?,
+        );
+    }
+    let output = command
+        .output()
+        .map_err(|_| "Cannot start the pin reader.")?;
+    if !output.status.success() {
+        return Err(if args.contains(&"--prepare") {
+            "Could not verify this release. Check tags again before retrying."
+        } else if !args.is_empty() {
+            "Check failed. Check your connection or reload the pins."
+        } else {
+            "Cannot read pins. The flake needs a valid pin pair matching this catalog."
+        }
+        .into());
+    }
+    serde_json::from_slice(&output.stdout).map_err(|_| "Invalid pin reader response.".into())
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BuiltinPackage {
@@ -264,6 +420,15 @@ pub fn builtin_packages_for_manifest(doc: &JsonValue) -> Vec<BuiltinPackage> {
             .unwrap_or(default)
     };
 
+    if desktop_enabled && feat("projectTools", false) {
+        for attr in ["devenv", "direnv"] {
+            out.push(BuiltinPackage {
+                attr,
+                group: "Project environments",
+                description: "Developer tools for project environments",
+            });
+        }
+    }
     if feat("gaming", profile == "gaming") {
         out.push(BuiltinPackage {
             attr: "steam",
@@ -336,6 +501,7 @@ pub fn profile_inventory(cfg: &AppConfig, doc: &JsonValue) -> HashMap<String, St
                     "scanning",
                     "flatpak",
                     "virtualization",
+                    "projectTools",
                 ]
                 .iter()
                 .all(|k| {
@@ -1382,6 +1548,130 @@ fn install_scoped(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tack_changes_are_selective_reversible_and_guarded() {
+        use crate::state::{initialize_manifest_from_template, load_manifest};
+        let dir = env::temp_dir().join(format!("strata-tack-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("manifest.json");
+        let mut cfg = AppConfig::resolve_with_env(
+            &crate::config::ConfigOverrides {
+                flake_dir: Some(dir.clone()),
+                manifest_path: Some(path.clone()),
+                lock_file: Some(dir.join("strata.lock")),
+                ..Default::default()
+            },
+            &Default::default(),
+        )
+        .unwrap();
+        initialize_manifest_from_template(&cfg).unwrap();
+        let before = load_manifest(&path).unwrap();
+        let load = || TackSettings::from_manifest(&load_manifest(&path).unwrap()).unwrap();
+        let plan = |edit| TackPlan {
+            expected: load(),
+            snapshot: String::new(),
+            edit,
+        };
+        let revision = |c: &str| TackRevision {
+            rev: c.repeat(40),
+            nar_hash: format!("sha256-{}=", "A".repeat(43)),
+        };
+        let track = || TackEdit::Track("fd".into(), revision("a"));
+        assert!(plan(track()).persist(&cfg).is_err());
+        cfg.dry_run.value = true;
+        let (dry, dry_settings) = plan(TackEdit::Toggle).persist(&cfg).unwrap();
+        assert!(dry.dry_run);
+        assert!(dry_settings.is_none());
+        assert_eq!(load_manifest(&path).unwrap(), before);
+        cfg.dry_run.value = false;
+        let (enabled_out, enabled_settings) = plan(TackEdit::Toggle).persist(&cfg).unwrap();
+        assert!(!enabled_out.dry_run);
+        assert_eq!(enabled_settings, Some(load()));
+        plan(track()).persist(&cfg).unwrap();
+        let (_, tracked_settings) = plan(TackEdit::Track("btop".into(), revision("b")))
+            .persist(&cfg)
+            .unwrap();
+        let original = load();
+        assert_eq!(tracked_settings.as_ref(), Some(&original));
+        let stale = plan(TackEdit::Remove("btop".into()));
+        plan(TackEdit::Update("fd".into(), revision("c")))
+            .persist(&cfg)
+            .unwrap();
+        let updated = load();
+        assert_eq!(updated.pins["fd"].previous, Some(revision("a")));
+        assert_eq!(updated.pins["fd"].current, revision("c"));
+        assert_eq!(updated.pins["btop"], original.pins["btop"]);
+        assert!(stale.persist(&cfg).is_err());
+        assert!(plan(TackEdit::Update("fd".into(), revision("Z")))
+            .persist(&cfg)
+            .is_err());
+        assert!(plan(TackEdit::Track("unknown".into(), revision("a")))
+            .persist(&cfg)
+            .is_err());
+        assert_eq!(load(), updated);
+        plan(TackEdit::Toggle).persist(&cfg).unwrap();
+        assert!(!load().enabled);
+        assert_eq!(load().pins, updated.pins);
+        plan(TackEdit::Toggle).persist(&cfg).unwrap();
+        plan(TackEdit::Rollback("fd".into())).persist(&cfg).unwrap();
+        assert_eq!(load(), original);
+        assert!(plan(TackEdit::Rollback("fd".into())).persist(&cfg).is_err());
+        plan(TackEdit::Remove("fd".into())).persist(&cfg).unwrap();
+        assert_eq!(load().pins.len(), 1);
+        assert_eq!(load().pins["btop"], original.pins["btop"]);
+        let mut after = load_manifest(&path).unwrap();
+        after.set("tack", before.get("tack").unwrap().clone());
+        assert_eq!(after, before);
+        let catalog = TackCatalog {
+            snapshot: "snap".into(),
+            pins: vec![TackPin {
+                name: "btop".into(),
+                version: "1.4.8".into(),
+                revision: TackRevision {
+                    rev: "b".repeat(40),
+                    nar_hash: format!("sha256-{}=", "A".repeat(43)),
+                },
+                url: "https://example.invalid/btop".into(),
+            }],
+        };
+        let guarded = |snapshot: &str, edit| TackPlan {
+            expected: load(),
+            snapshot: snapshot.into(),
+            edit,
+        };
+        assert!(guarded("snap", TackEdit::Toggle)
+            .validate_catalog(&catalog)
+            .is_ok());
+        assert!(guarded("stale", TackEdit::Toggle)
+            .validate_catalog(&catalog)
+            .is_err());
+        let catalog_rev = catalog.pins[0].revision.clone();
+        assert!(
+            guarded("snap", TackEdit::Track("btop".into(), catalog_rev.clone()))
+                .validate_catalog(&catalog)
+                .is_ok()
+        );
+        assert!(
+            guarded("snap", TackEdit::Track("btop".into(), revision("c")))
+                .validate_catalog(&catalog)
+                .is_err()
+        );
+        assert!(
+            guarded("snap", TackEdit::Track("unknown".into(), catalog_rev))
+                .validate_catalog(&catalog)
+                .is_err()
+        );
+        let preserved = load();
+        let missing = TackPlan {
+            expected: preserved.clone(),
+            snapshot: "snap".into(),
+            edit: TackEdit::Toggle,
+        };
+        assert!(missing.save(&cfg).is_err());
+        assert_eq!(load(), preserved);
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn fresh_user_local_flatpak() {

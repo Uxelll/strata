@@ -8,6 +8,7 @@
 mod actions;
 mod appstream;
 mod assets;
+mod build_log;
 mod design_system;
 mod modals;
 mod page_diagnostics;
@@ -24,6 +25,7 @@ mod page_themes;
 mod shell;
 mod software;
 mod state;
+mod tack;
 mod text_input;
 mod workers;
 mod workspace;
@@ -71,6 +73,7 @@ pub struct StrataApp {
     pub completion_summary: Option<workspace::CompletionSummary>,
     expanded_sections: HashSet<&'static str>,
     pub console_visible: bool,
+    build_log: build_log::BuildLog,
     pub console_expanded: bool,
     pub console_lines: VecDeque<String>,
     pub worker_busy: bool,
@@ -247,6 +250,7 @@ impl StrataApp {
             completion_summary: None,
             expanded_sections: HashSet::new(),
             console_visible: false,
+            build_log: Default::default(),
             console_expanded: false,
             console_lines: VecDeque::new(),
             worker_busy: false,
@@ -288,11 +292,7 @@ impl StrataApp {
                     ent
                 },
                 nix_search_input: {
-                    let ent = mk_input(
-                        "Search by name, e.g. okular or postgres",
-                        "",
-                        cx,
-                    );
+                    let ent = mk_input("Search nixpkgs packages…", "", cx);
                     cx.subscribe(&ent, |this, _, ev: &TextInputEvent, cx| {
                         if matches!(ev, TextInputEvent::Submit(_)) {
                             this.trigger_async_package_search(cx);
@@ -303,6 +303,15 @@ impl StrataApp {
                 },
                 filter_input: mk_input("Filter declared packages...", "", cx),
                 flatpak_input: mk_input("Flathub app ID, e.g. com.discordapp.Discord", "", cx),
+                tack_filter: {
+                    let input = mk_input("Package or repository", "", cx);
+                    cx.subscribe(&input, |this, _, _: &TextInputEvent, _| {
+                        this.packages.tack.page = 0;
+                    })
+                    .detach();
+                    input
+                },
+                tack: Default::default(),
                 sort_asc: true,
                 selected: HashSet::new(),
                 verify_cache: HashMap::new(),
@@ -317,22 +326,24 @@ impl StrataApp {
                 last_search_query: String::new(),
                 last_search_hits: Vec::new(),
                 last_search_error: None,
-                devenv_projects: None,
+                devenv_scan: Default::default(),
+                devenv_filter: mk_input("Filter projects or languages", "", cx),
                 devenv_loading: false,
+                saving_project_tools: false,
                 devenv_scan_seq: 0,
             },
             persist: PersistenceState {
                 preset: "workstation".into(),
                 scope_system: false,
                 kind_file: false,
-                path_input: mk_input("e.g. Workspace or .config/app (or /srv/data)", "", cx),
-                search_input: mk_input("Filter custom & built-in rules...", "", cx),
+                path_input: mk_input("Path, e.g. Workspace or .config/app", "", cx),
+                search_input: mk_input("Filter persistence rules…", "", cx),
                 show_builtins: false,
                 mounted_paths: HashSet::new(),
                 builtin_ledger: None,
             },
             profiles: ProfilesState {
-                feature_search: mk_input("Search features, packages, or services...", "", cx),
+                feature_search: mk_input("Search features…", "", cx),
                 feature_filter: "all".into(),
                 has_battery: false,
                 has_kvm: false,
@@ -349,10 +360,10 @@ impl StrataApp {
                 ssh_enable: false,
                 ssh_port: 22,
                 pw_auth: true,
-                new_key: mk_input("ssh-ed25519 AAAA... user@host", "", cx),
-                extra_user: mk_input("Username (lowercase, e.g. ops)", "", cx),
+                new_key: mk_input("Public key (ssh-ed25519 or ssh-rsa)", "", cx),
+                extra_user: mk_input("Username (e.g. ops)", "", cx),
                 extra_wheel: false,
-                pw_user: mk_input("Username (defaults to primary user)", "user", cx),
+                pw_user: mk_input("Username", "user", cx),
                 pw1: mk_pw("New login password", cx),
                 pw2: mk_pw("Confirm new password", cx),
             },
@@ -507,6 +518,8 @@ impl StrataApp {
             &self.packages.nix_search_input,
             &self.packages.filter_input,
             &self.packages.flatpak_input,
+            &self.packages.tack_filter,
+            &self.packages.devenv_filter,
             &self.persist.path_input,
             &self.persist.search_input,
             &self.profiles.feature_search,
@@ -642,7 +655,12 @@ impl StrataApp {
                     self.trigger_async_diagnostics(false, false, false, None, cx);
                 }
             }
-            "packages" => self.refresh_packages_state(),
+            "packages" => {
+                self.refresh_packages_state();
+                if self.packages.tab == 2 {
+                    self.load_tack(cx);
+                }
+            }
             "persistence" => self.refresh_persistence_state(cx),
             "profiles" => self.refresh_profiles_state(cx),
             "security" => self.refresh_security_state(cx),

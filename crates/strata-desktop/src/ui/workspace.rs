@@ -776,6 +776,14 @@ impl StrataApp {
                         .text_color(t.fg)
                         .child(msg.clone()),
                 )
+                .when(self.build_log.failure.as_ref() == Some(msg), |d| {
+                    d.child(ws_btn("show-build-log", "View build log", WBtn::Regular, true, &t)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.toggle_console(cx);
+                            this.build_log.visible = true;
+                            this.build_log.copied = false;
+                        })))
+                })
                 .child(
                     div()
                         .id("dismiss-error")
@@ -2063,6 +2071,7 @@ impl StrataApp {
             .items_center()
             .justify_center()
             .p(px(24.0))
+            .when(fixed_height, |d| d.items_start().pt(px(30.0)))
             .bg(hsla(0.0, 0.0, 0.0, backdrop_alpha))
             .on_mouse_down(
                 MouseButton::Left,
@@ -2089,7 +2098,6 @@ impl StrataApp {
                     .id(layer_id)
                     .w(px(920.0))
                     .max_w(gpui::relative(1.0))
-                    .when(fixed_height, |d| d.h(px(704.0)))
                     .max_h(gpui::relative(1.0))
                     .min_h(px(0.0))
                     .flex()

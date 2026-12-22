@@ -9,6 +9,70 @@ use crate::contract::{
 use crate::json::JsonValue;
 use std::collections::BTreeSet;
 
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct TackRevision {
+    pub rev: String,
+    pub nar_hash: String,
+}
+
+impl TackRevision {
+    fn valid(&self) -> bool {
+        self.rev.len() == 40
+            && self
+                .rev
+                .bytes()
+                .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+            && self.nar_hash.strip_prefix("sha256-").is_some_and(|s| {
+                let bytes = s.as_bytes();
+                bytes.len() == 44
+                    && bytes[..42]
+                        .iter()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'+' | b'/'))
+                    && b"AEIMQUYcgkosw048".contains(&bytes[42])
+                    && bytes[43] == b'='
+            })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct TackSelection {
+    pub current: TackRevision,
+    #[serde(default)]
+    pub previous: Option<TackRevision>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct TackSettings {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub pins: std::collections::BTreeMap<String, TackSelection>,
+}
+
+impl TackSettings {
+    pub fn from_manifest(doc: &JsonValue) -> Result<Self, String> {
+        let Some(value) = doc.get("tack") else {
+            return Ok(Self::default());
+        };
+        let settings: Self = serde_json::from_str(&value.to_string_compact())
+            .map_err(|e| format!("Invalid Tack settings: {e}"))?;
+        for (name, pin) in &settings.pins {
+            if !crate::contract::contract()
+                .tack_names
+                .contains(&name.as_str())
+                || !pin.current.valid()
+                || !pin.previous.as_ref().is_none_or(TackRevision::valid)
+            {
+                return Err(format!("Invalid Tack selection: {name}"));
+            }
+        }
+        Ok(settings)
+    }
+}
+
 pub const DSCP_MODES: &[&str] = &["ef", "cs5", "cs6"];
 pub const DESKTOP_MOTION_PROFILES: &[&str] = &["standard", "reduced-motion"];
 pub const VRR_MODES: &[&str] = &["automatic", "always", "never"];
@@ -987,6 +1051,9 @@ pub fn validate_manifest(doc: &JsonValue) -> Result<(), Vec<String>> {
         }
     }
 
+    if let Err(message) = TackSettings::from_manifest(doc) {
+        errors.push(message);
+    }
     if let Some(pkgs_val) = doc.get("extraPackages") {
         if let Some(arr) = pkgs_val.as_array() {
             for item in arr {
@@ -1454,5 +1521,71 @@ mod tests {
             .iter()
             .any(|e| e.contains("recovery.preRebuildSnapshot")));
         assert!(errs.iter().any(|e| e.contains("recovery.bootHealthCheck")));
+    }
+
+    #[test]
+    fn test_tack_settings_validation() {
+        let hash = format!("sha256-{}=", "A".repeat(43));
+        let rev = "a".repeat(40);
+        let base = |tack: &str| {
+            JsonValue::parse(&format!(
+                r#"{{"schemaVersion":2,"storage":{{"disk":"/dev/vda"}}{tack}}}"#
+            ))
+            .unwrap()
+        };
+        let valid_tack = format!(
+            r#","tack":{{"enabled":true,"pins":{{"btop":{{"current":{{"rev":"{rev}","narHash":"{hash}"}},"previous":null}}}}}}"#
+        );
+        let doc = base(&valid_tack);
+        assert_eq!(validate_manifest(&doc), Ok(()));
+        assert_eq!(validate_preseed(&doc), Ok(()));
+
+        assert_eq!(
+            validate_manifest(&base(r#","tack":{"enabled":false}"#)),
+            Ok(())
+        );
+        assert_eq!(
+            validate_manifest(&base(&format!(
+                r#","tack":{{"pins":{{"btop":{{"current":{{"rev":"{rev}","narHash":"{hash}"}}}}}}}}"#
+            ))),
+            Ok(())
+        );
+
+        for bad in [
+            r#","tack":{"enabled":"yes"}"#.to_string(),
+            r#","tack":{"pins":[]}"#.to_string(),
+            r#","tack":{"pins":{"unknown":{"current":{"rev":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","narHash":"sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}}}}"#.to_string(),
+            format!(
+                r#","tack":{{"pins":{{"btop":{{"current":{{"rev":"{}","narHash":"{hash}"}}}}}}}}"#,
+                "A".repeat(40)
+            ),
+            format!(
+                r#","tack":{{"pins":{{"btop":{{"current":{{"rev":"{}","narHash":"{hash}"}}}}}}}}"#,
+                "a".repeat(39)
+            ),
+            r#","tack":{"pins":{"btop":{"current":{"rev":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","narHash":"sha256-invalid"}}}}"#.to_string(),
+            r#","tack":{"pins":{"btop":{"current":{"rev":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","narHash":"sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB="}}}}"#.to_string(),
+            format!(
+                r#","tack":{{"pins":{{"btop":{{"current":{{"rev":"{rev}","narHash":"{hash}"}},"previous":{{"rev":"{}","narHash":"{hash}"}},"extra":true}}}}}}"#,
+                "b".repeat(40)
+            ),
+            format!(
+                r#","tack":{{"pins":{{"btop":{{"current":{{"rev":"{rev}","narHash":"{hash}","extra":true}}}}}}}}"#
+            ),
+            r#","tack":{"pins":{"btop":{"current":{"rev":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}}}"#.to_string(),
+        ] {
+            let errors = validate_manifest(&base(&bad)).unwrap_err();
+            assert!(
+                errors.iter().any(|e| e.contains("Tack")),
+                "missing Tack error for {bad}: {errors:?}"
+            );
+        }
+
+        let stale_previous = format!(
+            r#","tack":{{"pins":{{"btop":{{"current":{{"rev":"{rev}","narHash":"{hash}"}},"previous":{{"rev":"{}","narHash":"{hash}"}}}}}}}}"#,
+            "B".repeat(40)
+        );
+        assert!(validate_manifest(&base(&stale_previous)).is_err());
+        assert!(validate_manifest(&base(r#","tack":null"#)).is_err());
     }
 }

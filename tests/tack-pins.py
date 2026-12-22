@@ -1,7 +1,9 @@
 """Exercise pin recovery without updating the repository or using the network."""
 import importlib.util
+import io
 import json
 import os
+import subprocess
 from pathlib import Path
 import tempfile
 import unittest
@@ -29,21 +31,267 @@ class Recovery(unittest.TestCase):
         pins.LIVE, pins.BACKUP = self.saved_live, self.saved_backup
 
     def candidate(self, rev):
-        return [text.replace(pins.revision(self.base), rev) for text in self.base]
+        old = pins.validated_pins(self.base)["fd"]["rev"]
+        return [text.replace(old, rev) for text in self.base]
+
+    def cli(self, *args):
+        output = io.StringIO()
+        with mock.patch("sys.argv", [str(script), *map(str, args)]), \
+                mock.patch("sys.stdout", output), mock.patch("sys.stderr", output):
+            pins.main()
+        return output.getvalue()
+
+    def stage(self, pair):
+        directory = pins.LIVE / "candidate"
+        directory.mkdir(exist_ok=True)
+        for name, text in zip(pins.FILES, pair, strict=True):
+            (directory / name).write_text(text)
+        return directory
+
+    def test_multiple_sources_review_apply_and_restore(self):
+        source = {"url": "https://example.invalid/sample", "submodules": True, "versions": {}}
+        with mock.patch.dict(pins.SOURCES, sample=source), mock.patch.object(pins, "build") as build:
+            spec, text = self.base
+            lock = json.loads(text)
+            rev = "b" * 40
+            spec += f'\n[inputs.sample]\ntype="fetch"\nsubmodules=true\nurl="git+{source["url"]}?rev={rev}"\n'
+            lock["$declared"]["sample"] = f"git+{source['url']}?rev={rev}"
+            lock["sample"] = dict(type="git", url=source["url"], rev=rev,
+                                  submodules=True, narHash=lock["fd"]["narHash"])
+            old = [spec, json.dumps(lock)]
+            pins.publish(self.base, old)
+            new_hash = "sha256-" + "A" * 43 + "="
+            lock["sample"]["narHash"] = new_hash
+            new = [spec, json.dumps(lock)]
+            directory = self.stage(new)
+            preview = self.cli("preview", directory, "--all")
+            build.assert_not_called()
+            for value in ("fd:", source["url"], "unstable-bbbbbbb", rev, new_hash,
+                          lock["fd"]["narHash"]):
+                self.assertIn(value, preview)
+            self.cli("test", directory)
+            build.assert_called_once_with(new, ["sample"])
+            self.assertEqual(pins.read(pins.LIVE), old)
+            self.assertFalse(pins.BACKUP.exists())
+            build.reset_mock()
+            self.cli("apply", directory, "--reviewed", preview.split()[-1])
+            build.assert_called_once_with(new, ["sample"])
+            self.assertEqual(pins.read(pins.LIVE), new)
+            self.assertEqual(json.loads(pins.BACKUP.read_text()), [old, new])
+            self.cli("recover")
+            self.assertEqual(pins.read(pins.LIVE), old)
+            with self.assertRaises(ValueError):
+                pins.validated_pins(self.base)
+
+    def test_tack_declared_urls(self):
+        spec, text = self.base
+        lock = json.loads(text)
+        urls = lock.pop("$declared")
+        self.assertEqual(pins.validated_pins(self.base), lock)
+        self.assertEqual(pins.validated_pins([spec, json.dumps(lock)]), lock)
+        for invalid in [None, [], {}, dict(urls, extra=urls["fd"]),
+                        dict(urls, fd=urls["btop"])]:
+            with self.subTest(declared=invalid), self.assertRaises(ValueError):
+                pins.validated_pins([spec, json.dumps({**lock, "$declared": invalid})])
+
+    def test_single_package_update_preserves_other_sources(self):
+        current = pins.validated_pins(self.base)
+        rev = current["btop"]["rev"]
+        new = [text.replace(rev, "c" * 40) for text in self.base]
+        directory = self.stage(new)
+        preview = self.cli("preview", directory)
+        self.assertIn("btop:", preview)
+        self.assertNotIn("fd:", preview)
+        token = preview.split()[-1]
+        with mock.patch.object(pins, "build") as build:
+            self.cli("apply", directory, "--reviewed", token)
+            build.assert_called_once_with(new, ["btop"])
+        updated = pins.validated_pins(pins.read(pins.LIVE))
+        self.assertEqual(updated, {**current, "btop": dict(current["btop"], rev="c" * 40)})
+        self.cli("recover")
+        self.assertEqual(pins.read(pins.LIVE), self.base)
+
+    def test_unchanged_files_and_full_test(self):
+        directory = self.stage([self.base[0] + "\n", self.base[1]])
+        token = self.cli("preview", directory).split()[-1]
+        with mock.patch.object(pins, "build") as build:
+            self.cli("test", directory)
+            self.cli("apply", directory, "--reviewed", token)
+            build.assert_not_called()
+            self.assertFalse(pins.BACKUP.exists())
+            self.assertEqual(pins.read(pins.LIVE), self.base)
+            self.cli("test", "--all")
+            build.assert_called_once_with(self.base, sorted(pins.SOURCES))
+
+    def test_rollback_one_of_two_changes(self):
+        current = pins.validated_pins(self.base)
+        new = [text.replace(current["btop"]["rev"], "c" * 40)
+               for text in self.candidate("d" * 40)]
+        directory = self.stage(new)
+        with mock.patch.object(pins, "build") as build:
+            token = self.cli("preview", directory).split()[-1]
+            self.cli("apply", directory, "--reviewed", token)
+            build.assert_called_once_with(new, ["btop", "fd"])
+            build.reset_mock()
+            with self.assertRaises(ValueError):
+                self.cli("preview", "--rollback", "bat")
+            rollback = ["--rollback", "btop"]
+            token = self.cli("preview", *rollback).split()[-1]
+            self.assertEqual(pins.read(pins.LIVE), new)
+            with self.assertRaises(SystemExit):
+                self.cli("apply", "--rollback", "fd", "--reviewed", token)
+            build.assert_not_called()
+            self.cli("apply", *rollback, "--reviewed", token)
+            restored = pins.read(pins.LIVE)
+            build.assert_called_once_with(restored, ["btop"])
+            self.assertEqual(pins.validated_pins(restored),
+                             pins.validated_pins(self.candidate("d" * 40)))
+            self.assertEqual(json.loads(pins.BACKUP.read_text()), [new, restored])
+            self.cli("recover")
+            self.assertEqual(pins.read(pins.LIVE), new)
+            with self.assertRaises(ValueError):
+                self.cli("preview", *rollback)
+
+    def test_inspect_validates_snapshot_before_and_after_lookup(self):
+        directory = self.stage(self.base)
+        with mock.patch.object(pins, "release_status", return_value="result") as lookup:
+            catalog = json.loads(self.cli("inspect", directory))
+            self.assertEqual([p["name"] for p in catalog["pins"]], sorted(pins.SOURCES))
+            check = ["inspect", directory, "--check", "fd", catalog["snapshot"]]
+            self.stage(self.candidate("a" * 40))
+            with self.assertRaisesRegex(ValueError, "Reload"):
+                self.cli(*check)
+            lookup.assert_not_called()
+            self.stage(self.base)
+            self.assertEqual(json.loads(self.cli(*check)), "result")
+            lookup.assert_called_once_with("fd", pins.validated_pins(self.base)["fd"])
+            self.assertEqual(pins.read(directory), self.base)
+            lookup.side_effect = lambda *_: self.stage(self.candidate("b" * 40))
+            with self.assertRaisesRegex(ValueError, "changed during check"):
+                self.cli(*check)
+
+    def test_prepare_checks_selected_revision_and_rejects_moved_tags(self):
+        directory = self.stage(self.base)
+        snapshot = json.loads(self.cli("inspect", directory))["snapshot"]
+        current, new = "a" * 40, "b" * 40
+        args = ["inspect", directory, "--check", "fd", snapshot, "--current", current]
+        tree = {"rev": new, "narHash": json.loads(self.base[1])["fd"]["narHash"]}
+        tags = mock.Mock(stdout=f"{current}\trefs/tags/v1.0\n{new}\trefs/tags/v1.1\n")
+        with mock.patch.object(subprocess, "run") as run:
+            run.return_value = tags
+            self.assertEqual(json.loads(self.cli(*args))["rev"], new)
+            with self.assertRaisesRegex(ValueError, "Release changed"):
+                self.cli(*args, "--prepare", "c" * 40)
+            self.assertEqual(run.call_count, 2)
+            run.side_effect = [tags, mock.Mock(stdout=json.dumps(tree))]
+            self.assertEqual(json.loads(self.cli(*args, "--prepare", new)), tree)
+            request = json.loads(run.call_args.kwargs["env"]["STRATA_TACK_SOURCE"])
+            self.assertEqual(request["url"], pins.SOURCES["fd"]["url"])
+            self.assertEqual(request["rev"], new)
+            run.side_effect = [tags, mock.Mock(stdout=json.dumps(dict(tree, rev=current)))]
+            with self.assertRaisesRegex(ValueError, "Unexpected source"):
+                self.cli(*args, "--prepare", new)
+        self.assertEqual(pins.read(directory), self.base)
+
+    def test_inspect_rejects_unreviewed_sources_and_special_files(self):
+        url = pins.SOURCES["fd"]["url"]
+        directory = self.stage([text.replace(url, "https://example.invalid") for text in self.base])
+        with mock.patch.object(subprocess, "run") as git:
+            with self.assertRaisesRegex(ValueError, "Invalid source"):
+                self.cli("inspect", directory, "--check", "fd", "invalid")
+            git.assert_not_called()
+        path = directory / pins.FILES[0]
+        path.unlink()
+        path.symlink_to(pins.LIVE / pins.FILES[0])
+        with self.assertRaises(OSError):
+            self.cli("inspect", directory)
+        path.unlink()
+        os.mkfifo(path)
+        with self.assertRaisesRegex(ValueError, "Invalid pin file"):
+            self.cli("inspect", directory)
+
+    def test_look_uses_matching_numeric_tags_and_peels_commits(self):
+        rev = pins.validated_pins(self.base)["btop"]["rev"]
+        refs = [(rev, "v1.9.0"), ("a"*40, "v1.10.0"), ("b"*40, "v1.10.0^{}"),
+                ("c"*40, "v2.0.0-rc1"), ("d"*40, "3.0.0")]
+        with mock.patch.object(subprocess, "run") as git:
+            with self.assertRaises(SystemExit):
+                self.cli("look", "btop", "unknown")
+            git.assert_not_called()
+            git.return_value.stdout = "".join(f"{sha}\trefs/tags/{tag}\n" for sha, tag in refs)
+            output = self.cli("look", "btop")
+            self.assertIn("v1.9.0 → v1.10.0 " + "b"*40, output)
+            self.assertEqual(git.call_args.args[0], ["git", "ls-remote", "--tags",
+                                                     pins.SOURCES["btop"]["url"]])
+            git.return_value.stdout = ""
+            self.assertIn("no numeric release", self.cli("look", "btop"))
+            git.side_effect = subprocess.TimeoutExpired("git", 30)
+            with self.assertRaises(subprocess.TimeoutExpired):
+                self.cli("look", "btop")
+        self.assertEqual(pins.read(pins.LIVE), self.base)
+        self.assertFalse(pins.BACKUP.exists())
+
+    def test_rollback_stops_if_backup_changes_during_build(self):
+        pins.BACKUP.write_text(json.dumps([self.candidate("a" * 40), self.base]))
+        args = ["--rollback", "fd"]
+        token = self.cli("preview", *args).split()[-1]
+        replacement = json.dumps([self.candidate("b" * 40), self.base])
+        with mock.patch.object(pins, "build", side_effect=lambda *_: pins.BACKUP.write_text(replacement)):
+            with self.assertRaisesRegex(ValueError, "changed during build"):
+                self.cli("apply", *args, "--reviewed", token)
+        self.assertEqual(pins.read(pins.LIVE), self.base)
+        self.assertEqual(pins.BACKUP.read_text(), replacement)
+
+    def test_unsupported_sources_and_metadata(self):
+        spec, text = self.base
+        url = pins.SOURCES["fd"]["url"]
+        bad = [[spec.replace(url, "https://other.invalid"), text.replace(url, "https://other.invalid")],
+               [spec + '\ntag="v{version}"', text], [spec + "\n[tack]", text],
+               [spec.replace('"fetch"', '"fixed"'), text], [spec, "{}"]]
+        for key, value in [("narHash", "sha256-invalid"), ("narHash", "sha256-" + "A"*42 + "B="),
+                           ("lastModified", False), ("lastModified", -1), ("ref", "main"),
+                           ("shallow", True), ("submodules", 1), ("rev", "abcdef")]:
+            lock = json.loads(text)
+            lock["fd"][key] = value
+            bad.append([spec, json.dumps(lock)])
+        for pair in bad:
+            with self.subTest(pair=pair), self.assertRaises(ValueError):
+                pins.validated_pins(pair)
+
+    def test_stale_review_failed_build_and_contention(self):
+        directory = self.stage(self.candidate("a" * 40))
+        token = self.cli("preview", directory).split()[-1]
+        self.stage(self.candidate("b" * 40))
+        pins.BACKUP.write_text("existing")
+        with mock.patch.object(pins, "build") as build:
+            with self.assertRaises(SystemExit):
+                self.cli("apply", directory, "--reviewed", token)
+            with pins.locked(), self.assertRaises(BlockingIOError):
+                self.cli("preview", directory)
+            build.assert_not_called()
+            token = self.cli("preview", directory).split()[-1]
+            build.side_effect = subprocess.CalledProcessError(1, "nix")
+            with self.assertRaises(subprocess.CalledProcessError):
+                self.cli("apply", directory, "--reviewed", token)
+            build.side_effect = lambda *_: self.stage(self.candidate("c" * 40))
+            with self.assertRaisesRegex(ValueError, "changed during build"):
+                self.cli("apply", directory, "--reviewed", token)
+        self.assertEqual(pins.read(pins.LIVE), self.base)
+        self.assertEqual(pins.BACKUP.read_text(), "existing")
 
     def test_interruption_and_edits(self):
         old = self.base
-        rev = pins.revision(old)
+        rev = pins.validated_pins(old)["fd"]["rev"]
         new = [text.replace(rev, "a" * 40) for text in old]
         pins.BACKUP.write_text(json.dumps([old, new]))
         for name, text in zip(pins.FILES, [new[0], old[1]]):
             (pins.LIVE / name).write_text(text)
         with self.assertRaises(ValueError):
-            pins.revision(pins.read(pins.LIVE))
+            pins.validated_pins(pins.read(pins.LIVE))
         pins.recover()
         self.assertEqual(pins.read(pins.LIVE), old)
         pins.publish(old, new)
-        self.assertEqual(pins.revision(pins.read(pins.LIVE)), "a" * 40)
+        self.assertEqual(pins.validated_pins(pins.read(pins.LIVE))["fd"]["rev"], "a" * 40)
         pins.recover()
         self.assertEqual(pins.read(pins.LIVE), old)
         (pins.LIVE / pins.FILES[0]).write_text("local edit")

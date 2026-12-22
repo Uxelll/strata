@@ -36,6 +36,7 @@ let
         virtualization = true;
         scanning = true;
         nixLd = true;
+        projectTools = true;
       };
       performance.shaderCacheMaxGiB = 6;
     };
@@ -51,13 +52,35 @@ let
   serverCfg = (strataLib.mkStrataSystem {
     strata = {
       profile = "server";
+      features.projectTools = true;
       storage.disk = "/dev/vda";
+    };
+  }).config;
+
+  tack = import ../nix/tack-pins.nix { inherit lib; };
+  btopPin = tack.validatedPins.btop;
+  tackPin = {
+    current = { inherit (btopPin) rev narHash; };
+  };
+  tackServerCfg = (strataLib.mkStrataSystem {
+    strata = {
+      profile = "server";
+      storage.disk = "/dev/vda";
+      tack = { enabled = true; pins.btop = tackPin; };
+    };
+  }).config;
+  tackDisabledCfg = (strataLib.mkStrataSystem {
+    strata = {
+      profile = "server";
+      storage.disk = "/dev/vda";
+      tack = { enabled = false; pins.btop = tackPin; };
     };
   }).config;
 
   displayScript = deskCfg.systemd.user.services.strata-display-apply.script;
   activatedText = deskCfg.environment.etc."strata/activated-manifest.json".text;
   activatedDoc = builtins.fromJSON activatedText;
+  assertedTackDoc = builtins.fromJSON tackServerCfg.environment.etc."strata/activated-manifest.json".text;
   pkgNames = cfg: map (p: p.pname or (p.name or "")) cfg.environment.systemPackages;
 
   # At first login ~/.nix-profile may not exist yet. Both the launcher and
@@ -69,6 +92,22 @@ let
     ) (lib.splitString "\n" cfg.environment.etc."pam/environment".text);
 
   assertions = [
+    activatedDoc.features.projectTools
+    deskCfg.programs.direnv.enable
+    (builtins.elem "devenv" (pkgNames deskCfg))
+    (builtins.elem "direnv" (pkgNames deskCfg))
+    (tackServerCfg.strata.tack.pins.btop.previous == null)
+    (builtins.length tackServerCfg.nixpkgs.overlays == 1)
+    (builtins.length tackDisabledCfg.nixpkgs.overlays == 0)
+    (builtins.length serverCfg.nixpkgs.overlays == 0)
+    (tackServerCfg.strata.tack.enabled == true)
+    (assertedTackDoc.tack.enabled == true)
+    (assertedTackDoc.tack.pins.btop.current.rev == btopPin.rev)
+    (activatedDoc.tack.enabled == false)
+    (!gnomeCfg.programs.strataSuite.projectTools)
+    (!gnomeCfg.programs.direnv.enable)
+    (!serverCfg.programs.direnv.enable)
+    (!(builtins.elem "devenv" (pkgNames serverCfg)))
     (lib.all (cfg: hasProfilePath cfg "PATH" "bin" && hasProfilePath cfg "XDG_DATA_DIRS" "share") [
       deskCfg
       gnomeCfg

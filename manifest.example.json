@@ -1,5 +1,6 @@
 {
   "schemaVersion": 2,
+  "tack": { "enabled": false, "pins": {} },
   "hostname": "strata",
   "username": "user",
   "timezone": "UTC",
@@ -75,7 +76,8 @@
     "scanning": false,
     "bluetooth": true,
     "shell": true,
-    "nixLd": false
+    "nixLd": false,
+    "projectTools": false
   },
   "network": {
     "wifiPowerSave": null,

@@ -140,6 +140,7 @@ pub struct ShellSnapshot {
 
 #[derive(Clone, Debug)]
 pub enum ConfirmAction {
+    Tack(Box<crate::packages::TackPlan>),
     Project(crate::devenv::ProjectPlan),
     Flatpak(String, bool, Box<JsonValue>),
     SavePackages(Vec<String>, bool, Box<JsonValue>),
@@ -260,6 +261,8 @@ pub struct PackagesState {
     pub nix_search_input: Entity<TextInput>,
     pub filter_input: Entity<TextInput>,
     pub flatpak_input: Entity<TextInput>,
+    pub(super) tack_filter: Entity<TextInput>,
+    pub(super) tack: super::tack::Browser,
     pub sort_asc: bool,
     pub selected: HashSet<String>,
     pub verify_cache: HashMap<String, PackageVerifyInfo>,
@@ -274,8 +277,10 @@ pub struct PackagesState {
     pub last_search_query: String,
     pub(super) last_search_hits: Vec<super::software::StoreApp>,
     pub last_search_error: Option<String>,
-    pub devenv_projects: Option<Vec<crate::devenv::ProjectEntry>>,
+    pub(super) devenv_scan: crate::devenv::ProjectScan,
+    pub(super) devenv_filter: Entity<TextInput>,
     pub devenv_loading: bool,
+    pub saving_project_tools: bool,
     pub devenv_scan_seq: u64,
 }
 

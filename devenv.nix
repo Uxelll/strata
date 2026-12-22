@@ -68,6 +68,7 @@ in
     STRATA_THEMES_JSON = "${pkgs.writeText "strata-themes.json" assets.themesJson}";
     STRATA_APPSTREAM = "${import ./nix/appstream.nix { inherit pkgs; }}";
     STRATA_CURL = "${pkgs.curl}/bin/curl";
+    STRATA_TACK_READER = (import ./nix/packages.nix { inherit pkgs; }).strata-desktop.STRATA_TACK_READER;
     STRATA_MANIFEST_EXAMPLE_JSON = "${./manifest.example.json}";
     STRATA_MANIFEST_ORIGIN_JSON = "${./manifest.origin.json}";
   };

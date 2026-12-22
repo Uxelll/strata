@@ -60,7 +60,7 @@ fn field_row(
                 .text_color(t.fg_secondary)
                 .child(label),
         )
-        .child(control)
+        .child(div().w_full().min_w(px(0.0)).flex().flex_col().child(control))
 }
 
 impl StrataApp {
@@ -212,20 +212,40 @@ impl StrataApp {
                         cx.notify();
                     }),
                 )),
-            field_row(
-                "Allowed TCP ports",
-                self.security.tcp_ports.clone().into_any_element(),
-                &t,
-            )
-            .border_t_1()
-            .border_color(t.border),
-            field_row(
-                "Allowed UDP ports",
-                self.security.udp_ports.clone().into_any_element(),
-                &t,
-            )
-            .border_t_1()
-            .border_color(t.border),
+            div()
+                .w_full()
+                .min_w(px(0.0))
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_start()
+                .gap(px(12.0))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(260.0))
+                        .flex()
+                        .flex_col()
+                        .child(field_row(
+                            "Allowed TCP ports",
+                            self.security.tcp_ports.clone().into_any_element(),
+                            &t,
+                        )),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(260.0))
+                        .flex()
+                        .flex_col()
+                        .child(field_row(
+                            "Allowed UDP ports",
+                            self.security.udp_ports.clone().into_any_element(),
+                            &t,
+                        )),
+                )
+                .border_t_1()
+                .border_color(t.border),
             row(&t)
                 .child(row_icon("lock", BadgeTone::Muted, &t))
                 .child(row_text(
@@ -435,6 +455,8 @@ impl StrataApp {
                     div()
                         .flex_1()
                         .min_w(px(200.0))
+                        .flex()
+                        .flex_col()
                         .child(self.security.new_key.clone()),
                 )
                 .child(
@@ -631,6 +653,8 @@ impl StrataApp {
                             div()
                                 .flex_1()
                                 .min_w(px(180.0))
+                                .flex()
+                                .flex_col()
                                 .child(self.security.extra_user.clone()),
                         )
                         .child(checkbox_row(

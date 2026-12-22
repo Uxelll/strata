@@ -852,31 +852,23 @@ pub fn run_streaming_command(
         .spawn()
         .map_err(|e| (format!("failed to spawn {}: {}", phase, e), Vec::new()))?;
 
-    let stdout = child.stdout.take();
-    let stderr = child.stderr.take();
     let (tx, rx) = std::sync::mpsc::channel::<String>();
-
-    if let Some(out) = stdout {
-        let tx_out = tx.clone();
+    let forward = |stream: Box<dyn std::io::Read + Send>| {
+        let tx = tx.clone();
         std::thread::spawn(move || {
-            let reader = BufReader::new(out);
-            for line in reader.lines().map_while(Result::ok) {
-                if tx_out.send(line).is_err() {
+            for bytes in BufReader::new(stream).split(b'\n').map_while(Result::ok) {
+                let bytes = bytes.strip_suffix(b"\r").unwrap_or(&bytes);
+                if tx.send(String::from_utf8_lossy(bytes).into_owned()).is_err() {
                     break;
                 }
             }
         });
+    };
+    if let Some(out) = child.stdout.take() {
+        forward(Box::new(out));
     }
-    if let Some(err) = stderr {
-        let tx_err = tx.clone();
-        std::thread::spawn(move || {
-            let reader = BufReader::new(err);
-            for line in reader.lines().map_while(Result::ok) {
-                if tx_err.send(line).is_err() {
-                    break;
-                }
-            }
-        });
+    if let Some(err) = child.stderr.take() {
+        forward(Box::new(err));
     }
     drop(tx);
 

@@ -1,5 +1,6 @@
 {
   "schemaVersion": 2,
+  "tack": { "enabled": false, "pins": {} },
   "edition": "origin",
   "hostname": "strata-origin",
   "username": "user",
@@ -76,7 +77,8 @@
     "scanning": false,
     "bluetooth": true,
     "shell": true,
-    "nixLd": false
+    "nixLd": false,
+    "projectTools": false
   },
   "network": {
     "wifiPowerSave": null,
