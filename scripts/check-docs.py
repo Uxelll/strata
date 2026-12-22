@@ -25,12 +25,10 @@ ALLOWED_MARKDOWN_FILES = {
     "AGENTS.md",
     "CLAUDE.md",
     "README.md",
-    "docs/11-strataos-origin.md",
-    "docs/tack-pins.md",
-    "tests/README.md",
 }
 SKILL_MD_RE = re.compile(r"^\.(?:agents|claude)/skills/[^/]+/SKILL\.md$")
 AGENTS_MD_MAX_BYTES = 600
+README_MD_MAX_BYTES = 4096
 ZERO_GUI_CARGO_TOMLS = (
     "crates/strata-core/Cargo.toml",
     "crates/strata-priv-helper/Cargo.toml",
@@ -51,7 +49,6 @@ PY_SCRIPT_FORBIDDEN: tuple[tuple[str, re.Pattern[str]], ...] = (
 )
 RETIRED_TOKENS = ("strata-watch", "selfHeal", "runtimeAudit")
 RETIRED_EXEMPT = {
-    "README.md",
     "modules/contract.nix",
     "scripts/check-docs.py",
     "tests/verification.sh",
@@ -427,6 +424,12 @@ def check_root(root: pathlib.Path, pr: list[str] | None = None) -> list[str]:
     if agents_md.is_file() and agents_md.stat().st_size > AGENTS_MD_MAX_BYTES:
         errors.append(
             f"AGENTS.md: {agents_md.stat().st_size} B exceeds {AGENTS_MD_MAX_BYTES} B prose limit"
+        )
+
+    readme_md = root / "README.md"
+    if readme_md.is_file() and readme_md.stat().st_size > README_MD_MAX_BYTES:
+        errors.append(
+            f"README.md: {readme_md.stat().st_size} B exceeds {README_MD_MAX_BYTES} B prose limit"
         )
 
     for name in ("AGENTS.md", "RELIABILITY.md"):

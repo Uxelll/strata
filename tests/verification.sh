@@ -42,11 +42,10 @@ expect_failure 2 "$root/.codex/hooks/stop-verify.sh" <<<'{}'
 docfix=$(mktemp -d)
 trap 'rm -rf -- "$fixture" "$docfix"' EXIT
 git init -q "$docfix"
-mkdir -p "$docfix/docs"
-printf '# ok\n[good](docs/tack-pins.md)\n' > "$docfix/README.md"
-printf 'ok\n' > "$docfix/docs/tack-pins.md"
+printf '# ok\n[good](AGENTS.md)\n' > "$docfix/README.md"
+printf '# AGENTS\n' > "$docfix/AGENTS.md"
 printf 'Read AGENTS.md.\n' > "$docfix/CLAUDE.md"
-git -C "$docfix" add README.md docs/tack-pins.md CLAUDE.md
+git -C "$docfix" add README.md AGENTS.md CLAUDE.md
 python3 "$root/scripts/check-docs.py" "$docfix"
 
 printf '# slop\n' > "$docfix/NOTES.md"
@@ -64,7 +63,13 @@ if python3 "$root/scripts/check-docs.py" "$docfix" >/dev/null 2>&1; then
   echo "check-docs.py failed to catch broken link" >&2
   exit 1
 fi
-printf '# ok\n[good](docs/tack-pins.md)\n' > "$docfix/README.md"
+printf '%0.s#' {1..4100} > "$docfix/README.md"
+if python3 "$root/scripts/check-docs.py" "$docfix" >output 2>&1; then
+  echo "check-docs.py failed to catch bloated README.md" >&2
+  exit 1
+fi
+grep -q 'README.md: .*prose limit' output
+printf '# ok\n[good](AGENTS.md)\n' > "$docfix/README.md"
 
 mkdir -p "$docfix/.agents/skills/s"
 printf 'a\n' > "$docfix/.agents/skills/s/SKILL.md"
@@ -111,7 +116,7 @@ if python3 "$root/scripts/check-docs.py" "$docfix" >/dev/null 2>&1; then
   echo "check-docs.py failed to catch retired token" >&2
   exit 1
 fi
-rm -f "$docfix/AGENTS.md"
+printf '# AGENTS\n' > "$docfix/AGENTS.md"
 
 printf 'fn main() {}\n' > "$docfix/main.rs"
 git -C "$docfix" add main.rs
